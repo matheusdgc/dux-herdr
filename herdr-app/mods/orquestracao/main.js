@@ -265,6 +265,13 @@ export default class Orquestracao extends View {
     return p.model && agent ? modelTag(t, agent, modelOf(agent, { screen, info, defaults: runObj.models }), p.text, guess) : null;
   }
 
+  // An icon button with its name as a tooltip (and for screen readers).
+  iconButton(t, p, id, icon, label, fn) {
+    return div().id(id).p(5).rounded(6).flex_none().cursor_pointer().hover((s) => s.bg(t.hover))
+      .tooltip(label).accessibility_label(label).on_click(fn)
+      .child(svg(`mods/orquestracao/icons/${icon}.svg`).size(15 * p.text).text_color(t.muted));
+  }
+
   button(t, p, id, label, fn) {
     return div().id(id).px(6).py(2).rounded(5).cursor_pointer().text_size(11 * p.text).text_color(t.dim)
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(fn).child(label);
@@ -693,15 +700,14 @@ export default class Orquestracao extends View {
       .child(h_flex().px(12).pt(10).pb(6).items_center().justify_between()
         .child(div().id("title").cursor_pointer().text_size(13 * p.text).font_semibold().text_color(t.foreground)
           .on_click((_e, cx) => this.refresh(cx)).child("Goat Herdr"))   // click: read the runs again
-        .child(h_flex().gap(2)
-          .child(this.button(t, p, "newcto", "+ CTO", () => openNewCto()))
-          .child(this.button(t, p, "canvas", "canvas", () => openCanvas(run, p)))
-          .child(this.button(t, p, "split", "dividir", () => run("pane.split", splitArgs(p))))
-          .child(this.button(t, p, "prefs", "exibir", () => openPrefs()))
+        .child(h_flex().gap(1).items_center()
+          .child(this.iconButton(t, p, "newcto", "user-plus", "Novo CTO", () => openNewCto()))
+          .child(this.iconButton(t, p, "canvas", "workflow", "Abrir o canvas", () => openCanvas(run, p)))
+          .child(this.iconButton(t, p, "split", "columns-2", "Canvas ao lado (dividir a tela)", () => run("pane.split", splitArgs(p))))
+          .child(this.iconButton(t, p, "reload", "refresh", "Atualizar", (_e, cx) => this.refresh(cx)))
+          .child(this.iconButton(t, p, "prefs", "sliders", "Exibir: preferências e telas", () => openPrefs()))
           // Collapse only where the tab bar has the button that brings the panel back.
-          .children(findNode(layout(), "orquestracao-toggle") ? [div().id("collapse").p(4).rounded(5).cursor_pointer().hover((s) => s.bg(t.hover))
-            .on_click(() => run("layout.hide", { id: PANEL }))
-            .child(svg(`${CHROME}/panel-right.svg`).size(13 * p.text).text_color(t.dim))] : [])))
+          .children(findNode(layout(), "orquestracao-toggle") ? [this.iconButton(t, p, "collapse", "panel-right-close", "Recolher o painel", () => run("layout.hide", { id: PANEL }))] : [])))
       .child(div().id("list").flex_1().min_h(0).overflow_y_scrollbar()
         .child(v_flex()
           .children([view !== "tree" && p.showWaiting && this.waitingSection(t, p, all), !p.groupByCto && p.showCtos && this.ctoSection(t, p, all)].filter(Boolean))

@@ -314,19 +314,21 @@ export default class OrquestracaoCanvas extends View {
   }
 
   toolbar(t, r) {
-    const btn = (id, label, fn) => div().id(id).px(8).py(3).rounded(5).cursor_pointer().text_size(12).text_color(t.muted)
-      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((e, cx) => { fn(e, cx); cx.notify(); }).child(label);
+    // Icon buttons (the orquestracao mod's icons), each with its name as a tooltip.
+    const btn = (id, icon, label, fn) => div().id(id).p(6).rounded(6).flex_none().cursor_pointer().hover((s) => s.bg(t.hover))
+      .tooltip(label).accessibility_label(label).on_click((e, cx) => { fn(e, cx); cx.notify(); })
+      .child(svg(`mods/orquestracao/icons/${icon}.svg`).size(15).text_color(t.muted));
     return h_flex().h(BAR).px(12).gap(6).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .child(div().text_size(13).font_semibold().text_color(t.foreground).pr(8).child("Goat Herdr"))
       .child(this.runPicker(t, r))
-      .child(btn("zoom-out", "−", () => { this.zoomAt(1 / 1.2); this.remember(r); }))
+      .child(btn("zoom-out", "zoom-out", "Diminuir o zoom", () => { this.zoomAt(1 / 1.2); this.remember(r); }))
       .child(div().w(40).text_center().text_size(11).text_color(t.dim).child(`${Math.round(this.zoom * 100)}%`))
-      .child(btn("zoom-in", "+", () => { this.zoomAt(1.2); this.remember(r); }))
-      .children(r && Object.keys(this.offsets(r)).length ? [btn("tidy", "organizar", () => { this.saveOffsets(r, {}); this.placed = null; })] : [])
-      .child(btn("fit", "ajustar", () => { this.placed = null; try { if (r) localStorage.removeItem(`view:${r.dir}`); } catch { /* storage off */ } }))
+      .child(btn("zoom-in", "zoom-in", "Aumentar o zoom", () => { this.zoomAt(1.2); this.remember(r); }))
+      .children(r && Object.keys(this.offsets(r)).length ? [btn("tidy", "layout-grid", "Organizar: volta os cards ao arranjo automático", () => { this.saveOffsets(r, {}); this.placed = null; })] : [])
+      .child(btn("fit", "maximize", "Ajustar à tela", () => { this.placed = null; try { if (r) localStorage.removeItem(`view:${r.dir}`); } catch { /* storage off */ } }))
       // As a window over the layout, "dividir" closes it and opens the canvas beside the focused pane.
-      .children(props()?.overlay ? [btn("split", "dividir", () => { const o = props().overlay; run("pane.split", splitArgs()); closeOverlay(o); })] : [])
-      .child(btn("prefs", "exibir", () => openOverlay({ mod: "orquestracao", props: { role: "prefs" }, kind: "dialog", width: 440, height: 720 })));
+      .children(props()?.overlay ? [btn("split", "columns-2", "Dividir: canvas ao lado do terminal", () => { const o = props().overlay; run("pane.split", splitArgs()); closeOverlay(o); })] : [])
+      .child(btn("prefs", "sliders", "Exibir: preferências e telas", () => openOverlay({ mod: "orquestracao", props: { role: "prefs" }, kind: "dialog", width: 440, height: 720 })));
   }
 
   // The canvas is grouped by CTO: the CTO chips, then the runs of the CTO shown.

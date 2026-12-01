@@ -1,0 +1,2 @@
+Ícones no estilo Lucide (https://lucide.dev), licença ISC: Copyright (c) Lucide Icons and Contributors.
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted.
