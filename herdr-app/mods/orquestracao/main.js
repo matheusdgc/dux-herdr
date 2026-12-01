@@ -4,15 +4,29 @@
 // Dados: terminals() (ao vivo) e ~/.local/bin/herdr-runs (os relatórios, lido a cada 5 s com a janela visível).
 // Clicar num papel abre o relatório dele aqui mesmo; clicar num terminal vivo vai até ele.
 // "Exibir" abre as preferências (prefs.js), que valem para este painel e para o canvas.
-// Esta mesma view é também um diálogo: props.role "prefs" (Exibir) ou "newcto" (Novo CTO).
+// Esta mesma view é também um diálogo, props.role "prefs" (Exibir) ou "newcto" (Novo CTO), e o botão
+// "toggle" da barra de abas, que mostra ou recolhe o painel (nó PANEL do layout).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
-import { exec, hc, home, spaces, terminals, run, theme, window, readTextFile, checking, props, openOverlay, closeOverlay, pickFolder } from "herdr";
+import { exec, hc, home, spaces, terminals, run, theme, window, readTextFile, checking, props, openOverlay, closeOverlay, pickFolder, layout } from "herdr";
 import { modelOf, modelTag } from "./model.js";
 import { prefs, setPref, resetPrefs, stateColors, splitArgs, openCanvas, orderRuns, toggleRole } from "./prefs.js";
 import { roleTerminals, phases, roleLabel, rememberRoles, knownRoles, ctoOfProject, ctoName } from "./team.js";
 
 const CHROME = "mods/workspace-chrome";
+const PANEL = "orquestracao-panel";   // this panel's node in layouts/orquestra.json; hidden state is the layout's
+
+function findNode(node, id) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) { const f = findNode(child, id); if (f) return f; }
+  return null;
+}
+
+// Agents waiting for the person: CTOs and role terminals (<run>-<role>-<agent>) that are blocked.
+function waiting(all) {
+  return all.filter((t) => t.state === "live" && (t.status === "blocked" || t.status === "error")
+    && (t.template === "cto" || /^[a-z0-9-]+-[a-z][a-z0-9]{1,10}-(claude|deepseek|antigravity)$/.test(t.name ?? ""))).length;
+}
 const baseName = (p) => (p ?? "").split(/[\\/]/).filter(Boolean).pop() ?? p;
 
 function ago(ms) {
@@ -58,7 +72,7 @@ export function openNewCto() {
 export default class Orquestracao extends View {
   init(_props, cx) {
     this.role = props()?.role ?? "panel";
-    if (this.role === "prefs") return;
+    if (this.role === "prefs" || this.role === "toggle") return;
     if (this.role === "newcto") return this.initNewCto(cx);
     this.runs = [];
     this.loaded = false;
@@ -431,10 +445,24 @@ export default class Orquestracao extends View {
       .children(this.msg ? [div().px(14).py(8).border_t(1).border_color(t.border).text_size(12).text_color(t.muted).child(this.msg)] : []);
   }
 
+  // The tab-bar button: shows or hides the panel; a dot with a count when agents wait for you.
+  toggleView(t) {
+    const node = findNode(layout(), PANEL), on = node && !node.hidden;
+    const n = waiting(terminals()), c = stateColors(t, prefs());
+    return h_flex().size_full().pr(6).items_center().justify_end().bg(t.chrome).border_b(1).border_color(t.border)
+      .child(h_flex().id("toggle-orquestracao").h(26).px(8).gap(6).flex_none().items_center().rounded(6).cursor_pointer()
+        .text_size(12).bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted)
+        .hover((s) => s.bg(t.hover)).on_click(() => run("layout.toggle", { id: PANEL }))
+        .child(svg(`${CHROME}/panel-right.svg`).size(14).flex_none().text_color(on ? t.foreground : t.dim))
+        .child("Orquestração")
+        .children(n ? [h_flex().px(5).h(16).rounded(8).items_center().bg(c.blocked).text_size(10.5).text_color(t.background).child(String(n))] : []));
+  }
+
   render(cx) {
     const t = theme();
     if (this.role === "prefs") return this.prefsView(t);
     if (this.role === "newcto") return this.newCtoView(t);
+    if (this.role === "toggle") return this.toggleView(t);
     if (this.doc) return this.docView(t);
     const p = prefs();
     const all = terminals();
@@ -448,7 +476,10 @@ export default class Orquestracao extends View {
           .child(this.button(t, p, "newcto", "+ CTO", () => openNewCto()))
           .child(this.button(t, p, "canvas", "canvas", () => openCanvas(run, p)))
           .child(this.button(t, p, "split", "dividir", () => run("pane.split", splitArgs(p))))
-          .child(this.button(t, p, "prefs", "exibir", () => openPrefs()))))
+          .child(this.button(t, p, "prefs", "exibir", () => openPrefs()))
+          .child(div().id("collapse").p(4).rounded(5).cursor_pointer().hover((s) => s.bg(t.hover))
+            .on_click(() => run("layout.hide", { id: PANEL }))
+            .child(svg(`${CHROME}/panel-right.svg`).size(13 * p.text).text_color(t.dim)))))
       .child(div().id("list").flex_1().min_h(0).overflow_y_scrollbar()
         .child(v_flex()
           .children([p.showCtos && this.ctoSection(t, p, all)].filter(Boolean))

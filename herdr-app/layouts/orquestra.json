@@ -88,6 +88,19 @@
               "window_drag": true
             },
             {
+              "id": "orquestracao-toggle",
+              "type": "block",
+              "content": {
+                "mod": "orquestracao",
+                "props": {
+                  "role": "toggle"
+                }
+              },
+              "size": {
+                "px": 140
+              }
+            },
+            {
               "id": "skillshare-toggle",
               "type": "block",
               "content": {
@@ -207,7 +220,7 @@
       "min": 220
     },
     {
-      "id": "b4ca2b494aa79c8ed6044f3c8c561cec2",
+      "id": "orquestracao-panel",
       "type": "block",
       "content": {
         "mod": "orquestracao"
