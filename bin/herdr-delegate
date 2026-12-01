@@ -13,6 +13,8 @@
 # caller's Herdr space.
 
 LIMIT_RE='out of credits|insufficient (balance|credits)|rate[ -]?limit(ed)?|usage limit|hit your limit|limit reached|quota (exceeded|exhausted|reached)|exhausted your quota|resource_exhausted|too many requests|429 '
+# OpenCode's free tier: "You've used today's free messages" (and variants), a daily limit.
+LIMIT_RE="$LIMIT_RE"'|used (up )?(all (of )?)?(today.{0,3}s|your|the)( daily)? free (messages|requests|usage)|no (more )?free (messages|requests)|(daily|free) (message|request)s? (limit|quota)'
 
 is_limit() { grep -qiE "$LIMIT_RE"; }
 # The handoff quotes the previous screen: drop its limit lines, or the successor's
@@ -22,10 +24,13 @@ quote_tail() { grep -v '^\s*$' | grep -viE "$LIMIT_RE" | tail -15; }
 if [ "$1" = "--self-test" ]; then
   ok=1
   for s in "Personal is out of credits" "Error: 429 Too Many Requests" "You've hit your limit · resets 5pm" \
-           "RESOURCE_EXHAUSTED: quota exceeded" "Claude usage limit reached"; do
+           "RESOURCE_EXHAUSTED: quota exceeded" "Claude usage limit reached" \
+           "You've used today's free messages" "You’ve used all of today’s free messages. Try again tomorrow." \
+           "You have used your daily free requests" "Daily message limit reached" "No more free messages left"; do
     echo "$s" | is_limit || { echo "MISS: $s"; ok=0; }
   done
-  for s in "user@example.com (Antigravity Starter Quota)" "OK DEEPSEEK" "Build · DeepSeek V4.1 Flash Free · 2.5s"; do
+  for s in "user@example.com (Antigravity Starter Quota)" "OK DEEPSEEK" "Build · DeepSeek V4.1 Flash Free · 2.5s" \
+           "opencode/deepseek-v4.1-flash-free" "Free messages are a great way to start"; do
     echo "$s" | is_limit && { echo "FALSE HIT: $s"; ok=0; }
   done
   q=$(printf 'Lendo package.json\n┃ Personal is out of credits\n┃ Paid models are paused\n' | quote_tail)
