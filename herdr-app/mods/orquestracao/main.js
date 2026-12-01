@@ -23,9 +23,28 @@ function findNode(node, id) {
 }
 
 // Agents waiting for the person: CTOs and role terminals (<run>-<role>-<agent>) that are blocked.
-function waiting(all) {
+function waitingAgents(all) {
   return all.filter((t) => t.state === "live" && (t.status === "blocked" || t.status === "error")
-    && (t.template === "cto" || /^[a-z0-9-]+-[a-z][a-z0-9]{1,10}-(claude|deepseek|antigravity)$/.test(t.name ?? ""))).length;
+    && (t.template === "cto" || /^[a-z0-9-]+-[a-z][a-z0-9]{1,10}-(claude|deepseek|antigravity)$/.test(t.name ?? "")));
+}
+const waiting = (all) => waitingAgents(all).length;
+
+// "answer: <question> (<option> · <option>)" from the agent's status -> question and options, trimmed.
+function splitAsk(msg) {
+  let text = (msg ?? "").replace(/^\w+:\s*/, "").trim();
+  if (!text) return {};
+  let options = null;
+  if (text.endsWith(")")) {   // the options' parenthesis may hold others, like "(Recommended)"
+    let depth = 0, i = text.length - 1;
+    for (; i >= 0; i--) {
+      if (text[i] === ")") depth++;
+      else if (text[i] === "(" && --depth === 0) break;
+    }
+    const inner = i > 0 ? text.slice(i + 1, -1) : "";
+    if (inner.includes("·")) { options = inner.trim(); text = text.slice(0, i).trim(); }
+  }
+  const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+  return { question: cut(text, 260), options: options && cut(options, 160) };
 }
 const baseName = (p) => (p ?? "").split(/[\\/]/).filter(Boolean).pop() ?? p;
 
@@ -83,6 +102,9 @@ export default class Orquestracao extends View {
     this.refresh(cx);
     cx.timer.every(5000, (cx) => { if (window()?.visible !== false && !this.doc) this.refresh(cx); });
     cx.timer.every(2500, (cx) => { if (window()?.visible !== false && !this.doc) this.readScreens(cx); });
+    this.asks = {};             // address -> { kind, msg, since } of an agent waiting for the person
+    cx.timer.every(3000, (cx) => { if (window()?.visible !== false && !this.doc) this.readAsks(cx); });
+    this.readAsks(cx);
   }
 
   // The runs the panel shows, in the chosen order and number.
@@ -90,6 +112,55 @@ export default class Orquestracao extends View {
     const active = (r) => ["blocked", "working"].includes(runHead(r, roleTerminals(all, r.run, r.roles))[0]);
     const runs = orderRuns(this.runs, active, p);
     return (p.activeOnly ? runs.filter(active) : runs).slice(0, p.runs);
+  }
+
+  // What each waiting agent asks: hc get gives the question (status.msg) and since when (status_ms).
+  readAsks(cx) {
+    if (this.asking || !prefs().showWaiting) return;
+    const list = waitingAgents(terminals());
+    for (const a of Object.keys(this.asks)) if (!list.some((t) => t.address === a)) delete this.asks[a];
+    if (!list.length) return;
+    this.asking = true;
+    cx.spawn(async (cx) => {
+      for (const t of list) {
+        try {
+          const d = JSON.parse((await hc(["get", "--json", t.address])).stdout || "{}");
+          this.asks[t.address] = { kind: d.status?.kind ?? null, msg: d.status?.msg ?? null, since: d.status_ms ?? null };
+        } catch { /* gone between listing and reading */ }
+      }
+      this.asking = false;
+      cx.notify();
+    });
+  }
+
+  // "Esperando você": every CTO or role waiting for the person, the longest wait first, with the
+  // question and its options. A click goes to the agent; the answer is always given there.
+  waitingSection(t, p, all) {
+    const list = waitingAgents(all).map((x) => ({ t: x, ask: this.asks[x.address] ?? {} }))
+      .sort((a, b) => (a.ask.since ?? Infinity) - (b.ask.since ?? Infinity));
+    if (!list.length) return null;
+    const c = stateColors(t, p), k = p.text;
+    return v_flex().gap(4).pb(6)
+      .child(h_flex().px(12).pt(10).pb(2).gap(6).items_center()
+        .child(div().text_size(11 * k).text_color(c.blocked).child("Esperando você"))
+        .child(div().text_size(11 * k).text_color(t.dim).child(String(list.length))))
+      .children(list.map(({ t: x, ask }) => {
+        const role = /^([a-z0-9-]+)-([a-z][a-z0-9]{1,10})-(claude|deepseek|antigravity)$/.exec(x.name ?? "");
+        const who = x.template === "cto" ? (x.name ?? x.address) : role ? `${knownRoles()[role[2]] ?? role[2]} · ${role[1]}` : (x.name ?? x.address);
+        const where = baseName(x.labels?.["herdr.project"] ?? x.cwd);
+        const kind = x.status === "error" ? "erro" : ask.kind === "question" ? "pergunta" : ask.kind === "permission" ? "permissão" : "esperando";
+        const { question, options } = splitAsk(ask.msg);
+        return v_flex().id(`ask-${x.address}`).mx(6).px(10).py(7).gap(3).rounded(8).cursor_pointer()
+          .border(1).border_color(c.blocked).bg(t.surface).hover((s) => s.bg(t.hover))
+          .on_click(() => run("agent.focus", { terminal: x.address }))
+          .child(h_flex().gap(6).items_center().min_w(0)
+            .child(this.dot(t, p, "blocked"))
+            .child(div().flex_1().min_w(0).truncate().text_size(12.5 * k).font_semibold().text_color(t.foreground).child(who))
+            .child(div().flex_none().text_size(10.5 * k).text_color(t.dim)
+              .child([kind, where, ask.since ? ago(ask.since) : null].filter(Boolean).join(" · "))))
+          .children(question ? [div().text_size(12 * k).line_height(`${16 * k}px`).text_color(t.muted).child(question)] : [])
+          .children(options ? [div().text_size(11 * k).text_color(t.dim).child(options)] : []);
+      }));
   }
 
   // Same as the canvas: the last lines of each role that is working or waiting for the person.
@@ -343,6 +414,7 @@ export default class Orquestracao extends View {
           this.seg(t, p, "fit", "Ao abrir o canvas", [["fit", "Ajustar à tela"], ["keep", "Último zoom"]]),
         ]))
         .child(this.group(t, "O que aparece no painel", [
+          this.toggle(t, p, "showWaiting", "Esperando você", "perguntas e permissões pendentes, no topo"),
           this.toggle(t, p, "showCtos", "CTOs no topo"),
           this.seg(t, p, "runOrder", "Ordem dos runs", [["recent", "Recentes"], ["active", "Ativos antes"], ["name", "Nome"]]),
           this.roleChips(t, p),
@@ -482,7 +554,7 @@ export default class Orquestracao extends View {
             .child(svg(`${CHROME}/panel-right.svg`).size(13 * p.text).text_color(t.dim)))))
       .child(div().id("list").flex_1().min_h(0).overflow_y_scrollbar()
         .child(v_flex()
-          .children([p.showCtos && this.ctoSection(t, p, all)].filter(Boolean))
+          .children([p.showWaiting && this.waitingSection(t, p, all), p.showCtos && this.ctoSection(t, p, all)].filter(Boolean))
           .when(!!this.error, (el) => el.child(div().px(12).py(6).text_size(12 * p.text).text_color(stateColors(t, p).blocked).child(`Erro ao ler os runs: ${this.error}`)))
           .when(!this.loaded, (el) => el.child(div().px(12).py(6).text_size(12 * p.text).text_color(t.dim).child("Lendo os runs…")))
           .when(empty, (el) => el.child(div().px(12).py(6).text_size(12 * p.text).text_color(t.muted)

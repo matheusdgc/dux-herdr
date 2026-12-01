@@ -24,6 +24,7 @@ export const DEFAULTS = {
   splitDir: "right",  // tela dividida: "right" | "down"
   zoomMin: 0.75,      // zoom mínimo do ajuste: 0.5 | 0.75 (abaixo dele o canvas rola)
   hideRoles: [],      // papéis escondidos no painel e no canvas: "po", "uiux", "back", ...
+  showWaiting: true,  // "Esperando você": as perguntas pendentes no topo do painel
   showCtos: true,     // seção de CTOs no topo do painel
   runOrder: "recent", // ordem dos runs: "recent" | "active" (ativos primeiro) | "name"
 };
