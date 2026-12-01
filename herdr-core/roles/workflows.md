@@ -30,4 +30,4 @@ O CTO escolhe um destes, ou monta outro com os papéis do projeto. Cada projeto 
 | Security | Claude → DeepSeek |
 | DevOps | DeepSeek → Claude |
 
-A cadeia fica no `chain:` de cada arquivo de papel. Para uma tarefa só, troque com `CHAIN="claude-dev" herdr-role ...`. Um modelo sem login do provedor no OpenCode, ou que esta máquina não cadastrou (`herdr-models list`), é pulado na hora e o próximo assume.
+A cadeia fica no `chain:` de cada arquivo de papel. Para uma tarefa só, troque com `CHAIN="claude-dev" herdr-role ...`. Um modelo sem login do provedor no OpenCode, ou que esta máquina não cadastrou (`herdr-models list`), é pulado na hora, e o próximo da cadeia assume. Um modelo sem login do provedor no OpenCode, ou que esta máquina não cadastrou (`herdr-models list`), é pulado na hora e o próximo assume.
