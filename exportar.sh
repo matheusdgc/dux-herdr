@@ -16,7 +16,7 @@ cp -r "$core/templates" "$core/roles" "$core/prompts" "$core/config.toml" "$repo
 for m in orquestracao orquestracao-canvas; do
   cp -r "$app/mods/$m" "$repo/herdr-app/mods/"
 done
-cp "$app"/layouts/{orquestra,tela-unica,tela-unica-foco,trabalho,trabalho-foco}.json "$repo/herdr-app/layouts/"
+cp "$app"/layouts/{orquestra,tela-unica,tela-unica-foco,tela-vertical,trabalho,trabalho-foco}.json "$repo/herdr-app/layouts/"
 # Fora: capturas de tela e os arquivos de tipos que o próprio Herdr gera para o editor.
 find "$repo/herdr-app" \( -name 'herdr-shot*.png' -o -name 'gpui-kit.d.ts' -o -name 'jsconfig.json' \) -delete
 # As preferências do Exibir (painel e canvas), guardadas pelo app em shared.json.

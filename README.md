@@ -31,6 +31,7 @@ Escolha o jeito de usar as telas em **exibir → Telas** ou no PowerShell com `h
 |---|---|---|---|---|
 | Uma | `unica` (Visão geral) | `tela-unica`: terminais e painel da orquestração; skillshare recolhido | nenhuma | ver o time sem trocar de janela |
 | Uma | `unica-foco` (Foco) | `tela-unica-foco`: terminais largos, painel recolhido; o botão Orquestração da barra de abas mostra quantos esperam você | nenhuma | escrever código com o máximo de espaço |
+| Uma vertical | `vertical-unica` (Tudo numa coluna) | `tela-vertical`: abas em cima, terminais, o painel da orquestração e, embaixo, espaços e agentes lado a lado (Ctrl+Shift+B recolhe essa faixa) | nenhuma | usar o Herdr inteiro num monitor em pé |
 | Duas lado a lado | `horizontal` (Acompanhar) | `trabalho`: terminais e barra lateral | painel à esquerda e canvas à direita | acompanhar o time inteiro o tempo todo |
 | Duas lado a lado | `horizontal-canvas` (Canvas em foco) | `trabalho-foco`: só terminais, sem barra lateral (Ctrl+Shift+B traz de volta) | "Esperando você" no topo e o canvas grande | ver o fluxo e responder rápido |
 | Vertical + horizontal | `vertical` (Acompanhar) | `trabalho` | na vertical, painel em cima e canvas embaixo | lista e diagrama juntos |

@@ -2,6 +2,8 @@
 #   unica              Uma tela, Visão geral: terminais e o painel da orquestração (layout tela-unica).
 #   unica-foco         Uma tela, Foco: terminais largos; o painel fica recolhido e o botão da barra de
 #                      abas mostra quantos esperam você (layout tela-unica-foco).
+#   vertical-unica     Uma tela vertical, Tudo numa coluna: abas em cima, terminais, o painel da
+#                      orquestração e, embaixo, espaços e agentes lado a lado (layout tela-vertical).
 #   horizontal         Duas telas lado a lado, Acompanhar: terminais na principal (trabalho) e, na outra,
 #                      o painel e o canvas lado a lado.
 #   horizontal-canvas  Duas telas lado a lado, Canvas em foco: só terminais na principal (trabalho-foco,
@@ -13,7 +15,7 @@
 # A segunda janela é outra instância do Herdr com a pasta ~/.config/herdr-app-tela2, ligada ao
 # mesmo hc (vê os mesmos terminais). Os mods da orquestração são os mesmos (junção de pasta).
 # Uso: powershell -ExecutionPolicy Bypass -File herdr-telas.ps1 <opção>
-param([Parameter(Mandatory)][ValidateSet("unica", "unica-foco", "horizontal", "horizontal-canvas", "vertical", "vertical-lista")][string]$Modo)
+param([Parameter(Mandatory)][ValidateSet("unica", "unica-foco", "vertical-unica", "horizontal", "horizontal-canvas", "vertical", "vertical-lista")][string]$Modo)
 $ErrorActionPreference = "Stop"
 $main = Join-Path $HOME ".config\herdr-app"
 $tela2 = Join-Path $HOME ".config\herdr-app-tela2"
@@ -21,6 +23,7 @@ $tela2 = Join-Path $HOME ".config\herdr-app-tela2"
 $presets = @{
   "unica"             = @{ main = "tela-unica" }
   "unica-foco"        = @{ main = "tela-unica-foco" }
+  "vertical-unica"    = @{ main = "tela-vertical" }
   "horizontal"        = @{ main = "trabalho"; tela2 = "tela2-horizontal" }
   "horizontal-canvas" = @{ main = "trabalho-foco"; tela2 = "tela2-horizontal-canvas" }
   "vertical"          = @{ main = "trabalho"; tela2 = "tela2-vertical"; vertical = $true }

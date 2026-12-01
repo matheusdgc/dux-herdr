@@ -488,6 +488,7 @@ export default class Orquestracao extends View {
   screensRow(t) {
     const rows = [
       ["Uma tela", [["unica", "Visão geral", "terminais e o painel"], ["unica-foco", "Foco", "terminais largos; painel recolhido"]]],
+      ["Uma tela vertical", [["vertical-unica", "Tudo numa coluna", "abas, terminais, painel e, embaixo, espaços e agentes"]]],
       ["Duas lado a lado", [["horizontal", "Acompanhar", "na 2ª tela, painel e canvas"], ["horizontal-canvas", "Canvas em foco", "na 2ª tela, espera e canvas grande"]]],
       ["Vertical + horizontal", [["vertical", "Acompanhar", "na vertical, painel e canvas"], ["vertical-lista", "Lista", "na vertical, o painel inteiro"]]],
     ];
