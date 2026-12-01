@@ -484,6 +484,19 @@ export default class Orquestracao extends View {
       })));
   }
 
+  // "Telas": one screen, two side by side, or a vertical plus a horizontal one (herdr-telas.ps1).
+  screensRow(t) {
+    const modes = [["unica", "Uma tela"], ["horizontal", "Duas lado a lado"], ["vertical", "Vertical + horizontal"]];
+    const go = (mode) => (_e, cx) => cx.spawn(async () => {
+      await exec("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", `${home()}/.local/bin/herdr-telas.ps1`, mode], { timeout: 60000 });
+    });
+    return v_flex().px(10).py(5).gap(6)
+      .child(h_flex().flex_wrap().gap(4).children(modes.map(([mode, label]) => div().id(`screens-${mode}`).px(9).py(3).rounded(12)
+        .cursor_pointer().text_size(12).border(1).border_color(t.border).bg(t.chrome).text_color(t.muted)
+        .hover((s) => s.text_color(t.foreground).bg(t.hover)).on_click(go(mode)).child(label))))
+      .child(div().text_size(11).text_color(t.dim).child("Com duas telas, os terminais ficam nesta janela e a orquestração abre numa segunda janela do Herdr, na outra tela."));
+  }
+
   group(t, title, rows) {
     return v_flex().gap(1).pb(6)
       .child(div().px(10).pt(10).pb(4).text_size(11).text_color(t.dim).child(title))
@@ -534,6 +547,7 @@ export default class Orquestracao extends View {
           this.seg(t, p, "splitDir", "Canvas fica", [["right", "À direita"], ["down", "Embaixo"]]),
           this.seg(t, p, "zoomMin", "Zoom mínimo do ajuste", [[0.5, "50%"], [0.75, "75%"]]),
         ]))
+        .child(this.group(t, "Telas", [this.screensRow(t)]))
         .child(this.group(t, "Cores de estado", [
           this.seg(t, p, "palette", "Paleta", [["herdr", "Do tema"], ["vivid", "Viva"], ["calm", "Discreta"]]),
         ])));
@@ -659,9 +673,10 @@ export default class Orquestracao extends View {
           .child(this.button(t, p, "canvas", "canvas", () => openCanvas(run, p)))
           .child(this.button(t, p, "split", "dividir", () => run("pane.split", splitArgs(p))))
           .child(this.button(t, p, "prefs", "exibir", () => openPrefs()))
-          .child(div().id("collapse").p(4).rounded(5).cursor_pointer().hover((s) => s.bg(t.hover))
+          // Collapse only where the tab bar has the button that brings the panel back.
+          .children(findNode(layout(), "orquestracao-toggle") ? [div().id("collapse").p(4).rounded(5).cursor_pointer().hover((s) => s.bg(t.hover))
             .on_click(() => run("layout.hide", { id: PANEL }))
-            .child(svg(`${CHROME}/panel-right.svg`).size(13 * p.text).text_color(t.dim)))))
+            .child(svg(`${CHROME}/panel-right.svg`).size(13 * p.text).text_color(t.dim))] : [])))
       .child(div().id("list").flex_1().min_h(0).overflow_y_scrollbar()
         .child(v_flex()
           .children([p.showWaiting && this.waitingSection(t, p, all), !p.groupByCto && p.showCtos && this.ctoSection(t, p, all)].filter(Boolean))

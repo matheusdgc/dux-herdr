@@ -11,12 +11,12 @@ core="$(cygpath -u "$APPDATA")/herdr-core"
 rm -rf "$repo/bin" "$repo/herdr-core" "$repo/herdr-app"
 mkdir -p "$repo/bin" "$repo/herdr-core" "$repo/herdr-app/mods" "$repo/herdr-app/layouts"
 
-cp "$HOME"/.local/bin/herdr-{delegate,role,runs,watch,preflight,ctos,notify.ps1} "$repo/bin/"
+cp "$HOME"/.local/bin/herdr-{delegate,role,runs,watch,preflight,ctos,notify.ps1,telas.ps1} "$repo/bin/"
 cp -r "$core/templates" "$core/roles" "$core/prompts" "$core/config.toml" "$repo/herdr-core/"
 for m in orquestracao orquestracao-canvas; do
   cp -r "$app/mods/$m" "$repo/herdr-app/mods/"
 done
-cp "$app/layouts/orquestra.json" "$repo/herdr-app/layouts/"
+cp "$app"/layouts/{orquestra,tela-unica,trabalho}.json "$repo/herdr-app/layouts/"
 # Fora: capturas de tela e os arquivos de tipos que o próprio Herdr gera para o editor.
 find "$repo/herdr-app" \( -name 'herdr-shot*.png' -o -name 'gpui-kit.d.ts' -o -name 'jsconfig.json' \) -delete
 # As preferências do Exibir (painel e canvas), guardadas pelo app em shared.json.

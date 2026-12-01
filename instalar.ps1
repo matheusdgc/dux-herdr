@@ -42,18 +42,19 @@ New-Item -ItemType Directory -Force $backup | Out-Null
 foreach ($a in $alvos) {
   if (Test-Path $a.para) { Copy-Item $a.para (Join-Path $backup ($a.de -replace '\\', '_')) -Recurse -Force }
 }
-foreach ($f in (Join-Path $core "config.toml"), (Join-Path $app "layouts\orquestra.json"), (Join-Path $app "shared.json")) {
+$layoutFiles = Get-ChildItem (Join-Path $src "herdr-app\layouts\*.json") | ForEach-Object { Join-Path $app "layouts\$($_.Name)" }
+foreach ($f in @((Join-Path $core "config.toml"), (Join-Path $app "shared.json")) + $layoutFiles) {
   if (Test-Path $f) { Copy-Item $f $backup -Force }
 }
 
-Write-Host "3/5 Copiando scripts, templates, papéis, mods e layout"
+Write-Host "3/5 Copiando scripts, templates, papéis, mods e layouts"
 foreach ($a in $alvos) {
   New-Item -ItemType Directory -Force $a.para | Out-Null
   Copy-Item (Join-Path $src "$($a.de)\*") $a.para -Recurse -Force
 }
 Copy-Item (Join-Path $src "herdr-core\config.toml") (Join-Path $core "config.toml") -Force
 New-Item -ItemType Directory -Force (Join-Path $app "layouts") | Out-Null
-Copy-Item (Join-Path $src "herdr-app\layouts\orquestra.json") (Join-Path $app "layouts\orquestra.json") -Force
+Copy-Item (Join-Path $src "herdr-app\layouts\*.json") (Join-Path $app "layouts") -Force   # orquestra, tela-unica, trabalho
 
 Write-Host "4/5 Preferências do painel e PATH"
 $prefs = Join-Path $src "herdr-app\prefs.json"

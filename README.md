@@ -23,6 +23,18 @@ Personalização do [Herdr](https://herdr.dev) da Com Automação: um time de ag
 
 O instalador guarda tudo o que vai substituir em `~\herdr-backup-<data>`.
 
+## Telas
+
+Escolha o jeito de usar as telas em **exibir → Telas** ou no PowerShell com `herdr-telas.ps1 <modo>`:
+
+| Modo | Tela principal | Outra tela |
+|---|---|---|
+| `unica` | layout `tela-unica`: tudo numa janela, com o skillshare recolhido | nenhuma |
+| `horizontal` | layout `trabalho`: só os terminais | segunda janela do Herdr com o painel da orquestração à esquerda e o canvas à direita |
+| `vertical` | layout `trabalho` (use a horizontal como principal) | segunda janela com o painel em cima e o canvas embaixo, na tela vertical |
+
+A segunda janela é outra instância do Herdr com a pasta `~\.config\herdr-app-tela2`. Ela se liga ao mesmo `hc`, então vê os mesmos terminais, e abre maximizada na outra tela (no modo `vertical`, na tela mais alta do que larga). Os mods da orquestração são os mesmos nas duas janelas, por junção de pasta, e as preferências do Exibir são copiadas da janela principal. Para voltar a uma tela só, use o modo `unica`, que também fecha a segunda janela.
+
 | Programa | Para quê | Obrigatório |
 |---|---|---|
 | Herdr (`herdr-app`) e herdr-core (`hc`) | a janela e os terminais | sim |

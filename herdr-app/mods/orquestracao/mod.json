@@ -19,6 +19,22 @@
         "id": "orquestracao-panel"
       },
       "words": "painel orquestração recolher esconder mostrar cto"
+    },
+    {
+      "title": "Layout: uma tela",
+      "command": "layout.switch",
+      "args": {
+        "name": "tela-unica"
+      },
+      "words": "tela telas monitor layout orquestração"
+    },
+    {
+      "title": "Layout: só terminais (a orquestração está na outra tela)",
+      "command": "layout.switch",
+      "args": {
+        "name": "trabalho"
+      },
+      "words": "tela telas monitor layout orquestração"
     }
   ]
 }
