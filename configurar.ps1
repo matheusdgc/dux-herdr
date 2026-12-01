@@ -99,7 +99,8 @@ if ($Respostas) {
       if ($prov -notin @("ollama", "opencode") -and (Read-YesNo "  Fazer o login em $prov agora? (abre o opencode auth login; escolha o provedor e cole a chave lá)" $true)) {
         & opencode auth login
       }
-      $list = @(& opencode models $prov 2>$null | Select-Object -First 40)
+      # "opencode models" lists every provider it can reach; a provider without login is not there.
+      $list = @(& opencode models 2>$null | Where-Object { $_ -like "$prov/*" } | Select-Object -First 40)
       if ($list.Count) { Write-Host "  Alguns modelos de ${prov}:"; $list | ForEach-Object { Write-Host "    $_" } }
       else { Write-Host "  O OpenCode não listou modelos de $prov (falta o login?). Digite mesmo assim, se souber o nome." -ForegroundColor Yellow }
       $model = Read-Text "  Modelo (provedor/modelo, ex.: openrouter/qwen/qwen3-coder)"

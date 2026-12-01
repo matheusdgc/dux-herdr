@@ -19,6 +19,16 @@ LIMIT_RE="$LIMIT_RE"'|used (up )?(all (of )?)?(today.{0,3}s|your|the)( daily)? f
 LIMIT_RE="$LIMIT_RE"'|exceeded your (current )?quota|insufficient_quota|rate_limit(_exceeded)?|payment required|requires more credits|credit balance is too low|billing (hard )?limit|(key|spend(ing)?) limit (exceeded|reached)|tokens per (minute|day) .{0,40}(limit|exceeded)'
 
 is_limit() { grep -qiE "$LIMIT_RE"; }
+# model_matches <provider/model> <name on OpenCode's footer>: the same model, compared loosely
+# (openrouter/qwen/qwen3-coder ~ "Qwen3 Coder"). An empty footer counts as a match.
+norm() { printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9'; }
+model_matches() {
+  local want shown; want=$(norm "$(printf '%s' "${1##*/}" | sed 's/:free$//')"); shown=$(norm "$2")
+  [ -z "$shown" ] || [ -z "$want" ] && return 0
+  case "$shown" in *"$want"*) return 0;; esac
+  case "$want" in *"$shown"*) return 0;; esac
+  return 1
+}
 # The handoff quotes the previous screen: drop its limit lines, or the successor's
 # screen (which echoes the prompt) would look limited too.
 quote_tail() { grep -v '^\s*$' | grep -viE "$LIMIT_RE" | tail -15; }
@@ -41,6 +51,11 @@ if [ "$1" = "--self-test" ]; then
            "openrouter/qwen/qwen3-coder" "const MAX_TOKENS = 402;" "Reading billing.ts (credit balance UI)"; do
     echo "$s" | is_limit && { echo "FALSE HIT: $s"; ok=0; }
   done
+  for p in "openrouter/qwen/qwen3-coder|Qwen3 Coder" "opencode/flint-40b-free|Flint 40B Free" "openai/gpt-5.5|GPT-5.5" \
+           "opencode/deepseek-v4-pro|DeepSeek V4 Pro" "openrouter/qwen/qwen3-coder:free|Qwen3 Coder" "openai/gpt-5.5|"; do
+    model_matches "${p%%|*}" "${p#*|}" || { echo "MODEL MISS: $p"; ok=0; }
+  done
+  model_matches "openrouter/qwen/qwen3-coder" "Seaglass Alpha Free" && { echo "MODEL FALSE MATCH: Seaglass"; ok=0; }
   q=$(printf 'Lendo package.json\n┃ Personal is out of credits\n┃ Paid models are paused\n' | quote_tail)
   echo "$q" | is_limit && { echo "HANDOFF QUOTE TRIPS LIMIT: $q"; ok=0; }
   echo "$q" | grep -q 'Lendo package.json' || { echo "HANDOFF QUOTE LOST CONTEXT"; ok=0; }
@@ -104,6 +119,17 @@ for tpl in "${chain[@]}"; do
       # Ready means its input box is on screen ("ctrl+p commands"): other models take longer to boot.
       for i in $(seq 30); do hc read "$t" --lines 60 2>/dev/null | grep -q 'ctrl+p commands' && break; sleep 2; done
       sleep 2
+      # A model the provider can't serve (no login, wrong name) makes OpenCode fall back to another
+      # one in silence: if the footer doesn't show the template's model, skip to the next agent.
+      want=$(echo "$cmd" | grep -o '"model":"[^"]*"' | cut -d'"' -f4)
+      if [ -n "$want" ]; then
+        shown=$(hc read "$t" --lines 60 2>/dev/null | grep -o 'Build · [^·]*' | tail -1 | sed 's/^Build · //; s/ *\(Personal\|Free\|Paid\)\? *\/.*//')
+        if ! model_matches "$want" "$shown"; then
+          echo "[herdr-delegate] $t: o OpenCode abriu com \"$shown\", não com $want (falta o login do provedor? rode opencode auth login); passando para o próximo" >&2
+          hc kill "$t" >/dev/null 2>&1; hc rm "$t" >/dev/null 2>&1
+          wrongmodel=1; break
+        fi
+      fi
       r=$(hc send --json --wait --timeout 20 "$t" "$tbody
 
 $prompt" 2>&1)
@@ -128,6 +154,7 @@ $prompt" 2>&1)
   else
     out=$(hc run --bg --json --no-notify "${place[@]}" --name "$t" --cwd "$cwd" "$tpl" "$prompt" 2>&1)
   fi
+  if [ "${wrongmodel:-0}" = 1 ]; then wrongmodel=0; continue; fi   # opened with another model: next agent
   [ ${#place[@]} -gt 0 ] && name_tab "$t" &
   if ! echo "$out" | grep -q '"sent":true' && needs_person "$t"; then
     # The task was held back by a dialog (folder trust, MCP): wait for the answer, then deliver it.
