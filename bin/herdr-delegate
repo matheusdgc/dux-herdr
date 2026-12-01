@@ -22,6 +22,14 @@ is_limit() { grep -qiE "$LIMIT_RE"; }
 # model_matches <provider/model> <name on OpenCode's footer>: the same model, compared loosely
 # (openrouter/qwen/qwen3-coder ~ "Qwen3 Coder"). An empty footer counts as a match.
 norm() { printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9'; }
+# provider_ready <provider>: OpenCode can reach it (its own account and local Ollama always; others
+# need "opencode auth login" or the <PROVIDER>_API_KEY variable). No provider: a plain template.
+provider_ready() {
+  case "$1" in ''|opencode|ollama|lmstudio) return 0;; esac
+  local var; var="$(printf '%s' "$1" | tr 'a-z-' 'A-Z_')_API_KEY"
+  [ -n "$(printenv "$var" 2>/dev/null)" ] && return 0
+  opencode auth list 2>/dev/null | tr -d '\r' | awk '{print tolower($1)}' | grep -qx "$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
+}
 model_matches() {
   local want shown; want=$(norm "$(printf '%s' "${1##*/}" | sed 's/:free$//')"); shown=$(norm "$2")
   [ -z "$shown" ] || [ -z "$want" ] && return 0
@@ -56,6 +64,9 @@ if [ "$1" = "--self-test" ]; then
     model_matches "${p%%|*}" "${p#*|}" || { echo "MODEL MISS: $p"; ok=0; }
   done
   model_matches "openrouter/qwen/qwen3-coder" "Seaglass Alpha Free" && { echo "MODEL FALSE MATCH: Seaglass"; ok=0; }
+  for pr in "" opencode ollama; do provider_ready "$pr" || { echo "PROVIDER NOT READY: '$pr'"; ok=0; }; done
+  provider_ready zzzfake && { echo "PROVIDER FALSE READY: zzzfake"; ok=0; }
+  ZZZFAKE_API_KEY=x provider_ready zzzfake || { echo "PROVIDER KEY IGNORED"; ok=0; }
   q=$(printf 'Lendo package.json\n┃ Personal is out of credits\n┃ Paid models are paused\n' | quote_tail)
   echo "$q" | is_limit && { echo "HANDOFF QUOTE TRIPS LIMIT: $q"; ok=0; }
   echo "$q" | grep -q 'Lendo package.json' || { echo "HANDOFF QUOTE LOST CONTEXT"; ok=0; }
@@ -106,11 +117,20 @@ for tpl in "${chain[@]}"; do
   t="$name-${tpl%-dev}"   # hc names max 32 chars: login-front-antigravity
   echo "[herdr-delegate] $t: iniciando" >&2
   tfile="$TPL_DIR/$tpl.md"
+  # A chain can name a model this machine never registered (herdr-models): skip it.
+  if [ ! -f "$tfile" ]; then echo "[herdr-delegate] $t: template $tpl não existe nesta máquina; passando para o próximo" >&2; continue; fi
   if grep -q '^command:.*opencode' "$tfile" 2>/dev/null; then
     # OpenCode drops a multi-line first message pasted while it boots (2.4.x): start it,
     # wait until it is ready, then send the template's instructions with the task.
     cmd=$(sed -n '2,/^---$/s/^command: *//p' "$tfile")
     tbody=$(awk 'n>=2{print} /^---$/{n++}' "$tfile")
+    # A provider without login (opencode auth login, or <PROVIDER>_API_KEY) can't serve the model:
+    # skip it at once. Once logged in, the model is used with nothing else to change.
+    prov=$(echo "$cmd" | grep -o '"model":"[^"/]*' | cut -d'"' -f4)
+    if ! provider_ready "$prov"; then
+      echo "[herdr-delegate] $t: sem login do provedor $prov no OpenCode (opencode auth login); passando para o próximo" >&2
+      continue
+    fi
     # A send to an agent still booting can be dropped, and Enter doesn't unstick OpenCode once a
     # block is pasted: if --wait says not_started, close it and start a fresh one (3 tries).
     for try in 1 2 3; do
@@ -206,5 +226,5 @@ $prompt" 2>&1)
   fi
   echo "$t"; exit 0
 done
-echo "[herdr-delegate] todos os agentes da cadeia atingiram o limite: ${chain[*]}" >&2
+echo "[herdr-delegate] nenhum agente da cadeia pôde fazer a tarefa (limite, login do provedor ou template ausente): ${chain[*]}" >&2
 exit 3
