@@ -1,43 +1,31 @@
-# herdr-custom
+# goat-herdr
 
-Personalização do [Herdr](https://herdr.dev) da Com Automação: um time de agentes por projeto, com um CTO (Claude) que entrevista a pessoa, monta o time e delega para Claude, DeepSeek e Antigravity, com failover. Tem também um painel e um canvas que mostram tudo.
+Personalização do [Herdr](https://herdr.dev) para trabalhar com um time de agentes de IA por projeto.
 
-## Instalar numa máquina (cerca de 15 minutos com os programas já instalados)
+Cada projeto tem um **CTO** (Claude). Na primeira vez, ele entrevista a pessoa e monta o time do projeto: papéis prontos e papéis que ele cria. Depois, recebe as tarefas, escolhe o fluxo de trabalho e distribui o trabalho entre Claude, DeepSeek e Antigravity. Quando um modelo fica sem limite, o próximo da lista assume. Um **painel** e um **canvas** dentro do Herdr mostram quem está trabalhando, quem espera você e o que cada um entregou.
+
+## Instalar (cerca de 15 minutos com os programas já instalados)
 
 1. Instale os programas da tabela abaixo.
 2. Clone o repositório:
    ```powershell
-   git clone https://github.com/com-automacao/herdr-custom.git
+   git clone https://github.com/matheusdgc/goat-herdr.git
    ```
 3. Feche o Herdr por completo.
 4. Na pasta clonada, rode o instalador:
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\instalar.ps1
    ```
-5. Abra o Herdr e, num terminal dele (Git Bash), mude para o layout:
-   ```bash
-   herdr-app do layout.switch '{"name":"orquestra"}'
-   ```
+5. Abra o Herdr e escolha o layout em **exibir → Telas** (veja [Telas](#telas)). Também dá para escolher pelo terminal: `herdr-app do layout.switch '{"name":"orquestra"}'`.
 6. Faça login no `claude`, no `opencode` e no `agy`. O repositório não guarda senhas nem logins.
 7. O layout tem o painel **skillshare**, que não vem neste repositório. Para instalá-lo, peça a um agente no Herdr: `Read ~/.config/herdr-app/AGENTS.md, then add this mod: https://github.com/runkids/skillshare/tree/main/herdr/skillshare-mod`.
 
-O instalador guarda tudo o que vai substituir em `~\herdr-backup-<data>`.
-
-## Telas
-
-Escolha o jeito de usar as telas em **exibir → Telas** ou no PowerShell com `herdr-telas.ps1 <opção>`. Cada organização de telas tem duas opções:
-
-| Telas | Opção | Tela principal | Outra tela | Para quê |
-|---|---|---|---|---|
-| Uma | `unica` (Visão geral) | `tela-unica`: terminais e painel da orquestração; skillshare recolhido | nenhuma | ver o time sem trocar de janela |
-| Uma | `unica-foco` (Foco) | `tela-unica-foco`: terminais largos, painel recolhido; o botão Orquestração da barra de abas mostra quantos esperam você | nenhuma | escrever código com o máximo de espaço |
-| Uma vertical | `vertical-unica` (Tudo numa coluna) | `tela-vertical`: abas em cima, terminais, o painel da orquestração e, embaixo, espaços e agentes lado a lado (Ctrl+Shift+B recolhe essa faixa) | nenhuma | usar o Herdr inteiro num monitor em pé |
-| Duas lado a lado | `horizontal` (Acompanhar) | `trabalho`: terminais e barra lateral | painel à esquerda e canvas à direita | acompanhar o time inteiro o tempo todo |
-| Duas lado a lado | `horizontal-canvas` (Canvas em foco) | `trabalho-foco`: só terminais, sem barra lateral (Ctrl+Shift+B traz de volta) | "Esperando você" no topo e o canvas grande | ver o fluxo e responder rápido |
-| Vertical + horizontal | `vertical` (Acompanhar) | `trabalho` | na vertical, painel em cima e canvas embaixo | lista e diagrama juntos |
-| Vertical + horizontal | `vertical-lista` (Lista) | `trabalho-foco` | na vertical, o painel inteiro de cima a baixo; o canvas abre pelo botão | ver muitos CTOs e papéis de uma vez |
-
-A segunda janela é outra instância do Herdr com a pasta `~\.config\herdr-app-tela2`. Ela se liga ao mesmo `hc`, então vê os mesmos terminais, e abre maximizada na outra tela (nas opções verticais, na tela mais alta do que larga). Os mods da orquestração são os mesmos nas duas janelas, por junção de pasta, e as preferências do Exibir são copiadas da janela principal. Para voltar a uma tela só, escolha uma opção de uma tela: ela também fecha a segunda janela.
+O instalador:
+- confere os programas e para se o Herdr estiver aberto;
+- guarda tudo o que vai substituir em `~\herdr-backup-<data>`;
+- copia os arquivos e põe `~\.local\bin` no PATH;
+- grava as preferências do painel;
+- roda os autotestes dos scripts.
 
 | Programa | Para quê | Obrigatório |
 |---|---|---|
@@ -48,23 +36,58 @@ A segunda janela é outra instância do Herdr com a pasta `~\.config\herdr-app-t
 | OpenCode (`opencode`), com o modelo `opencode/deepseek-v4.1-flash-free` | o template `deepseek-dev` | para o failover |
 | Antigravity CLI (`agy`) | o template `antigravity-dev` | para o failover |
 
-## Como funciona
+## O CTO de cada projeto
 
-- **Novo CTO:** no painel Orquestração, clique em **+ CTO** e escolha o projeto (ou "Outra pasta…"). O CTO abre como aba no espaço do projeto e fica ligado a ele pelo rótulo `herdr.project`.
-- **Entrevista:** na primeira vez em um projeto, o CTO lê o código e faz perguntas, uma por vez: produto, estágio, plataformas, stack, prioridades, limites e ritmo. Com as respostas, monta o time. Pode usar os papéis globais (PO, UI/UX, Back, Front, QA, Segurança, DevOps) e criar outros, como dados, IA, mobile, SRE ou growth. Ele mostra a proposta e espera o seu sim.
-- **Onde fica o time:** em `<projeto>/.herdr/team.md` e `<projeto>/.herdr/roles/<papel>.md`. A pasta `.herdr/` fica fora do git do projeto.
-- **Outros CTOs:** cada CTO roda `herdr-ctos` para ver o que os outros fazem (projeto, time, orquestrações, decisões). Ele lê, mas não edita outro projeto.
-- **Instruções do CTO:** ficam em `herdr-core/prompts/cto.md` e entram como prompt de sistema (`claude --append-system-prompt-file`). Elas não aparecem na conversa e continuam valendo depois de um `/clear` ou de uma compactação.
-- **Painel:** no topo, "Esperando você" mostra cada pergunta pendente. Abaixo, cada CTO aparece com os seus runs e os papéis por fase. Um run terminado pode ser arquivado e restaurado, e nada é apagado. O canvas agrupa as orquestrações por CTO. O botão **exibir** abre as preferências, que valem no painel e no canvas.
+- **Criar:** no painel Orquestração, clique em **+ CTO** e escolha o projeto (ou "Outra pasta…", que ganha um espaço novo). O CTO abre como aba no espaço do projeto e fica ligado a ele pelo rótulo `herdr.project`. Se o projeto já tem CTO, o botão leva até ele. Pelo terminal: `hc run cto "tarefa"` na pasta do projeto.
+- **Entrevista:** na primeira vez, o CTO lê o código e pergunta, uma coisa por vez, só o que o código não respondeu: produto, estágio, plataformas, stack, prioridades, limites e ritmo.
+- **Time:** com as respostas, o CTO propõe o time numa tabela e espera o seu sim. Pode usar os papéis globais (PO, UI/UX, Back, Front, QA, Segurança, DevOps) e criar outros, como dados, IA, mobile, fiscal ou motion. Também pode substituir um papel global só naquele projeto, como um `front` especializado.
+- **Onde fica:** em `<projeto>/.herdr/team.md` e `<projeto>/.herdr/roles/<papel>.md`, fora do git do projeto. O CTO também guarda uma cópia na página `decisions/time-herdr.md` do ai-memory do projeto. Numa pasta nova ou em outra máquina, ele restaura o time de lá em vez de refazer a entrevista.
+- **Outros CTOs:** cada CTO roda `herdr-ctos` para ver o que os outros estão fazendo: projeto, estado, time, orquestrações e decisões. Ele lê os outros projetos, mas não edita nenhum.
+- **Instruções:** ficam em `herdr-core/prompts/cto.md` e entram como prompt de sistema (`claude --append-system-prompt-file`). A conversa começa só com a tarefa, e as regras continuam valendo depois de um `/clear` ou de uma compactação.
+- **Trabalho do time:** o CTO delega com `herdr-role <papel> <run> <pasta> "<tarefa>"`. Cada papel abre como aba com o nome `<run>-<papel>-<agente>`, escreve o relatório em `.herdr/runs/<run>/<papel>.md` e segue a cadeia de modelos do papel. Perguntas na tela de um agente geram uma notificação do Windows. O agente retoma sozinho quando você responde.
+
+## Painel e canvas
+
+O painel **Orquestração** fica no lado direito da janela.
+
+- **Esperando você:** no topo, cada CTO ou papel parado esperando você aparece com a pergunta, as opções, o projeto e há quanto tempo espera. Um clique leva ao agente, e a resposta é sempre dada lá.
+- **Árvore por CTO:** cada CTO, com os seus runs e, dentro de cada run, os papéis por fase. Quem espera você vem primeiro. O cabeçalho do CTO mostra o estado, o projeto e se a entrevista ainda não gravou o time, e tem botões para abrir o time e ir até o CTO.
+- **Papéis:** cada linha mostra o estado (trabalhando, esperando você, entregou), "refeito N×", o veredito de QA e segurança e a tag do modelo usado. Em runs antigos, a tag mostra o modelo provável, apagado e com "?". Com a prévia ligada, aparecem as últimas linhas da tela de quem trabalha.
+- **Arquivar:** um run terminado sai da lista com **Arquivar este run**. A pasta vai para `.herdr/runs/_arquivo` e nada é apagado. A seção **Arquivados**, no fim do painel, restaura.
+- **Botões do topo:** **+ CTO**, **canvas**, **dividir** (canvas ao lado do terminal), **exibir** (preferências) e **recolher**. Para trazer o painel de volta, use o botão **Orquestração** da barra de abas, que mostra quantos agentes esperam você.
+- **Canvas:** cada run vira um diagrama de fluxo, com o CTO à esquerda e os papéis por fase. Os runs ficam agrupados por CTO. Dá para arrastar os cards (a posição fica salva por run) e voltar ao arranjo automático com **organizar**. Abre em janela, em tela dividida ou numa aba da área principal.
+- **Exibir:** tamanho do texto e do card, densidade, o que aparece (prévia, modelo, vereditos, decisões), papéis visíveis, ordem dos runs, agrupar por CTO, onde o canvas abre, cores de estado e **Telas**. As preferências valem no painel e no canvas.
+
+## Telas
+
+Escolha em **exibir → Telas**, ou no PowerShell com `herdr-telas.ps1 <opção>`:
+
+| Telas | Opção | Tela principal | Outra tela | Para quê |
+|---|---|---|---|---|
+| Uma | `unica` (Visão geral) | `tela-unica`: terminais e painel da orquestração; skillshare recolhido | — | ver o time sem trocar de janela |
+| Uma | `unica-foco` (Foco) | `tela-unica-foco`: terminais largos, painel recolhido; o botão Orquestração mostra quantos esperam você | — | escrever código com o máximo de espaço |
+| Uma vertical | `vertical-unica` (Tudo numa coluna) | `tela-vertical`: abas em cima, terminais, painel e, embaixo, espaços e agentes lado a lado (Ctrl+Shift+B recolhe essa faixa) | — | usar o Herdr inteiro num monitor em pé |
+| Duas lado a lado | `horizontal` (Acompanhar) | `trabalho`: terminais e barra lateral | painel à esquerda e canvas à direita | acompanhar o time o tempo todo |
+| Duas lado a lado | `horizontal-canvas` (Canvas em foco) | `trabalho-foco`: só terminais, sem barra lateral (Ctrl+Shift+B traz de volta) | "Esperando você" no topo e o canvas grande | ver o fluxo e responder rápido |
+| Vertical + horizontal | `vertical` (Acompanhar) | `trabalho` | na vertical, painel em cima e canvas embaixo | lista e diagrama juntos |
+| Vertical + horizontal | `vertical-lista` (Lista) | `trabalho-foco` | na vertical, o painel inteiro; o canvas abre pelo botão | ver muitos CTOs e papéis de uma vez |
+
+Com duas telas, a outra tela recebe uma segunda instância do Herdr, com a pasta `~\.config\herdr-app-tela2`:
+- Ela se liga ao mesmo `hc`, então vê os mesmos terminais.
+- Abre maximizada na outra tela. Nas opções verticais, escolhe a tela mais alta do que larga.
+- Os mods da orquestração são os mesmos nas duas janelas, por junção de pasta, e as preferências do Exibir vêm da janela principal.
+- Uma opção de tela única fecha a segunda janela.
 
 ## O que tem aqui
 
-| Pasta | Vai para |
-|---|---|
-| `bin/` (herdr-delegate, herdr-role, herdr-runs, herdr-ctos, herdr-watch, herdr-preflight, herdr-notify.ps1) | `~\.local\bin` |
-| `herdr-core/` (templates, papéis globais, workflows, `config.toml` com o Git Bash) | `%APPDATA%\herdr-core` |
-| `herdr-app/mods/` (orquestracao, orquestracao-canvas) e `layouts/orquestra.json` | `~\.config\herdr-app` |
-| `herdr-app/prefs.json` (preferências do Exibir) | dentro de `~\.config\herdr-app\shared.json` |
+| Pasta | Vai para | O quê |
+|---|---|---|
+| `bin/` | `~\.local\bin` | `herdr-delegate` (roda um agente com a cadeia de modelos e o failover), `herdr-role` (um papel do time), `herdr-runs` (os runs em JSON, arquivar e restaurar), `herdr-ctos` (o que cada CTO faz), `herdr-watch` (notifica quando um CTO espera você), `herdr-preflight` (confere o projeto antes do time começar), `herdr-notify.ps1` (notificação do Windows), `herdr-telas.ps1` (as opções de telas) |
+| `herdr-core/` | `%APPDATA%\herdr-core` | templates dos agentes, `prompts/cto.md` (instruções do CTO), papéis globais e `roles/workflows.md`, `config.toml` (Git Bash como shell) |
+| `herdr-app/mods/` | `~\.config\herdr-app\mods` | `orquestracao` (painel, Exibir, Novo CTO) e `orquestracao-canvas` |
+| `herdr-app/layouts/` | `~\.config\herdr-app\layouts` | `orquestra`, `tela-unica`, `tela-unica-foco`, `tela-vertical`, `trabalho`, `trabalho-foco` (os da segunda tela, o `herdr-telas.ps1` cria) |
+| `herdr-app/prefs.json` | `~\.config\herdr-app\shared.json` | preferências do Exibir |
+| `instalar.ps1`, `exportar.sh` | — | instalar numa máquina e mandar as mudanças para cá |
 
 ## Atualizar este repositório
 
@@ -74,6 +97,6 @@ Toda mudança na personalização do Herdr vem para cá. Na máquina onde a muda
 ./exportar.sh "o que mudou"
 ```
 
-O script copia os arquivos da máquina para o repositório, faz o commit e o push. Sem a mensagem, ele só mostra o que mudou.
+O script copia os arquivos da máquina para o repositório, faz o commit e o push. Sem a mensagem, ele só mostra o que mudou. Para levar a mudança a outra máquina, rode lá `git pull` e o `instalar.ps1` de novo.
 
-Para levar a mudança a outra máquina, rode lá `git pull` e o `instalar.ps1` de novo.
+O repositório é público: nada de senhas, e-mails, caminhos da máquina ou dados de projetos.

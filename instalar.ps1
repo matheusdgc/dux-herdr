@@ -1,5 +1,5 @@
 ﻿# Instala a personalização do Herdr (orquestração do time de agentes) nesta máquina.
-# Vem do repositório com-automacao/herdr-custom: git clone, depois este script.
+# Vem do repositório matheusdgc/goat-herdr: git clone, depois este script.
 # Rode com o Herdr FECHADO:  powershell -ExecutionPolicy Bypass -File .\instalar.ps1
 # Tudo o que for substituído vai antes para ~\herdr-backup-<data>.
 $ErrorActionPreference = "Stop"
