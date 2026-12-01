@@ -1,6 +1,6 @@
-# goat-herdr
+# Goat Herdr
 
-Personalização do [Herdr](https://herdr.dev) para trabalhar com um time de agentes de IA por projeto.
+**Goat Herdr** é um conjunto de mods, scripts e templates para o [Herdr](https://herdr.dev) que coloca um time de agentes de IA em cada projeto.
 
 Cada projeto tem um **CTO** (Claude). Na primeira vez, ele entrevista a pessoa e monta o time do projeto: papéis prontos e papéis que ele cria. Depois, recebe as tarefas, escolhe o fluxo de trabalho e distribui o trabalho entre Claude, DeepSeek e Antigravity. Quando um modelo fica sem limite, o próximo da lista assume. Um **painel** e um **canvas** dentro do Herdr mostram quem está trabalhando, quem espera você e o que cada um entregou.
 
@@ -48,13 +48,13 @@ O instalador:
 
 ## Painel e canvas
 
-O painel **Orquestração** fica no lado direito da janela.
+O painel do Goat Herdr fica no lado direito da janela, com o título **Goat Herdr**.
 
 - **Esperando você:** no topo, cada CTO ou papel parado esperando você aparece com a pergunta, as opções, o projeto e há quanto tempo espera. Um clique leva ao agente, e a resposta é sempre dada lá.
 - **Árvore por CTO:** cada CTO, com os seus runs e, dentro de cada run, os papéis por fase. Quem espera você vem primeiro. O cabeçalho do CTO mostra o estado, o projeto e se a entrevista ainda não gravou o time, e tem botões para abrir o time e ir até o CTO.
 - **Papéis:** cada linha mostra o estado (trabalhando, esperando você, entregou), "refeito N×", o veredito de QA e segurança e a tag do modelo usado. Em runs antigos, a tag mostra o modelo provável, apagado e com "?". Com a prévia ligada, aparecem as últimas linhas da tela de quem trabalha.
 - **Arquivar:** um run terminado sai da lista com **Arquivar este run**. A pasta vai para `.herdr/runs/_arquivo` e nada é apagado. A seção **Arquivados**, no fim do painel, restaura.
-- **Botões do topo:** **+ CTO**, **canvas**, **dividir** (canvas ao lado do terminal), **exibir** (preferências) e **recolher**. Para trazer o painel de volta, use o botão **Orquestração** da barra de abas, que mostra quantos agentes esperam você.
+- **Botões do topo:** **+ CTO**, **canvas**, **dividir** (canvas ao lado do terminal), **exibir** (preferências) e **recolher**. Para trazer o painel de volta, use o botão **Goat Herdr** da barra de abas, que mostra quantos agentes esperam você.
 - **Canvas:** cada run vira um diagrama de fluxo, com o CTO à esquerda e os papéis por fase. Os runs ficam agrupados por CTO. Dá para arrastar os cards (a posição fica salva por run) e voltar ao arranjo automático com **organizar**. Abre em janela, em tela dividida ou numa aba da área principal.
 - **Exibir:** tamanho do texto e do card, densidade, o que aparece (prévia, modelo, vereditos, decisões), papéis visíveis, ordem dos runs, agrupar por CTO, onde o canvas abre, cores de estado e **Telas**. As preferências valem no painel e no canvas.
 
@@ -65,7 +65,7 @@ Escolha em **exibir → Telas**, ou no PowerShell com `herdr-telas.ps1 <opção>
 | Telas | Opção | Tela principal | Outra tela | Para quê |
 |---|---|---|---|---|
 | Uma | `unica` (Visão geral) | `tela-unica`: terminais e painel da orquestração; skillshare recolhido | — | ver o time sem trocar de janela |
-| Uma | `unica-foco` (Foco) | `tela-unica-foco`: terminais largos, painel recolhido; o botão Orquestração mostra quantos esperam você | — | escrever código com o máximo de espaço |
+| Uma | `unica-foco` (Foco) | `tela-unica-foco`: terminais largos, painel recolhido; o botão Goat Herdr mostra quantos esperam você | — | escrever código com o máximo de espaço |
 | Uma vertical | `vertical-unica` (Tudo numa coluna) | `tela-vertical`: abas em cima, terminais, painel e, embaixo, espaços e agentes lado a lado (Ctrl+Shift+B recolhe essa faixa) | — | usar o Herdr inteiro num monitor em pé |
 | Duas lado a lado | `horizontal` (Acompanhar) | `trabalho`: terminais e barra lateral | painel à esquerda e canvas à direita | acompanhar o time o tempo todo |
 | Duas lado a lado | `horizontal-canvas` (Canvas em foco) | `trabalho-foco`: só terminais, sem barra lateral (Ctrl+Shift+B traz de volta) | "Esperando você" no topo e o canvas grande | ver o fluxo e responder rápido |
@@ -91,7 +91,7 @@ Com duas telas, a outra tela recebe uma segunda instância do Herdr, com a pasta
 
 ## Atualizar este repositório
 
-Toda mudança na personalização do Herdr vem para cá. Na máquina onde a mudança foi feita, rode no Git Bash:
+Toda mudança no Goat Herdr vem para cá. Na máquina onde a mudança foi feita, rode no Git Bash:
 
 ```bash
 ./exportar.sh "o que mudou"

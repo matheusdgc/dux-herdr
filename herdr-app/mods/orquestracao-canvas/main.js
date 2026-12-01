@@ -317,7 +317,7 @@ export default class OrquestracaoCanvas extends View {
     const btn = (id, label, fn) => div().id(id).px(8).py(3).rounded(5).cursor_pointer().text_size(12).text_color(t.muted)
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((e, cx) => { fn(e, cx); cx.notify(); }).child(label);
     return h_flex().h(BAR).px(12).gap(6).items_center().bg(t.chrome).border_b(1).border_color(t.border)
-      .child(div().text_size(13).font_semibold().text_color(t.foreground).pr(8).child("Orquestração"))
+      .child(div().text_size(13).font_semibold().text_color(t.foreground).pr(8).child("Goat Herdr"))
       .child(this.runPicker(t, r))
       .child(btn("zoom-out", "−", () => { this.zoomAt(1 / 1.2); this.remember(r); }))
       .child(div().w(40).text_center().text_size(11).text_color(t.dim).child(`${Math.round(this.zoom * 100)}%`))

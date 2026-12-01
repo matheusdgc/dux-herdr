@@ -1,4 +1,4 @@
-﻿# Instala a personalização do Herdr (orquestração do time de agentes) nesta máquina.
+﻿# Instala o Goat Herdr (o time de agentes do Herdr: mods, scripts e templates) nesta máquina.
 # Vem do repositório matheusdgc/goat-herdr: git clone, depois este script.
 # Rode com o Herdr FECHADO:  powershell -ExecutionPolicy Bypass -File .\instalar.ps1
 # Tudo o que for substituído vai antes para ~\herdr-backup-<data>.
@@ -69,7 +69,7 @@ if (-not (($path -split ';') -contains $bin)) {
 Write-Host "5/5 Conferindo"
 & "C:\Program Files\Git\bin\bash.exe" -lc "export PATH=`"`$HOME/.local/bin:`$PATH`"; herdr-delegate --self-test >/dev/null && echo '   herdr-delegate ok'; python `$HOME/.local/bin/herdr-runs --self-test >/dev/null && echo '   herdr-runs ok'; python `$HOME/.local/bin/herdr-watch --self-test >/dev/null && echo '   herdr-watch ok'; python `$HOME/.local/bin/herdr-ctos --self-test >/dev/null && echo '   herdr-ctos ok'"
 Write-Host ""
-Write-Host "Pronto. Abra o Herdr e, num terminal dele (Git Bash), rode:" -ForegroundColor Green
+Write-Host "Goat Herdr instalado. Abra o Herdr e, num terminal dele (Git Bash), rode:" -ForegroundColor Green
 Write-Host "   herdr-app do layout.switch '{`"name`":`"orquestra`"}'"
 if (-not (Test-Path (Join-Path $app "mods\skillshare"))) {
   Write-Host "O layout orquestra tem o painel skillshare: instale o mod dele (veja o README)." -ForegroundColor Yellow

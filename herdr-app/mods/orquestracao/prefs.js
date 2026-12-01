@@ -33,7 +33,7 @@ export const DEFAULTS = {
 // Abre o canvas do jeito escolhido em "Onde o canvas abre".
 export function openCanvas(run, p = prefs()) {
   if (p.canvasOpen === "split") return run("pane.split", splitArgs(p));
-  if (p.canvasOpen === "tab") return run("tab.new", { mod: "orquestracao-canvas", name: "Orquestração" });
+  if (p.canvasOpen === "tab") return run("tab.new", { mod: "orquestracao-canvas", name: "Goat Herdr" });
   return run("mod.open", { name: "orquestracao-canvas" });
 }
 

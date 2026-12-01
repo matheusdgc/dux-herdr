@@ -1,36 +1,36 @@
 {
   "place": "none",
-  "title": "Orquestração (canvas)",
+  "title": "Goat Herdr · Canvas",
   "overlay": {
     "width": 1800,
     "height": 930
   },
   "palette": [
     {
-      "title": "Canvas da orquestração",
+      "title": "Goat Herdr: canvas",
       "command": "mod.open",
       "args": {
         "name": "orquestracao-canvas"
       },
-      "words": "time agentes cto papéis fluxo diagrama canvas"
+      "words": "time agentes cto papéis fluxo diagrama canvas goat herdr"
     },
     {
-      "title": "Canvas da orquestração em tela dividida",
+      "title": "Goat Herdr: canvas em tela dividida",
       "command": "pane.split",
       "args": {
         "direction": "right",
         "mod": "orquestracao-canvas"
       },
-      "words": "time agentes cto canvas dividir lado split"
+      "words": "time agentes cto canvas dividir lado split goat herdr"
     },
     {
-      "title": "Canvas da orquestração em aba",
+      "title": "Goat Herdr: canvas em aba",
       "command": "tab.new",
       "args": {
         "mod": "orquestracao-canvas",
-        "name": "Orquestração"
+        "name": "Goat Herdr"
       },
-      "words": "time agentes cto papéis fluxo diagrama canvas aba"
+      "words": "time agentes cto papéis fluxo diagrama canvas aba goat herdr"
     }
   ]
 }

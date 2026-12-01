@@ -659,7 +659,7 @@ export default class Orquestracao extends View {
         .text_size(12).bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted)
         .hover((s) => s.bg(t.hover)).on_click(() => run("layout.toggle", { id: PANEL }))
         .child(svg(`${CHROME}/panel-right.svg`).size(14).flex_none().text_color(on ? t.foreground : t.dim))
-        .child("Orquestração")
+        .child("Goat Herdr")
         .children(n ? [h_flex().px(5).h(16).rounded(8).items_center().bg(c.blocked).text_size(10.5).text_color(t.background).child(String(n))] : []));
   }
 
@@ -691,7 +691,7 @@ export default class Orquestracao extends View {
     return v_flex().size_full().bg(t.chrome)
       .child(h_flex().px(12).pt(10).pb(6).items_center().justify_between()
         .child(div().id("title").cursor_pointer().text_size(13 * p.text).font_semibold().text_color(t.foreground)
-          .on_click((_e, cx) => this.refresh(cx)).child("Orquestração"))   // click: read the runs again
+          .on_click((_e, cx) => this.refresh(cx)).child("Goat Herdr"))   // click: read the runs again
         .child(h_flex().gap(2)
           .child(this.button(t, p, "newcto", "+ CTO", () => openNewCto()))
           .child(this.button(t, p, "canvas", "canvas", () => openCanvas(run, p)))

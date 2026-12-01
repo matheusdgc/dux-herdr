@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# exportar.sh: copia a personalização do Herdr desta máquina para este repositório, faz o commit
+# exportar.sh: copia o Goat Herdr desta máquina para este repositório, faz o commit
 # e manda para o GitHub. Rode depois de qualquer mudança (Git Bash):
 #   ./exportar.sh "o que mudou"
 # Sem mensagem, só copia e mostra o que mudou, sem commit.
