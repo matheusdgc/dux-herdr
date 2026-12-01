@@ -1,0 +1,469 @@
+// Canvas da orquestração: um run do time como diagrama de fluxo. O CTO à esquerda, os papéis por
+// fase em colunas, ligados por curvas tracejadas. Cada card tem uma faixa com a cor do estado, o
+// modelo, a tela ao vivo (ou o começo do relatório) e uma nota com as últimas decisões do CTO.
+// Só o que está acontecendo se mexe: a curva que chega num papel trabalhando pulsa, o card que
+// espera a pessoa pulsa a borda. Tudo segue as preferências de "Exibir" (prefs.js, as mesmas do painel).
+// Arraste para mover, Ctrl+roda para zoom. Clicar num card vivo vai ao terminal; num card
+// terminado, abre o relatório na gaveta da direita. Dados: herdr-runs (disco) e hc read (telas).
+import { View, div, svg, PathBuilder } from "gpui-kit";
+import { v_flex, h_flex, TextView } from "gpui-base";
+import { exec, hc, home, spaces, terminals, run, theme, settings, readTextFile, checking, openOverlay, closeOverlay, props, window as win } from "herdr";
+import { modelOf, modelTag } from "./model.js";
+import { prefs, stateColors, splitArgs, orderRuns } from "./prefs.js";
+import { phases, roleLabel, ctoKey } from "./team.js";
+
+const CHROME = "mods/workspace-chrome";
+const GAP = 120, VGAP = 44, NOTE_W = 260, NOTE_H = 170, DOT = 22, BAR = 52;
+const ZOOM_MAX = 1.25;   // the fit stays readable: below prefs().zoomMin the canvas scrolls instead
+const STATE = { blocked: "esperando você", working: "trabalhando", done: "entregou", idle: "parado", none: "sem relatório", gone: "encerrado" };
+
+function ago(ms) {
+  const m = Math.floor((Date.now() - ms) / 60000);
+  if (m < 1) return "agora";
+  if (m < 60) return `há ${m} min`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `há ${h} h` : `há ${Math.floor(h / 24)} d`;
+}
+
+const word = (s) => (s === "error" ? "blocked" : s);
+const good = (v) => /^(APROVADO|SEM BLOQUEIO)/i.test(v ?? "");
+
+// The run's live terminals: roles by name (<run>-<role>-<agent>), the CTO by its herdr.run label
+// (herdr-role sets it), else the address saved in cto.json, else the parent of a live role.
+function liveOf(all, r) {
+  const names = r.roles.map((x) => x.role).filter((n) => /^[a-z][a-z0-9]{1,10}$/.test(n));
+  const re = names.length && new RegExp(`^${r.run.replace(/[^a-z0-9-]/g, "")}-(${names.join("|")})-([a-z]+)$`);
+  const roles = {};
+  for (const t of all) {
+    const m = re && t.state === "live" && re.exec(t.name ?? "");
+    if (m) roles[m[1]] = { address: t.address, agent: m[2], status: word(t.status), parent: t.parent };
+  }
+  const ctos = all.filter((t) => t.state === "live" && t.template === "cto");
+  const cto = ctos.find((t) => t.labels?.["herdr.run"] === r.run)
+    ?? ctos.find((t) => t.address === r.cto?.address && (!r.cto?.name || t.name === r.cto.name))
+    ?? ctos.find((t) => Object.values(roles).some((x) => x.parent === t.address));
+  return { roles, cto: cto ? { address: cto.address, name: cto.name, status: word(cto.status) } : null };
+}
+
+function roleState(info, live) {
+  if (live) return live.status === "blocked" ? "blocked" : live.status === "working" ? "working" : info?.fresh ? "done" : "idle";
+  if (!info) return null;
+  return info.report && info.fresh ? "done" : "none";
+}
+
+// Card size in world units from the preferences: compact keeps title, state and model only.
+function cardSize(p) {
+  const k = p.text;
+  const W = 300 * p.card;
+  if (p.density === "compact") return { W, H: 74 * k };
+  const preview = p.screen ? p.lines * 15 * k + 14 : 0;
+  return { W, H: 70 * k + preview + (p.verdict ? 28 * k : 6) };
+}
+
+export default class OrquestracaoCanvas extends View {
+  init(_props, cx) {
+    this.runs = [];
+    this.sel = null;
+    this.screens = {};        // address -> last lines
+    this.zoom = 1;
+    this.pan = { x: 40, y: BAR + 40 };
+    this.placed = null;       // run whose zoom and position were set (fit or restored)
+    this.doc = null;
+    if (checking()) return;
+    this.refresh(cx);
+    cx.timer.every(5000, (cx) => { if (win()?.visible !== false) this.refresh(cx); });
+    cx.timer.every(2500, (cx) => { if (win()?.visible !== false) this.readScreens(cx); });
+  }
+
+  refresh(cx) {
+    if (this.busy) return;
+    this.busy = true;
+    cx.spawn(async (cx) => {
+      try {
+        const folders = new Set(spaces().map((s) => s.folder).filter(Boolean));
+        for (const t of terminals()) if (t.state === "live" && t.cwd) folders.add(t.cwd);
+        const r = await exec("python", [`${home()}/.local/bin/herdr-runs`, ...folders], { timeout: 20000 });
+        this.runs = JSON.parse(r.stdout || "[]");
+        this.error = null;
+      } catch (e) { this.error = String(e?.message ?? e); }
+      this.busy = false;
+      cx.notify();
+    });
+  }
+
+  visibleRuns() {
+    const p = prefs(), all = terminals();
+    const active = (r) => Object.values(liveOf(all, r).roles).some((x) => x.status === "working" || x.status === "blocked");
+    const runs = orderRuns(this.runs.filter((r) => !r.archived), active, p);
+    return p.activeOnly ? runs.filter(active) : runs;
+  }
+
+  // Cards the person dragged, per run: { key: { dx, dy } } in world units, kept in localStorage.
+  offsets(r) {
+    if (this.dragOffsets?.dir === r.dir) return this.dragOffsets.map;
+    try { return JSON.parse(localStorage.getItem(`cards:${r.dir}`) ?? "{}") ?? {}; } catch { return {}; }
+  }
+
+  saveOffsets(r, map) {
+    try {
+      if (Object.keys(map).length) localStorage.setItem(`cards:${r.dir}`, JSON.stringify(map));
+      else localStorage.removeItem(`cards:${r.dir}`);
+    } catch { /* storage off */ }
+  }
+
+  // Press on a card or the note: a drag moves it, a press without movement stays a click.
+  grab(r, key) {
+    return (e, cx) => {
+      cx.stop_propagation();
+      const k = settings().zoom || 1;
+      const map = { ...this.offsets(r) };
+      this.dragged = false;
+      this.drag = { r, key, x: e.position.x / k, y: e.position.y / k, base: map[key] ?? { dx: 0, dy: 0 }, moved: false };
+      this.dragOffsets = { dir: r.dir, map };
+    };
+  }
+
+  // The runs grouped by their CTO, in run order: [{ key, runs, live }].
+  groups() {
+    const all = terminals(), by = new Map();
+    for (const r of this.visibleRuns()) {
+      const key = ctoKey(r, all);
+      if (!by.has(key)) by.set(key, []);
+      by.get(key).push(r);
+    }
+    return [...by.entries()].map(([key, runs]) => ({ key, runs, live: runs.map((r) => liveOf(all, r)) }));
+  }
+
+  current() {
+    const runs = this.visibleRuns();
+    if (!runs.length) return null;
+    const pick = runs.find((r) => r.dir === this.sel);
+    if (pick) return pick;
+    // Default: in the chosen CTO (if any), a run with someone working or waiting, else the newest.
+    const all = terminals();
+    const mine = this.selCto ? runs.filter((r) => ctoKey(r, all) === this.selCto) : [];
+    const pool = mine.length ? mine : runs;
+    return pool.find((r) => Object.values(liveOf(all, r).roles).some((x) => x.status === "working" || x.status === "blocked")) ?? pool[0];
+  }
+
+  readScreens(cx) {
+    const r = this.current(), p = prefs();
+    if (!r || this.reading || !p.screen || p.density === "compact") return;
+    const live = liveOf(terminals(), r);
+    const addrs = [...Object.values(live.roles).map((x) => x.address), live.cto?.address].filter(Boolean);
+    if (!addrs.length) return;
+    this.reading = true;
+    cx.spawn(async (cx) => {
+      for (const a of addrs) {
+        try {
+          const out = await hc(["read", a, "--lines", "80"]);
+          this.screens[a] = (out.stdout ?? "").split(/\r?\n/).map((l) => l.replace(/\s+$/, "")).filter((l) => l.trim()).slice(-14);
+        } catch { /* gone between listing and reading */ }
+      }
+      this.reading = false;
+      cx.notify();
+    });
+  }
+
+  // World layout: CTO in column 0, each phase with roles in the next column, centred vertically.
+  layout(r, W, H) {
+    const hidden = prefs().hideRoles;
+    const byRole = Object.fromEntries(r.roles.filter((x) => !hidden.includes(x.role)).map((x) => [x.role, x]));
+    const cols = phases(r.roles, hidden).map(([phase, roles]) => ({ phase, roles: roles.map((x) => x.role) }));
+    const tallest = Math.max(1, ...cols.map((c) => c.roles.length));
+    const colH = (n) => n * H + (n - 1) * VGAP;
+    const maxH = colH(tallest);
+    const pos = { cto: { x: 0, y: (maxH - H) / 2 } };
+    cols.forEach((c, i) => {
+      const top = (maxH - colH(c.roles.length)) / 2;
+      c.x = (i + 1) * (W + GAP);
+      c.roles.forEach((k, j) => { pos[k] = { x: c.x, y: top + j * (H + VGAP) }; });
+    });
+    pos.note = { x: (W - NOTE_W) / 2, y: pos.cto.y + H + 48 };
+    const moved = this.offsets(r);
+    for (const [key, o] of Object.entries(moved)) if (pos[key]) pos[key] = { x: pos[key].x + o.dx, y: pos[key].y + o.dy };
+    const edges = [];
+    let prev = ["cto"];
+    for (const c of cols) {
+      for (const a of prev) for (const b of c.roles) edges.push([a, b]);
+      prev = c.roles;
+    }
+    const width = (cols.length + 1) * (W + GAP) - GAP;
+    const height = Math.max(maxH, pos.note.y + NOTE_H);
+    return { cols, pos, edges, width, height, byRole };
+  }
+
+  saved(r) {
+    try { return JSON.parse(localStorage.getItem(`view:${r.dir}`) ?? "null"); } catch { return null; }
+  }
+
+  remember(r) {
+    if (prefs().fit !== "keep" || !r) return;
+    try { localStorage.setItem(`view:${r.dir}`, JSON.stringify({ zoom: this.zoom, pan: this.pan })); } catch { /* storage off */ }
+  }
+
+  // Fill the stage: a zoom between 75% and 125%; content wider than that scrolls from the left.
+  fit(geo) {
+    const s = this.size;
+    if (!s) return;
+    const sw = s.width, sh = s.height - BAR;
+    const z = Math.max(prefs().zoomMin, Math.min(ZOOM_MAX, Math.min((sw - 64) / geo.width, (sh - 64) / geo.height)));
+    const w = geo.width * z, h = geo.height * z;
+    this.zoom = z;
+    this.pan = { x: w + 64 <= sw ? (sw - w) / 2 : 32, y: BAR + (h + 64 <= sh ? (sh - h) / 2 : 32) };
+  }
+
+  place(r, geo) {
+    const keep = prefs().fit === "keep" && this.saved(r);
+    if (keep && typeof keep.zoom === "number") { this.zoom = keep.zoom; this.pan = keep.pan; }
+    else this.fit(geo);
+    this.placed = `${r.dir}|${geo.width}x${geo.height}`;
+  }
+
+  edges(t, p, geo, states, W, H) {
+    const z = this.zoom, c = stateColors(t, p);
+    const quiet = [], active = [];
+    for (const [a, b] of geo.edges) {
+      const A = geo.pos[a], B = geo.pos[b];
+      const x1 = A.x + W, y1 = A.y + H / 2, x2 = B.x - 6, y2 = B.y + H / 2;
+      const st = states[b];
+      const color = st === "blocked" ? c.blocked : st === "working" ? c.working : t.input ?? t.border;
+      const line = PathBuilder.stroke(st === "working" || st === "blocked" ? 2 : 1.5).dash_array(st === "done" ? [6, 6] : [3, 7])
+        .move_to(x1 * z, y1 * z).cubic_bezier_to(x2 * z, y2 * z, (x1 + GAP / 2) * z, y1 * z, (x2 - GAP / 2) * z, y2 * z).build();
+      const head = PathBuilder.fill().add_polygon([[(x2 - 9) * z, (y2 - 5) * z], [(x2 + 1) * z, y2 * z], [(x2 - 9) * z, (y2 + 5) * z]], true).build();
+      (st === "working" ? active : quiet).push({ p: line, color }, { p: head, color });
+    }
+    const w = geo.width * z + 40, h = geo.height * z + 40;
+    const layer = (list) => list.map(({ p: path, color }) => window.paint_path(path, color).absolute().left(0).top(0).w(w).h(h));
+    return div().absolute().left(this.pan.x).top(this.pan.y).w(1).h(1)
+      .children(layer(quiet))
+      .children(active.length ? [div().absolute().left(0).top(0).w(w).h(h).children(layer(active))
+        .when(p.anim, (el) => el.loop("opacity", { from: 0.45, to: 1, period: 1400 }))] : []);
+  }
+
+  grid(t) {
+    const { width, height } = this.size;
+    const key = `${width}x${height}|${t.border}`;
+    if (this.gridCache?.key !== key) {
+      let path = PathBuilder.stroke(1.5).dash_array([1.5, DOT - 1.5]);
+      for (let y = 1; y < height; y += DOT) path = path.move_to(0, y).line_to(width, y);
+      this.gridCache = { key, p: path.build() };
+    }
+    return window.paint_path(this.gridCache.p, t.border).absolute().left(0).top(0).size_full();
+  }
+
+  dot(t, p, key, z) {
+    const c = stateColors(t, p), k = p.text;
+    if (key === "working") {
+      const s = svg(`${CHROME}/spinner.svg`).size(12 * z * k).flex_none().text_color(c.working);
+      return p.anim ? s.spin(900) : s;
+    }
+    const color = { blocked: c.blocked, done: c.done }[key] ?? t.dim;
+    return div().w(8 * z * k).h(8 * z * k).rounded(8 * z).flex_none().bg(color)
+      .when(key === "blocked" && p.anim, (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1200 }));
+  }
+
+  card(t, p, size, { id, key, run: r, x, y, title, sub, state, agent, guess, model, lines, footer, footerGood, onClick, accent }) {
+    const z = this.zoom, k = p.text, mono = settings().font_family, c = stateColors(t, p);
+    const { W, H } = size;
+    const tint = state === "blocked" ? c.blocked : state === "working" ? c.working : state === "done" ? c.done : t.dim;
+    const compact = p.density === "compact";
+    const body = !compact && p.screen
+      ? [v_flex().flex_1().min_h(0).px(12 * z).py(6 * z).overflow_hidden().font_family(mono)
+        .children((lines?.length ? lines.slice(-p.lines) : ["—"]).map((l) => div().truncate().text_size(11 * z * k).line_height(`${15 * z * k}px`).text_color(t.muted).child(l)))]
+      : [div().flex_1()];
+    const foot = !compact && p.verdict && footer
+      ? [div().px(12 * z).py(5 * z).border_t(1).border_color(t.border).truncate().text_size(11.5 * z * k).text_color(footerGood ? c.done : c.blocked).child(footer)]
+      : [];
+    return div().id(id).absolute().left(this.pan.x + x * z).top(this.pan.y + y * z).w(W * z).h(H * z)
+      .child(v_flex().id(`${id}-in`).size_full().rounded(10 * z).border(1)
+        .border_color(state === "working" ? c.working : accent ? t.input ?? t.border : t.border).bg(t.background)
+        .overflow_hidden().cursor_pointer().hover((s) => s.border_color(t.foreground))
+        .on_mouse_down("left", this.grab(r, key))
+        .on_click((_e, cx) => { if (this.dragged) { this.dragged = false; return; } onClick?.(cx); })
+        .child(div().h(3 * z).w_full().flex_none().bg(tint))
+        .child(h_flex().px(12 * z).py(8 * z).gap(8 * z).items_center().bg(t.surface).border_b(1).border_color(t.border)
+          .child(this.dot(t, p, state, z))
+          .child(div().flex_1().min_w(0).truncate().text_size(15 * z * k).font_semibold().text_color(t.foreground).child(title))
+          .children([p.model && agent && modelTag(t, agent, model, z * k, guess)].filter(Boolean)))
+        .child(div().px(12 * z).pt(6 * z).text_size(12 * z * k).text_color(state === "blocked" ? c.blocked : t.muted).truncate().child(sub))
+        .children(body)
+        .children(foot))
+      // The waiting card's border pulses: a ring over the card, since only opacity can loop.
+      .children(state === "blocked" ? [div().absolute().left(0).top(0).size_full().rounded(10 * z).border(2).border_color(c.blocked)
+        .when(p.anim, (el) => el.loop("opacity", { from: 0.3, to: 1, period: 1200 }))] : []);
+  }
+
+  note(t, p, x, y, lines, path, r) {
+    const z = this.zoom, k = p.text;
+    // A sticky note like a whiteboard's: warm paper, dark ink, in light and dark themes alike.
+    return v_flex().id("note").absolute().left(this.pan.x + x * z).top(this.pan.y + y * z).w(NOTE_W * z).h(NOTE_H * z)
+      .rounded(4 * z).bg("#f6e7a6").p(10 * z).gap(3 * z).overflow_hidden().cursor_pointer()
+      .on_mouse_down("left", this.grab(r, "note"))
+      .on_click((_e, cx) => { if (this.dragged) { this.dragged = false; return; } this.open(`Decisões · ${r.run}`, path, cx); })
+      .child(div().text_size(11.5 * z * k).font_semibold().text_color("#5c4a12").child("Decisões do CTO"))
+      .children(lines.map((l) => div().text_size(10.5 * z * k).line_height(`${14 * z * k}px`).text_color("#4a3c10").truncate().child(l.replace(/^[-*]\s*/, "· "))));
+  }
+
+  open(title, path, cx) {
+    cx.spawn(async (cx) => {
+      const body = await readTextFile(path);
+      this.doc = { title, body: body ?? "Não deu para ler o arquivo." };
+      cx.notify();
+    });
+  }
+
+  toolbar(t, r) {
+    const btn = (id, label, fn) => div().id(id).px(8).py(3).rounded(5).cursor_pointer().text_size(12).text_color(t.muted)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((e, cx) => { fn(e, cx); cx.notify(); }).child(label);
+    return h_flex().h(BAR).px(12).gap(6).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+      .child(div().text_size(13).font_semibold().text_color(t.foreground).pr(8).child("Orquestração"))
+      .child(this.runPicker(t, r))
+      .child(btn("zoom-out", "−", () => { this.zoomAt(1 / 1.2); this.remember(r); }))
+      .child(div().w(40).text_center().text_size(11).text_color(t.dim).child(`${Math.round(this.zoom * 100)}%`))
+      .child(btn("zoom-in", "+", () => { this.zoomAt(1.2); this.remember(r); }))
+      .children(r && Object.keys(this.offsets(r)).length ? [btn("tidy", "organizar", () => { this.saveOffsets(r, {}); this.placed = null; })] : [])
+      .child(btn("fit", "ajustar", () => { this.placed = null; try { if (r) localStorage.removeItem(`view:${r.dir}`); } catch { /* storage off */ } }))
+      // As a window over the layout, "dividir" closes it and opens the canvas beside the focused pane.
+      .children(props()?.overlay ? [btn("split", "dividir", () => { const o = props().overlay; run("pane.split", splitArgs()); closeOverlay(o); })] : [])
+      .child(btn("prefs", "exibir", () => openOverlay({ mod: "orquestracao", props: { role: "prefs" }, kind: "dialog", width: 440, height: 720 })));
+  }
+
+  // The canvas is grouped by CTO: the CTO chips, then the runs of the CTO shown.
+  runPicker(t, r) {
+    const all = terminals(), c = stateColors(t, prefs());
+    const groups = this.groups();
+    const shown = r ? ctoKey(r, all) : null;
+    const chip = (id, on, onClick, kids) => h_flex().id(id).px(9).py(3).gap(6).rounded(12).flex_none().items_center().cursor_pointer().text_size(12)
+      .border(1).border_color(on ? t.input ?? t.border : t.border).bg(on ? t.selected : t.surface)
+      .text_color(on ? t.foreground : t.muted).hover((s) => s.text_color(t.foreground)).on_click(onClick).children(kids);
+    const mark = (lives) => {   // the most urgent state inside: waiting for you, else working
+      const sts = lives.flatMap((l) => [l.cto?.status, ...Object.values(l.roles).map((x) => x.status)]);
+      const color = sts.includes("blocked") ? c.blocked : sts.includes("working") ? c.working : null;
+      return color ? [div().w(6).h(6).rounded(3).flex_none().bg(color)] : [];
+    };
+    const group = groups.find((g) => g.key === shown);
+    const projects = new Set((group?.runs ?? []).map((x) => x.folder));
+    const pick = (x) => (_e, cx) => { this.remember(r); this.sel = x.dir; this.placed = null; this.doc = null; cx.notify(); };
+    return h_flex().id("runs").flex_1().min_w(0).gap(4).items_center().overflow_x_scroll()
+      .children(groups.map((g) => chip(`cto-${g.key}`, g.key === shown, (_e, cx) => {
+        this.remember(r); this.selCto = g.key; this.sel = null; this.placed = null; this.doc = null; cx.notify();
+      }, [...mark(g.live), div().child(g.key), div().text_color(t.dim).child(String(g.runs.length))])))
+      .children(group ? [div().px(4).flex_none().text_size(12).text_color(t.dim).child("›")] : [])
+      .children((group?.runs ?? []).slice(0, 8).map((x, i) => chip(`chip-${x.dir}`, x.dir === r?.dir, pick(x),
+        [...mark([group.live[i]]), div().child(projects.size > 1 ? `${x.run} · ${x.folder.split(/[\\/]/).filter(Boolean).pop()}` : x.run)])));
+  }
+
+  zoomAt(f, point) {
+    const s = this.size ?? { width: 800, height: 600 };
+    const o = point ?? { x: s.width / 2, y: s.height / 2 };
+    const next = Math.max(0.25, Math.min(2, this.zoom * f));
+    this.pan = { x: o.x - ((o.x - this.pan.x) / this.zoom) * next, y: o.y - ((o.y - this.pan.y) / this.zoom) * next };
+    this.zoom = next;
+  }
+
+  drawer(t, p) {
+    return v_flex().id("drawer").absolute().right(0).top(BAR).bottom(0).w(460).bg(t.chrome).border_l(1).border_color(t.border)
+      .child(h_flex().px(12).py(8).gap(8).items_center().border_b(1).border_color(t.border)
+        .child(div().flex_1().truncate().text_size(13).text_color(t.foreground).child(this.doc.title))
+        .child(div().id("close").px(6).rounded(5).cursor_pointer().text_color(t.dim).hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => { this.doc = null; cx.notify(); }).child("✕")))
+      .child(div().id("doc").flex_1().min_h(0).overflow_y_scrollbar().px(14).py(10).text_size(12.5 * p.text)
+        .child(TextView.markdown(`doc-${this.doc.title}`, this.doc.body)));
+  }
+
+  render(cx) {
+    const t = theme(), p = prefs();
+    const r = this.current();
+    const root = div().id("root").relative().size_full().bg(t.canvas ?? t.background).overflow_hidden()
+      .on_size_change((size, cx) => {
+        const k = settings().zoom || 1;
+        this.size = { width: size.width / k, height: size.height / k };
+        if (prefs().fit === "fit") this.placed = null;
+        cx.notify();
+      });
+    if (!r) {
+      return root.child(this.toolbar(t, null)).child(div().p(20).pt(BAR + 20).text_size(13).text_color(t.muted)
+        .child(this.error ? `Erro ao ler os runs: ${this.error}`
+          : this.busy !== false ? "Lendo os runs…"
+          : p.activeOnly && this.runs.length ? "Nenhum run ativo agora. Desligue \"Só runs ativos\" em Exibir para ver os outros."
+          : "Nenhuma orquestração ainda. Comece com: hc run cto \"tarefa\" na pasta do projeto."));
+    }
+    const size = cardSize(p);
+    const geo = this.layout(r, size.W, size.H);
+    if (this.size && this.placed !== `${r.dir}|${geo.width}x${geo.height}`) this.place(r, geo);
+    const all = terminals();
+    const live = liveOf(all, r);
+    const states = {};
+    for (const c of geo.cols) for (const k of c.roles) states[k] = roleState(geo.byRole[k], live.roles[k]);
+    const ctoState = live.cto ? (live.cto.status === "blocked" ? "blocked" : live.cto.status === "working" ? "working" : "done") : "gone";
+    const cards = [];
+    const P = geo.pos.cto;
+    cards.push(this.card(t, p, size, {
+      id: "cto", key: "cto", run: r, x: P.x, y: P.y, title: live.cto?.name ?? r.cto?.name ?? "CTO", agent: "claude", accent: true, state: ctoState,
+      model: modelOf("claude", { screen: live.cto && this.screens[live.cto.address], defaults: r.models }),
+      sub: `CTO · ${STATE[ctoState] ?? ctoState} · ${r.folder.split(/[\\/]/).filter(Boolean).pop()} · ${ago(r.mtime * 1000)}`,
+      lines: live.cto ? this.screens[live.cto.address] : ["O CTO desta orquestração já foi encerrado."],
+      onClick: () => live.cto && run("agent.focus", { terminal: live.cto.address }),
+    }));
+    for (const c of geo.cols) for (const k of c.roles) {
+      const info = geo.byRole[k], lv = live.roles[k], st = states[k], pos = geo.pos[k];
+      const agent = lv?.agent ?? info?.agent ?? info?.agent_guess;
+      const guess = !lv && !info?.agent && !!info?.agent_guess;
+      const sub = `${c.phase} · ${STATE[st]}${p.rounds && info?.rounds ? ` · refeito ${info.rounds}×` : ""}`;
+      cards.push(this.card(t, p, size, {
+        id: `role-${k}`, key: k, run: r, x: pos.x, y: pos.y, title: roleLabel(info), agent, guess, state: st, sub,
+        model: modelOf(agent, { screen: lv && this.screens[lv.address], info, defaults: r.models }),
+        lines: lv && (st === "working" || st === "blocked") ? this.screens[lv.address] : info?.excerpt?.length ? info.excerpt : lv && this.screens[lv.address],
+        footer: info?.verdict, footerGood: good(info?.verdict),
+        onClick: (cx) => {
+          if (lv && (st === "working" || st === "blocked")) run("agent.focus", { terminal: lv.address });
+          else if (info?.report || info?.task) this.open(`${roleLabel(info)} · ${r.run}`, info.report ?? info.task, cx);
+        },
+      }));
+    }
+    return root
+      .when(Boolean(this.press), (el) => el.cursor_grabbing())
+      .on_mouse_down("left", (e) => { const k = settings().zoom || 1; this.press = { x: e.position.x / k, y: e.position.y / k, px: this.pan.x, py: this.pan.y }; })
+      .on_mouse_move((e, cx) => {
+        if (this.drag) {
+          const k = settings().zoom || 1, d = this.drag;
+          const sx = e.position.x / k - d.x, sy = e.position.y / k - d.y;
+          if (Math.abs(sx) + Math.abs(sy) > 3) d.moved = true;
+          if (d.moved) { this.dragOffsets.map[d.key] = { dx: d.base.dx + sx / this.zoom, dy: d.base.dy + sy / this.zoom }; cx.notify(); }
+          return;
+        }
+        if (!this.press) return;
+        const k = settings().zoom || 1;
+        this.pan = { x: this.press.px + e.position.x / k - this.press.x, y: this.press.py + e.position.y / k - this.press.y };
+        cx.notify();
+      })
+      .on_mouse_up("left", (_e, cx) => {
+        if (this.drag) {
+          if (this.drag.moved) { this.saveOffsets(this.drag.r, this.dragOffsets.map); this.dragged = true; }
+          this.drag = null; this.dragOffsets = null;
+        }
+        if (this.press) this.remember(r);
+        this.press = null;
+        cx.notify();
+      })
+      .on_hover((h, cx) => {
+        if (h) return;
+        if (this.drag?.moved) this.saveOffsets(this.drag.r, this.dragOffsets.map);
+        if (this.press || this.drag) { this.press = null; this.drag = null; this.dragOffsets = null; cx.notify(); }
+      })
+      .on_scroll_wheel((e, cx) => {
+        const k = settings().zoom || 1;
+        if (e.modifiers.control || e.modifiers.platform) this.zoomAt(Math.exp(Math.max(-60, Math.min(60, -e.delta.y)) * 0.004), e.local_position && { x: e.local_position.x / k, y: e.local_position.y / k });
+        else this.pan = { x: this.pan.x + e.delta.x, y: this.pan.y + e.delta.y };
+        this.remember(r);
+        cx.notify();
+      })
+      .children(this.size && p.grid ? [this.grid(t)] : [])
+      .child(this.edges(t, p, geo, states, size.W, size.H))
+      .children(p.note && r.decisions_tail?.length ? [this.note(t, p, geo.pos.note.x, geo.pos.note.y, r.decisions_tail, r.decisions, r)] : [])
+      .children(cards)
+      .child(div().absolute().left(0).top(0).right(0).child(this.toolbar(t, r)))
+      .children(this.doc ? [this.drawer(t, p)] : []);
+  }
+}

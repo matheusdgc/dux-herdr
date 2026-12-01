@@ -1,0 +1,40 @@
+{
+  "place": "right",
+  "size": 340,
+  "title": "Orquestração",
+  "palette": [
+    {
+      "title": "Painel da orquestração",
+      "command": "tab.new",
+      "args": {
+        "mod": "orquestracao",
+        "name": "Orquestração"
+      },
+      "words": "time agentes cto papéis runs"
+    },
+    {
+      "title": "Mostrar ou recolher o painel da orquestração",
+      "command": "layout.toggle",
+      "args": {
+        "id": "orquestracao-panel"
+      },
+      "words": "painel orquestração recolher esconder mostrar cto"
+    },
+    {
+      "title": "Layout: uma tela",
+      "command": "layout.switch",
+      "args": {
+        "name": "tela-unica"
+      },
+      "words": "tela telas monitor layout orquestração"
+    },
+    {
+      "title": "Layout: só terminais (a orquestração está na outra tela)",
+      "command": "layout.switch",
+      "args": {
+        "name": "trabalho"
+      },
+      "words": "tela telas monitor layout orquestração"
+    }
+  ]
+}

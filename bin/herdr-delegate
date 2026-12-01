@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# herdr-delegate: run one task through a chain of hc templates. When an agent
+# hits its usage/credit limit, kill it and hand the task to the next template,
+# telling it to recover progress from ai-memory (every agent's hooks capture there).
+#
+# Usage: herdr-delegate <name> <cwd> "<task>"
+#        CHAIN="antigravity-dev claude-dev" herdr-delegate ...   (default: deepseek-dev claude-dev antigravity-dev)
+#        herdr-delegate --self-test
+# Exit: 0 finished (terminal left open: hc read <name>-<template minus -dev>), 2 a question on the
+#       agent's screen went unanswered for 4h, 3 every agent in the chain hit its limit.
+# A question on the agent's screen (trust, MCP, permission) sends a Windows toast; once the person
+# answers, the agent gets the task (if it never did) or a "continue". Roles open as tabs in the
+# caller's Herdr space.
+
+LIMIT_RE='out of credits|insufficient (balance|credits)|rate[ -]?limit(ed)?|usage limit|hit your limit|limit reached|quota (exceeded|exhausted|reached)|exhausted your quota|resource_exhausted|too many requests|429 '
+
+is_limit() { grep -qiE "$LIMIT_RE"; }
+# The handoff quotes the previous screen: drop its limit lines, or the successor's
+# screen (which echoes the prompt) would look limited too.
+quote_tail() { grep -v '^\s*$' | grep -viE "$LIMIT_RE" | tail -15; }
+
+if [ "$1" = "--self-test" ]; then
+  ok=1
+  for s in "Personal is out of credits" "Error: 429 Too Many Requests" "You've hit your limit · resets 5pm" \
+           "RESOURCE_EXHAUSTED: quota exceeded" "Claude usage limit reached"; do
+    echo "$s" | is_limit || { echo "MISS: $s"; ok=0; }
+  done
+  for s in "user@example.com (Antigravity Starter Quota)" "OK DEEPSEEK" "Build · DeepSeek V4.1 Flash Free · 2.5s"; do
+    echo "$s" | is_limit && { echo "FALSE HIT: $s"; ok=0; }
+  done
+  q=$(printf 'Lendo package.json\n┃ Personal is out of credits\n┃ Paid models are paused\n' | quote_tail)
+  echo "$q" | is_limit && { echo "HANDOFF QUOTE TRIPS LIMIT: $q"; ok=0; }
+  echo "$q" | grep -q 'Lendo package.json' || { echo "HANDOFF QUOTE LOST CONTEXT"; ok=0; }
+  [ $ok = 1 ] && echo "self-test ok" && exit 0; exit 1
+fi
+
+name=$1 cwd=$2 task=$3
+[ -n "$name" ] && [ -n "$cwd" ] && [ -n "$task" ] || { sed -n '6,9p' "$0"; exit 64; }
+# antigravity-dev last: agy asks approval for every terminal command, which stalls an unattended chain.
+chain=(${CHAIN:-deepseek-dev claude-dev antigravity-dev})
+report=""; [ -n "$HC_TERMINAL_ID" ] && report=" Endereço do pai para hc send: $HC_TERMINAL_ID."
+prompt="Tarefa \"$name\": $task$report"
+prev=""
+TPL_DIR="$(cygpath -u "$APPDATA" 2>/dev/null || echo "$APPDATA")/herdr-core/templates"
+NOTIFY=$(cygpath -w "$(dirname "$0")/herdr-notify.ps1" 2>/dev/null)
+
+# The window shows a terminal labelled herdr.space=<id> as a tab in that space: use the caller's.
+place=()
+if [ -n "$HC_TERMINAL_ID" ]; then
+  sp=$(hc get --json "$HC_TERMINAL_ID" 2>/dev/null | grep -o '"herdr.space": *"[^"]*"' | cut -d'"' -f4)
+  [ -n "$sp" ] && place=(--label "herdr.space=$sp")
+fi
+
+ASK_RE='Enter to confirm|Do you trust|trust the files|New MCP server'
+state_of() { hc get --json "$1" 2>/dev/null | python -c "import sys,json;d=json.load(sys.stdin);s=d.get('status');print(s.get('state','') if isinstance(s,dict) else '')" 2>/dev/null; }
+ask_on_screen() { hc read "$1" --lines 40 2>/dev/null | grep -v '^\s*$' | tail -15 | grep -qE "$ASK_RE"; }
+needs_person() { [ "$(state_of "$1")" = blocked ] || ask_on_screen "$1"; }
+# The window numbers new tabs: name the role's tab after its terminal (the window may take a moment).
+name_tab() {
+  for i in 1 2 3 4 5 6; do
+    tb=$(herdr-app ls 2>/dev/null | python -c "import sys,json;print(next((tb['id'] for s in json.load(sys.stdin)['spaces'] for tb in s['tabs'] for x in tb['terminals'] if x.get('name')=='$1'),''))" 2>/dev/null)
+    [ -n "$tb" ] && { herdr-app do tab.rename "{\"id\":\"$tb\",\"name\":\"$1\"}" >/dev/null 2>&1; return; }
+    sleep 1
+  done
+}
+# Toast once, then wait (up to 4h) until no question is left on the screen. Returns 1 on timeout.
+wait_answer() {
+  echo "[herdr-delegate] $1: pergunta na tela, esperando uma pessoa responder na aba $1" >&2
+  [ -n "$NOTIFY" ] && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$NOTIFY"     "Herdr: $1 precisa de você" "Uma pergunta na tela espera sua resposta. Abra a aba $1 no Herdr." >/dev/null 2>&1 &
+  for i in $(seq 2880); do
+    sleep 5
+    if ! needs_person "$1"; then sleep 4; needs_person "$1" || return 0; fi   # another dialog may follow
+  done
+  return 1
+}
+
+for tpl in "${chain[@]}"; do
+  t="$name-${tpl%-dev}"   # hc names max 32 chars: login-front-antigravity
+  echo "[herdr-delegate] $t: iniciando" >&2
+  tfile="$TPL_DIR/$tpl.md"
+  if grep -q '^command:.*opencode' "$tfile" 2>/dev/null; then
+    # OpenCode drops a multi-line first message pasted while it boots (2.4.x): start it,
+    # wait until it is ready, then send the template's instructions with the task.
+    cmd=$(sed -n '2,/^---$/s/^command: *//p' "$tfile")
+    tbody=$(awk 'n>=2{print} /^---$/{n++}' "$tfile")
+    # A send to an agent still booting can be dropped, and Enter doesn't unstick OpenCode once a
+    # block is pasted: if --wait says not_started, close it and start a fresh one (3 tries).
+    for try in 1 2 3; do
+      out=$(hc run --bg --json --no-notify "${place[@]}" --name "$t" --cwd "$cwd" sh -c "$cmd" 2>&1)
+      hc wait "$t" --timeout 60 >/dev/null 2>&1
+      r=$(hc send --json --wait --timeout 20 "$t" "$tbody
+
+$prompt" 2>&1)
+      if echo "$r" | grep -q 'not_started'; then
+        echo "[herdr-delegate] $t: tarefa não começou (tentativa $try); abrindo de novo" >&2
+        hc kill "$t" >/dev/null 2>&1; hc rm "$t" >/dev/null 2>&1; continue
+      fi
+      echo "$r" | grep -q '"error"' || out="$out \"sent\":true"
+      break
+    done
+  elif grep -q '^command: *agy' "$tfile" 2>/dev/null; then
+    # agy gets the task as an argument (-i), not typed: a typed task is lost behind its
+    # folder-trust dialog, and a stray key there can recall and send an old prompt from its history.
+    cmd=$(sed -n '2,/^---$/s/^command: *//p' "$tfile")
+    tbody=$(awk 'n>=2{print} /^---$/{n++}' "$tfile")
+    out=$(hc run --bg --json --no-notify "${place[@]}" --name "$t" --cwd "$cwd" sh -c "$cmd -i \"\$1\"" agy "$tbody
+
+$prompt" 2>&1)
+    echo "$out" | grep -q '"error"' || out="$out \"sent\":true"
+    # agy reads as idle while it boots, so the wait below would return at once: wait for it to start.
+    for i in $(seq 45); do hc get --json "$t" 2>/dev/null | grep -q '"status":"working"' && break; sleep 2; done
+  else
+    out=$(hc run --bg --json --no-notify "${place[@]}" --name "$t" --cwd "$cwd" "$tpl" "$prompt" 2>&1)
+  fi
+  [ ${#place[@]} -gt 0 ] && name_tab "$t" &
+  if ! echo "$out" | grep -q '"sent":true' && needs_person "$t"; then
+    # The task was held back by a dialog (folder trust, MCP): wait for the answer, then deliver it.
+    wait_answer "$t" || { echo "[herdr-delegate] $t: ninguém respondeu a pergunta em 4h. Veja: hc read $t" >&2; exit 2; }
+    r=$(hc send --json --wait --timeout 30 "$t" "$(awk 'n>=2{print} /^---$/{n++}' "$tfile")
+
+$prompt" 2>&1)
+    echo "$r" | grep -qE 'not_started|"error"' || out="$out \"sent\":true"
+  fi
+  if ! echo "$out" | grep -q '"sent":true'; then
+    echo "[herdr-delegate] $t: tarefa não foi entregue (diálogo de confiança ou erro). Veja: hc read $t" >&2
+    echo "$out" >&2; exit 2
+  fi
+  while :; do
+    w=$(hc wait "$t" --timeout 600 2>&1)
+    if needs_person "$t"; then
+      wait_answer "$t" || { echo "[herdr-delegate] $t: ninguém respondeu a pergunta em 4h. Veja: hc read $t" >&2; exit 2; }
+      # A dialog can cut the agent's turn short ("Resend your message"): nudge it unless it went on by itself.
+      [ "$(state_of "$t")" = working ] || hc send "$t" "A pergunta na tela foi respondida. Continue a tarefa de onde parou; se ela já estava terminada, só confirme." >/dev/null 2>&1
+      continue
+    fi
+    echo "$w" | grep -q '"status":"working"' || break   # timeout check-in while still working: keep waiting
+  done
+  screen=$(hc read "$t" --lines 120 2>&1)
+  if echo "$screen" | is_limit; then
+    echo "[herdr-delegate] $t: atingiu o limite; passando para o próximo" >&2
+    hc kill "$t" >/dev/null 2>&1; hc rm "$t" >/dev/null 2>&1
+    prev="$tpl"
+    prompt="Você está ASSUMINDO a tarefa \"$name\" porque o agente $prev ficou sem limite no meio dela. Antes de agir, recupere o que ele já fez no ai-memory deste projeto (memory_handoff_list, memory_query \"$name\", memory_recent) e confira o estado real dos arquivos. Últimas linhas da tela dele: <<<$(echo "$screen" | quote_tail)>>> Tarefa original: $task$report"
+    continue
+  fi
+  if echo "$w" | grep -q '"status":"blocked"'; then
+    echo "[herdr-delegate] $t: parado esperando uma pessoa. Veja: hc read $t" >&2; exit 2
+  fi
+  echo "[herdr-delegate] $t: terminou (hc read $t)" >&2
+  if [ -n "$HERDR_AGENT_FILE" ]; then   # which agent and model did the work (herdr-role sets the path)
+    # Only the agent's own family: a Claude screen can quote "DeepSeek V4.1" from the files it read.
+    case "$tpl" in
+      claude*)      fam='(Opus|Sonnet|Haiku|Fable) [0-9][0-9.]*' ;;
+      deepseek*)    fam='DeepSeek V[0-9][0-9.]*( (Flash|Free|Pro|Chat|Reasoner|Lite|Max))*' ;;
+      antigravity*) fam='Gemini [0-9][0-9.]*( [A-Z][a-zA-Z]+){0,2}' ;;
+      *)            fam='$^' ;;
+    esac
+    model=$(echo "$screen" | grep -oE "$fam" | tail -1)
+    printf '{"agent":"%s","model":"%s","terminal":"%s"}
+' "${tpl%-dev}" "$model" "$t" > "$HERDR_AGENT_FILE" 2>/dev/null
+  fi
+  echo "$t"; exit 0
+done
+echo "[herdr-delegate] todos os agentes da cadeia atingiram o limite: ${chain[*]}" >&2
+exit 3

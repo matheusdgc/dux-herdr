@@ -1,0 +1,36 @@
+{
+  "place": "none",
+  "title": "Orquestração (canvas)",
+  "overlay": {
+    "width": 1800,
+    "height": 930
+  },
+  "palette": [
+    {
+      "title": "Canvas da orquestração",
+      "command": "mod.open",
+      "args": {
+        "name": "orquestracao-canvas"
+      },
+      "words": "time agentes cto papéis fluxo diagrama canvas"
+    },
+    {
+      "title": "Canvas da orquestração em tela dividida",
+      "command": "pane.split",
+      "args": {
+        "direction": "right",
+        "mod": "orquestracao-canvas"
+      },
+      "words": "time agentes cto canvas dividir lado split"
+    },
+    {
+      "title": "Canvas da orquestração em aba",
+      "command": "tab.new",
+      "args": {
+        "mod": "orquestracao-canvas",
+        "name": "Orquestração"
+      },
+      "words": "time agentes cto papéis fluxo diagrama canvas aba"
+    }
+  ]
+}

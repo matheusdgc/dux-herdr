@@ -1,0 +1,717 @@
+// Painel da orquestração do time de agentes: os CTOs vivos e cada run (.herdr/runs/<run>/) com
+// seus papéis por fase, o agente e o modelo de cada um, quem espera a pessoa e os vereditos.
+// Os papéis são os do time do projeto (globais ou criados pelo CTO na entrevista; team.js).
+// Dados: terminals() (ao vivo) e ~/.local/bin/herdr-runs (os relatórios, lido a cada 5 s com a janela visível).
+// Clicar num papel abre o relatório dele aqui mesmo; clicar num terminal vivo vai até ele.
+// "Exibir" abre as preferências (prefs.js), que valem para este painel e para o canvas.
+// Esta mesma view é também um diálogo, props.role "prefs" (Exibir) ou "newcto" (Novo CTO), e o botão
+// "toggle" da barra de abas, que mostra ou recolhe o painel (nó PANEL do layout).
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
+import { exec, hc, home, spaces, terminals, run, theme, window, readTextFile, checking, props, openOverlay, closeOverlay, pickFolder, layout } from "herdr";
+import { modelOf, modelTag } from "./model.js";
+import { prefs, setPref, resetPrefs, stateColors, splitArgs, openCanvas, orderRuns, toggleRole } from "./prefs.js";
+import { roleTerminals, phases, roleLabel, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey } from "./team.js";
+
+const CHROME = "mods/workspace-chrome";
+const PANEL = "orquestracao-panel";   // this panel's node in layouts/orquestra.json; hidden state is the layout's
+
+function findNode(node, id) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) { const f = findNode(child, id); if (f) return f; }
+  return null;
+}
+
+// Agents waiting for the person: CTOs and role terminals (<run>-<role>-<agent>) that are blocked.
+function waitingAgents(all) {
+  return all.filter((t) => t.state === "live" && (t.status === "blocked" || t.status === "error")
+    && (t.template === "cto" || /^[a-z0-9-]+-[a-z][a-z0-9]{1,10}-(claude|deepseek|antigravity)$/.test(t.name ?? "")));
+}
+const waiting = (all) => waitingAgents(all).length;
+
+// "answer: <question> (<option> · <option>)" from the agent's status -> question and options, trimmed.
+function splitAsk(msg) {
+  let text = (msg ?? "").replace(/^\w+:\s*/, "").trim();
+  if (!text) return {};
+  let options = null;
+  if (text.endsWith(")")) {   // the options' parenthesis may hold others, like "(Recommended)"
+    let depth = 0, i = text.length - 1;
+    for (; i >= 0; i--) {
+      if (text[i] === ")") depth++;
+      else if (text[i] === "(" && --depth === 0) break;
+    }
+    const inner = i > 0 ? text.slice(i + 1, -1) : "";
+    if (inner.includes("·")) { options = inner.trim(); text = text.slice(0, i).trim(); }
+  }
+  const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+  return { question: cut(text, 260), options: options && cut(options, 160) };
+}
+const baseName = (p) => (p ?? "").split(/[\\/]/).filter(Boolean).pop() ?? p;
+
+function ago(ms) {
+  const m = Math.floor((Date.now() - ms) / 60000);
+  if (m < 1) return "agora";
+  if (m < 60) return `há ${m} min`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `há ${h} h` : `há ${Math.floor(h / 24)} d`;
+}
+
+// What a role shows: a live terminal wins; otherwise its report on disk.
+function roleState(r, live) {
+  if (live) {
+    if (live.status === "blocked" || live.status === "error") return { key: "blocked", label: "esperando você" };
+    if (live.status === "working") return { key: "working", label: "trabalhando" };
+    if (r?.fresh) return { key: "done", label: "entregou" };
+    return { key: "idle", label: "parado" };
+  }
+  if (!r) return null;
+  if (r.report && r.fresh) return { key: "done", label: "entregou" };
+  return { key: "idle", label: r.report ? "relatório antigo" : "sem relatório" };
+}
+
+const verdictGood = (v) => /^(APROVADO|SEM BLOQUEIO)/i.test(v ?? "");
+
+function runHead(r, live) {
+  const states = r.roles.map((x) => roleState(x, live[x.role])?.key).filter(Boolean);
+  const verdicts = r.roles.map((x) => x.verdict).filter(Boolean);   // QA, security or any reviewing role
+  return states.includes("blocked") ? ["blocked", "precisa de você"]
+    : states.includes("working") ? ["working", "em andamento"]
+    : verdicts.length && verdicts.every(verdictGood) ? ["done", "aprovado"]
+    : ["idle", "parado"];
+}
+
+export function openPrefs() {
+  return openOverlay({ mod: "orquestracao", props: { role: "prefs" }, kind: "dialog", width: 440, height: 720 });
+}
+
+export function openNewCto() {
+  return openOverlay({ mod: "orquestracao", props: { role: "newcto" }, kind: "dialog", width: 480, height: 600 });
+}
+
+export default class Orquestracao extends View {
+  init(_props, cx) {
+    this.role = props()?.role ?? "panel";
+    if (this.role === "prefs" || this.role === "toggle") return;
+    if (this.role === "newcto") return this.initNewCto(cx);
+    this.runs = [];
+    this.loaded = false;
+    this.doc = null;          // { title, body }
+    this.toggled = new Map();   // run dir -> open (true) or folded (false), set by a click
+    this.screens = {};          // address -> last lines, for the "Prévia da tela" under live roles
+    this.teams = {};            // CTO project -> path of its team.md, or null before the interview
+    this.foldCto = new Map();   // CTO group -> folded (true), set by a click
+    if (checking()) { this.loaded = true; return; }
+    this.refresh(cx);
+    cx.timer.every(5000, (cx) => { if (window()?.visible !== false && !this.doc) this.refresh(cx); });
+    cx.timer.every(2500, (cx) => { if (window()?.visible !== false && !this.doc) this.readScreens(cx); });
+    this.asks = {};             // address -> { kind, msg, since } of an agent waiting for the person
+    cx.timer.every(3000, (cx) => { if (window()?.visible !== false && !this.doc) this.readAsks(cx); });
+    this.readAsks(cx);
+  }
+
+  // The runs the panel shows, in the chosen order and number.
+  visibleRuns(p, all) {
+    const active = (r) => ["blocked", "working"].includes(runHead(r, roleTerminals(all, r.run, r.roles))[0]);
+    const runs = orderRuns(this.runs.filter((r) => !r.archived), active, p);
+    return (p.activeOnly ? runs.filter(active) : runs).slice(0, p.runs);
+  }
+
+  // What each waiting agent asks: hc get gives the question (status.msg) and since when (status_ms).
+  readAsks(cx) {
+    if (this.asking || !prefs().showWaiting) return;
+    const list = waitingAgents(terminals());
+    for (const a of Object.keys(this.asks)) if (!list.some((t) => t.address === a)) delete this.asks[a];
+    if (!list.length) return;
+    this.asking = true;
+    cx.spawn(async (cx) => {
+      for (const t of list) {
+        try {
+          const d = JSON.parse((await hc(["get", "--json", t.address])).stdout || "{}");
+          this.asks[t.address] = { kind: d.status?.kind ?? null, msg: d.status?.msg ?? null, since: d.status_ms ?? null };
+        } catch { /* gone between listing and reading */ }
+      }
+      this.asking = false;
+      cx.notify();
+    });
+  }
+
+  // "Esperando você": every CTO or role waiting for the person, the longest wait first, with the
+  // question and its options. A click goes to the agent; the answer is always given there.
+  waitingSection(t, p, all) {
+    const list = waitingAgents(all).map((x) => ({ t: x, ask: this.asks[x.address] ?? {} }))
+      .sort((a, b) => (a.ask.since ?? Infinity) - (b.ask.since ?? Infinity));
+    if (!list.length) return null;
+    const c = stateColors(t, p), k = p.text;
+    return v_flex().gap(4).pb(6)
+      .child(h_flex().px(12).pt(10).pb(2).gap(6).items_center()
+        .child(div().text_size(11 * k).text_color(c.blocked).child("Esperando você"))
+        .child(div().text_size(11 * k).text_color(t.dim).child(String(list.length))))
+      .children(list.map(({ t: x, ask }) => {
+        const role = /^([a-z0-9-]+)-([a-z][a-z0-9]{1,10})-(claude|deepseek|antigravity)$/.exec(x.name ?? "");
+        const who = x.template === "cto" ? (x.name ?? x.address) : role ? `${knownRoles()[role[2]] ?? role[2]} · ${role[1]}` : (x.name ?? x.address);
+        const where = baseName(x.labels?.["herdr.project"] ?? x.cwd);
+        const kind = x.status === "error" ? "erro" : ask.kind === "question" ? "pergunta" : ask.kind === "permission" ? "permissão" : "esperando";
+        const { question, options } = splitAsk(ask.msg);
+        return v_flex().id(`ask-${x.address}`).mx(6).px(10).py(7).gap(3).rounded(8).cursor_pointer()
+          .border(1).border_color(c.blocked).bg(t.surface).hover((s) => s.bg(t.hover))
+          .on_click(() => run("agent.focus", { terminal: x.address }))
+          .child(h_flex().gap(6).items_center().min_w(0)
+            .child(this.dot(t, p, "blocked"))
+            .child(div().flex_1().min_w(0).truncate().text_size(12.5 * k).font_semibold().text_color(t.foreground).child(who))
+            .child(div().flex_none().text_size(10.5 * k).text_color(t.dim)
+              .child([kind, where, ask.since ? ago(ask.since) : null].filter(Boolean).join(" · "))))
+          .children(question ? [div().text_size(12 * k).line_height(`${16 * k}px`).text_color(t.muted).child(question)] : [])
+          .children(options ? [div().text_size(11 * k).text_color(t.dim).child(options)] : []);
+      }));
+  }
+
+  // Same as the canvas: the last lines of each role that is working or waiting for the person.
+  readScreens(cx) {
+    const p = prefs();
+    if (this.reading || !p.screen || p.density === "compact") return;
+    const all = terminals();
+    const addrs = this.visibleRuns(p, all).flatMap((r) => Object.entries(roleTerminals(all, r.run, r.roles))
+      .filter(([role, x]) => !p.hideRoles.includes(role) && (x.status === "working" || x.status === "blocked"))
+      .map(([, x]) => x.address));
+    if (!addrs.length) return;
+    this.reading = true;
+    cx.spawn(async (cx) => {
+      for (const a of addrs) {
+        try {
+          const out = await hc(["read", a, "--lines", "80"]);
+          this.screens[a] = (out.stdout ?? "").split(/\r?\n/).map((l) => l.replace(/\s+$/, "")).filter((l) => l.trim()).slice(-14);
+        } catch { /* gone between listing and reading */ }
+      }
+      this.reading = false;
+      cx.notify();
+    });
+  }
+
+  refresh(cx) {
+    if (this.busy) return;
+    this.busy = true;
+    cx.spawn(async (cx) => {
+      try {
+        const folders = new Set(spaces().map((s) => s.folder).filter(Boolean));
+        for (const t of terminals()) if (t.state === "live" && t.cwd) folders.add(t.cwd);
+        const r = await exec("python", [`${home()}/.local/bin/herdr-runs`, ...folders], { timeout: 20000 });
+        if (r.code === 0 || r.exit_code === 0 || r.stdout) this.runs = JSON.parse(r.stdout || "[]");
+        rememberRoles(this.runs);
+        this.readTeams(cx);
+        this.error = null;
+      } catch (e) {
+        this.error = String(e?.message ?? e);
+      }
+      this.loaded = true;
+      this.busy = false;
+      cx.notify();
+    });
+  }
+
+  // Archive or restore a run (herdr-runs moves its folder), then read the runs again.
+  moveRun(r, flag, cx) {
+    cx.spawn(async (cx) => {
+      const out = await exec("python", [`${home()}/.local/bin/herdr-runs`, flag, r.dir], { timeout: 20000 });
+      this.error = out.code === 0 || out.exit_code === 0 ? null : (out.stderr || out.stdout || "").trim() || null;
+      this.refresh(cx);
+    });
+  }
+
+  // "Arquivados": the archived runs at the end of the list, folded; each one can come back.
+  archivedSection(t, p) {
+    const list = this.runs.filter((r) => r.archived);
+    if (!list.length) return null;
+    const k = p.text;
+    return v_flex().pt(6).pb(10)
+      .child(h_flex().id("archived").mx(6).px(6).py(4).gap(6).rounded(6).items_center().cursor_pointer()
+        .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.showArchived = !this.showArchived; cx.notify(); })
+        .child(svg(`${CHROME}/${this.showArchived ? "chevron-down" : "chevron-right"}.svg`).size(12 * k).flex_none().text_color(t.dim))
+        .child(svg(`${CHROME}/archive.svg`).size(12 * k).flex_none().text_color(t.dim))
+        .child(div().text_size(11.5 * k).text_color(t.dim).child(`Arquivados · ${list.length}`)))
+      .when(!!this.showArchived, (el) => el.children(list.map((r) => h_flex().mx(6).pl(30).pr(6).py(3).gap(8).items_center()
+        .child(v_flex().flex_1().min_w(0)
+          .child(div().truncate().text_size(12 * k).text_color(t.muted).child(r.run))
+          .child(div().truncate().text_size(10.5 * k).text_color(t.dim).child(`${baseName(r.folder)} · ${ago(r.mtime * 1000)}`)))
+        .child(div().id(`restore-${r.dir}`).px(6).py(2).rounded(5).flex_none().cursor_pointer().text_size(11 * k).text_color(t.dim)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => this.moveRun(r, "--restore", cx)).child("restaurar")))));
+  }
+
+  open(title, path, cx) {
+    cx.spawn(async (cx) => {
+      const body = await readTextFile(path);
+      this.doc = { title, body: body ?? "Não deu para ler o arquivo." };
+      cx.notify();
+    });
+  }
+
+  dot(t, p, key) {
+    const c = stateColors(t, p);
+    if (key === "working") {
+      const s = svg(`${CHROME}/spinner.svg`).size(11 * p.text).flex_none().text_color(c.working);
+      return p.anim ? s.spin(900) : s;
+    }
+    const color = { blocked: c.blocked, done: c.done }[key] ?? t.dim;
+    return div().w(7 * p.text).h(7 * p.text).mx(2).rounded(8).flex_none().bg(color)
+      .when(key === "blocked" && p.anim, (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1200 }));
+  }
+
+  // Tag for the agent that has (or had) the role; old runs without a record show the role's first agent, marked "?".
+  roleModel(t, p, runObj, info, live) {
+    const agent = live?.agent ?? info?.agent ?? info?.agent_guess;
+    const guess = !live && !info?.agent && !!info?.agent_guess;   // run older than the agent record
+    const screen = live && this.screens[live.address];
+    return p.model && agent ? modelTag(t, agent, modelOf(agent, { screen, info, defaults: runObj.models }), p.text, guess) : null;
+  }
+
+  button(t, p, id, label, fn) {
+    return div().id(id).px(6).py(2).rounded(5).cursor_pointer().text_size(11 * p.text).text_color(t.dim)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(fn).child(label);
+  }
+
+  // A live CTO's state: its own status, or "working" while a role it started works.
+  ctoState(all, cto) {
+    const st = cto.status === "blocked" || cto.status === "error" ? "blocked" : cto.status === "working" ? "working" : cto.status === "done" ? "done" : "idle";
+    const busy = all.filter((x) => x.state === "live" && x.parent === cto.address && x.status === "working").length;
+    const label = st === "blocked" ? "esperando você" : st === "working" ? "trabalhando" : busy ? `aguardando ${busy} papel(is)` : "parado: veja a resposta";
+    return { key: busy && st !== "blocked" ? "working" : st, label, blocked: st === "blocked" };
+  }
+
+  ctoSection(t, p, all) {
+    const ctos = all.filter((x) => x.state === "live" && x.template === "cto");
+    if (!ctos.length) return null;
+    const c = stateColors(t, p), k = p.text, dense = p.density === "compact";
+    return v_flex().gap(2).pb(8)
+      .child(div().px(12).pt(10).pb(4).text_size(11 * k).text_color(t.dim).child("CTOs"))
+      .children(ctos.map((cto) => {
+        const st = this.ctoState(all, cto);
+        return h_flex().id(`cto-${cto.address}`).mx(6).px(6).py(dense ? 3 : 5).gap(8).rounded(6).items_center().cursor_pointer()
+          .hover((s) => s.bg(t.hover))
+          .on_click(() => run("agent.focus", { terminal: cto.address }))
+          .child(this.dot(t, p, st.key))
+          .child(v_flex().flex_1().min_w(0)
+            .child(h_flex().gap(6).items_center().min_w(0)
+              .child(div().truncate().text_size(13 * k).text_color(t.foreground).child(cto.name ?? cto.address))
+              .children([p.model && modelTag(t, "claude", modelOf("claude", { defaults: this.runs[0]?.models }), k)].filter(Boolean)))
+            .children(dense ? [] : [div().truncate().text_size(11 * k).text_color(st.blocked ? c.blocked : t.muted)
+              .child(`${st.label} · ${baseName(cto.labels?.["herdr.project"] ?? cto.cwd) ?? cto.address}`)]));
+      }));
+  }
+
+  // ---- The panel as a tree: each CTO, its runs, and each run's roles by phase.
+
+  // [{ key, cto, project, runs }]: every live CTO (with or without runs) and the runs whose CTO is
+  // gone, grouped by project. Waiting for you first, then working, then the most recent.
+  ctoGroups(all, runs) {
+    const groups = new Map();
+    for (const cto of all.filter((x) => x.state === "live" && x.template === "cto")) {
+      groups.set(cto.name ?? cto.address, { key: cto.name ?? cto.address, cto, project: cto.labels?.["herdr.project"] ?? cto.cwd, runs: [] });
+    }
+    for (const r of runs) {
+      const key = ctoKey(r, all);
+      if (!groups.has(key)) groups.set(key, { key, cto: null, project: r.project || r.folder, runs: [] });
+      groups.get(key).runs.push(r);
+    }
+    const rank = (g) => {
+      const heads = g.runs.map((r) => runHead(r, roleTerminals(all, r.run, r.roles))[0]);
+      const st = g.cto ? this.ctoState(all, g.cto).key : null;
+      return st === "blocked" || heads.includes("blocked") ? 0 : st === "working" || heads.includes("working") ? 1 : g.cto ? 2 : 3;
+    };
+    const newest = (g) => Math.max(0, ...g.runs.map((r) => r.mtime));
+    return [...groups.values()].sort((a, b) => rank(a) - rank(b) || newest(b) - newest(a));
+  }
+
+  // Whether each live CTO's project has its team (.herdr/team.md, written after the interview).
+  readTeams(cx) {
+    const projects = terminals().filter((x) => x.state === "live" && x.template === "cto")
+      .map((x) => x.labels?.["herdr.project"] ?? x.cwd).filter(Boolean);
+    cx.spawn(async (cx) => {
+      for (const proj of projects) {
+        const path = `${proj.replace(/[\\/]+$/, "")}/.herdr/team.md`;
+        try { this.teams[proj] = (await readTextFile(path)) != null ? path : null; } catch { this.teams[proj] = null; }
+      }
+      cx.notify();
+    });
+  }
+
+  ctoGroup(t, p, all, g, firstRun) {
+    const c = stateColors(t, p), k = p.text, dense = p.density === "compact";
+    const st = g.cto ? this.ctoState(all, g.cto) : null;
+    const folded = this.foldCto.get(g.key) ?? false;
+    const team = g.cto ? this.teams[g.project] : undefined;   // path, null (no team yet) or undefined (not read)
+    const line = [st?.label ?? "CTO encerrado", baseName(g.project),
+      team === null ? "entrevista pendente" : null, `${g.runs.length} run${g.runs.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
+    const icon = (id, file, onClick) => div().id(id).p(4).rounded(5).flex_none().cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_click(onClick).child(svg(`${CHROME}/${file}`).size(13 * k).text_color(t.dim));
+    return v_flex().pb(6 * p.card)
+      .child(h_flex().mx(6).gap(2).items_center()
+        .child(h_flex().id(`grp-${g.key}`).flex_1().min_w(0).px(6).py(dense ? 3 : 5).gap(8).rounded(6).items_center().cursor_pointer()
+          .hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => { this.foldCto.set(g.key, !folded); cx.notify(); })
+          .child(svg(`${CHROME}/${folded ? "chevron-right" : "chevron-down"}.svg`).size(12 * k).flex_none().text_color(t.dim))
+          .child(st ? this.dot(t, p, st.key) : div().w(7 * k).h(7 * k).mx(2).flex_none().rounded(8).border(1).border_color(t.dim))
+          .child(v_flex().flex_1().min_w(0)
+            .child(h_flex().gap(6).items_center().min_w(0)
+              .child(div().truncate().text_size(13 * k).font_semibold().text_color(g.cto ? t.foreground : t.muted).child(g.key))
+              .children([g.cto && p.model && modelTag(t, "claude", modelOf("claude", { defaults: this.runs[0]?.models }), k)].filter(Boolean)))
+            .children(dense ? [] : [div().truncate().text_size(11 * k).text_color(st?.blocked ? c.blocked : t.muted).child(line)])))
+        .children(team ? [icon(`team-${g.key}`, "file-text.svg", (_e, cx) => this.open(`Time · ${baseName(g.project)}`, team, cx))] : [])
+        .children(g.cto ? [icon(`go-${g.key}`, "terminal.svg", () => run("agent.focus", { terminal: g.cto.address }))] : []))
+      .when(!folded, (el) => el.child(v_flex().ml(17).pl(2).pt(4).border_l(1).border_color(t.border)
+        .children(g.runs.map((r) => this.runCard(t, p, r, all, r === firstRun ? 0 : 1, true)))
+        .children(g.runs.length ? [] : [div().px(10).py(4).text_size(11.5 * k).text_color(t.dim)
+          .child(team === null ? "Ainda sem time gravado: o CTO grava o time quando você aprovar a proposta da entrevista." : "Nenhuma orquestração ainda.")])));
+  }
+
+  roleRow(t, p, runObj, role, info, live) {
+    const st = roleState(info, live);
+    if (!st) return null;
+    const c = stateColors(t, p), k = p.text, z = p.card, dense = p.density === "compact";
+    const v = p.verdict ? info?.verdict : null;
+    const label = p.rounds && info?.rounds ? `${st.label} · refeito ${info.rounds}×` : st.label;
+    const lines = p.screen && !dense && live && (st.key === "working" || st.key === "blocked") ? this.screens[live.address] : null;
+    const row = h_flex().id(`${runObj.dir}-${role}`).px(8 * z).py((dense ? 2 : 4) * z).gap(8).rounded(6).items_center().cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => {
+        if (live && (st.key === "blocked" || st.key === "working")) run("agent.focus", { terminal: live.address });
+        else if (info?.report || info?.task) this.open(`${roleLabel(info)} · ${runObj.run}`, info.report ?? info.task, cx);
+      })
+      .child(this.dot(t, p, st.key))
+      .child(div().w(72 * k).flex_none().text_size(13 * k).text_color(t.foreground).child(roleLabel(info)))
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().truncate().text_size(12 * k).text_color(st.key === "blocked" ? c.blocked : t.muted).child(label))
+        .children(v ? [div().truncate().text_size(11 * k).text_color(verdictGood(v) ? c.done : c.blocked).child(v)] : []))
+      .children([this.roleModel(t, p, runObj, info, live)].filter(Boolean));
+    if (!lines?.length) return row;
+    // "Prévia da tela": the agent's last lines, indented under the role name.
+    return v_flex().child(row)
+      .child(v_flex().ml(30 * k).mr(8 * z).mb(4 * z).px(8).py(4).rounded(5).bg(t.chrome).border(1).border_color(t.border)
+        .children(lines.slice(-p.lines).map((l) => div().truncate().text_size(10.5 * k).line_height(`${14 * k}px`).text_color(t.muted).child(l))));
+  }
+
+  runCard(t, p, r, all, index, inGroup = false) {
+    const live = roleTerminals(all, r.run, r.roles);
+    const head = runHead(r, live);
+    const c = stateColors(t, p), k = p.text, z = p.card;
+    // Open by default: the newest run and any run with a role working or waiting for the person.
+    const folded = !(this.toggled.get(r.dir) ?? (index === 0 || head[0] === "blocked" || head[0] === "working"));
+    const project = [inGroup ? null : ctoName(r, all), baseName(r.folder)].filter(Boolean).join(" · ");
+    return v_flex().mx(6).mb(8 * z).rounded(8 * z).border(1).border_color(head[0] === "blocked" ? c.blocked : t.border).bg(t.surface)
+      .child(h_flex().id(`run-${r.dir}`).px(10 * z).py((p.density === "compact" ? 5 : 8) * z).gap(8).items_center().cursor_pointer()
+        .on_click((_e, cx) => { this.toggled.set(r.dir, folded); cx.notify(); })
+        .child(svg(`${CHROME}/${folded ? "chevron-right" : "chevron-down"}.svg`).size(12 * k).flex_none().text_color(t.dim))
+        .child(v_flex().flex_1().min_w(0)
+          .child(div().truncate().text_size(13 * k).font_semibold().text_color(t.foreground).child(r.run))
+          .child(div().truncate().text_size(11 * k).text_color(t.muted).child(`${project} · ${ago(r.mtime * 1000)}`)))
+        .child(h_flex().gap(5).items_center().flex_none()
+          .child(this.dot(t, p, head[0]))
+          .child(div().text_size(11 * k).text_color(head[0] === "blocked" ? c.blocked : t.muted).child(head[1]))))
+      .when(!folded, (el) => el.child(v_flex().px(4 * z).pb(8 * z)
+        .children(phases(r.roles, p.hideRoles).map(([phase, roles]) => {
+          const rows = roles.map((x) => this.roleRow(t, p, r, x.role, x, live[x.role])).filter(Boolean);
+          if (!rows.length) return null;
+          return v_flex().pt(p.density === "compact" ? 2 : 4)
+            .child(div().px(8).pb(2).text_size(10.5 * k).text_color(t.dim).child(phase))
+            .children(rows);
+        }).filter(Boolean))
+        // Finished runs can leave the list: moved to .herdr/runs/_arquivo, back with "restaurar".
+        .when(head[0] !== "blocked" && head[0] !== "working", (el) => el.child(h_flex().id(`arch-${r.dir}`).mx(4).mt(4 * z).px(8 * z).py(4 * z).gap(6).rounded(6)
+          .items_center().cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => this.moveRun(r, "--archive", cx))
+          .child(svg(`${CHROME}/archive.svg`).size(12 * k).flex_none().text_color(t.dim))
+          .child(div().text_size(12 * k).text_color(t.muted).child("Arquivar este run"))))
+        .when(p.note && !!r.decisions, (el) => el.child(h_flex().id(`dec-${r.dir}`).mx(4).mt(4 * z).px(8 * z).py(4 * z).gap(6).rounded(6)
+          .items_center().cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => this.open(`Decisões · ${r.run}`, r.decisions, cx))
+          .child(svg(`${CHROME}/file-text.svg`).size(12 * k).flex_none().text_color(t.dim))
+          .child(div().text_size(12 * k).text_color(t.muted).child("Decisões do CTO"))))
+        .when(!!r.team, (el) => el.child(h_flex().id(`team-${r.dir}`).mx(4).px(8 * z).py(4 * z).gap(6).rounded(6)
+          .items_center().cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => this.open(`Time · ${baseName(r.project)}`, r.team, cx))
+          .child(svg(`${CHROME}/file-text.svg`).size(12 * k).flex_none().text_color(t.dim))
+          .child(div().text_size(12 * k).text_color(t.muted).child("Time do projeto"))))));
+  }
+
+  docView(t) {
+    const k = prefs().text;
+    return v_flex().size_full().bg(t.chrome)
+      .child(h_flex().id("back").px(10).py(8).gap(6).items_center().cursor_pointer().border_b(1).border_color(t.border)
+        .hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { this.doc = null; this.refresh(cx); cx.notify(); })
+        .child(svg(`${CHROME}/chevron-left.svg`).size(12 * k).flex_none().text_color(t.dim))
+        .child(div().truncate().text_size(13 * k).text_color(t.foreground).child(this.doc.title)))
+      .child(div().id("doc").flex_1().min_h(0).overflow_y_scrollbar().px(14).py(10).text_size(12.5 * k)
+        .child(TextView.markdown(`doc-${this.doc.title}`, this.doc.body)));
+  }
+
+  // ---- the preferences dialog (props.role === "prefs")
+
+  seg(t, p, key, label, options) {
+    return h_flex().px(10).py(5).gap(8).items_center()
+      .child(div().flex_1().text_size(13).text_color(t.foreground).child(label))
+      .child(h_flex().gap(2).p(2).rounded(7).bg(t.chrome).border(1).border_color(t.border)
+        .children(options.map(([value, text]) => {
+          const on = p[key] === value;
+          return div().id(`seg-${key}-${value}`).px(8).py(2).rounded(5).cursor_pointer().text_size(12)
+            .text_color(on ? t.foreground : t.muted).when(on, (el) => el.bg(t.selected))
+            .when(!on, (el) => el.hover((s) => s.text_color(t.foreground)))
+            .on_click(() => setPref(key, value)).child(text);
+        })));
+  }
+
+  toggle(t, p, key, label, hint) {
+    const on = !!p[key];
+    return h_flex().id(`tg-${key}`).px(10).py(5).gap(10).rounded(6).items_center().cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .on_click(() => setPref(key, !on))
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().text_size(13).text_color(t.foreground).child(label))
+        .children(hint ? [div().text_size(11).text_color(t.dim).child(hint)] : []))
+      .child(div().w(30).h(17).rounded(9).flex_none().p(2).bg(on ? stateColors(t, p).working : t.border)
+        .child(div().w(13).h(13).rounded(7).bg(t.background).ml(on ? 13 : 0)));
+  }
+
+  // Which roles show, in the panel and in the canvas: one chip per role, on or off.
+  roleChips(t, p) {
+    return v_flex().px(10).py(5).gap(6)
+      .child(div().text_size(13).text_color(t.foreground).child("Papéis"))
+      .child(h_flex().flex_wrap().gap(4).children(Object.entries(knownRoles()).map(([key, name]) => {
+        const on = !p.hideRoles.includes(key);
+        return div().id(`role-chip-${key}`).px(9).py(3).rounded(12).cursor_pointer().text_size(12).border(1)
+          .border_color(on ? t.input ?? t.border : t.border).bg(on ? t.selected : t.chrome)
+          .text_color(on ? t.foreground : t.dim).hover((s) => s.text_color(t.foreground))
+          .on_click(() => toggleRole(key, p)).child(name);
+      })));
+  }
+
+  // "Telas": two options for each way of using the screens (herdr-telas.ps1).
+  screensRow(t) {
+    const rows = [
+      ["Uma tela", [["unica", "Visão geral", "terminais e o painel"], ["unica-foco", "Foco", "terminais largos; painel recolhido"]]],
+      ["Uma tela vertical", [["vertical-unica", "Tudo numa coluna", "abas, terminais, painel e, embaixo, espaços e agentes"]]],
+      ["Duas lado a lado", [["horizontal", "Acompanhar", "na 2ª tela, painel e canvas"], ["horizontal-canvas", "Canvas em foco", "na 2ª tela, espera e canvas grande"]]],
+      ["Vertical + horizontal", [["vertical", "Acompanhar", "na vertical, painel e canvas"], ["vertical-lista", "Lista", "na vertical, o painel inteiro"]]],
+    ];
+    const go = (mode) => (_e, cx) => cx.spawn(async () => {
+      await exec("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", `${home()}/.local/bin/herdr-telas.ps1`, mode], { timeout: 60000 });
+    });
+    return v_flex().px(10).py(5).gap(8)
+      .children(rows.map(([title, options]) => v_flex().gap(4)
+        .child(div().text_size(12).text_color(t.foreground).child(title))
+        .child(h_flex().gap(6).children(options.map(([mode, label, hint]) => v_flex().id(`screens-${mode}`).flex_1().min_w(0)
+          .px(9).py(5).rounded(8).cursor_pointer().border(1).border_color(t.border).bg(t.chrome)
+          .hover((s) => s.bg(t.hover)).on_click(go(mode))
+          .child(div().text_size(12).text_color(t.foreground).child(label))
+          .child(div().text_size(10.5).text_color(t.dim).child(hint)))))))
+      .child(div().text_size(11).text_color(t.dim).child("Com duas telas, a orquestração abre numa segunda janela do Herdr, na outra tela."));
+  }
+
+  group(t, title, rows) {
+    return v_flex().gap(1).pb(6)
+      .child(div().px(10).pt(10).pb(4).text_size(11).text_color(t.dim).child(title))
+      .children(rows);
+  }
+
+  prefsView(t) {
+    const p = prefs();
+    const S = (v) => String(v);
+    return v_flex().size_full().bg(t.popover ?? t.surface)
+      .child(h_flex().px(14).py(10).items_center().border_b(1).border_color(t.border)
+        .child(div().flex_1().text_size(14).font_semibold().text_color(t.foreground).child("Exibir"))
+        .child(div().id("reset").px(8).py(3).rounded(5).cursor_pointer().text_size(12).text_color(t.muted)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => resetPrefs()).child("Padrão"))
+        .child(div().id("close").px(8).py(3).rounded(5).cursor_pointer().text_size(12).text_color(t.muted)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => closeOverlay(props().overlay)).child("Fechar")))
+      .child(div().id("prefs").flex_1().min_h(0).overflow_y_scrollbar().px(4).pb(10)
+        .child(this.group(t, "Texto e tamanho", [
+          this.seg(t, p, "text", "Tamanho do texto", [[0.9, "P"], [1, "M"], [1.15, "G"]]),
+          this.seg(t, p, "card", "Tamanho do card", [[0.85, "P"], [1, "M"], [1.2, "G"]]),
+          div().px(10).pb(2).text_size(11).text_color(t.dim).child("No painel, o card muda o espaço entre as linhas."),
+          this.seg(t, p, "density", "Densidade", [["compact", "Compacta"], ["comfy", "Confortável"]]),
+        ]))
+        .child(this.group(t, "O que aparece", [
+          this.toggle(t, p, "screen", "Prévia da tela", "últimas linhas do agente; no painel, só de quem trabalha ou espera você"),
+          this.seg(t, p, "lines", "Linhas da prévia", [[4, S(4)], [9, S(9)], [14, S(14)]]),
+          this.toggle(t, p, "model", "Tag do modelo"),
+          this.toggle(t, p, "rounds", "\"Refeito N×\""),
+          this.toggle(t, p, "verdict", "Veredito de QA e segurança"),
+          this.toggle(t, p, "note", "Decisões do CTO", "nota no canvas e link no painel"),
+        ]))
+        .child(this.group(t, "Canvas e painel", [
+          this.toggle(t, p, "grid", "Grade de pontos", "fundo do canvas"),
+          this.toggle(t, p, "anim", "Animações", "pulso e spinner; desligue para movimento reduzido"),
+          this.toggle(t, p, "activeOnly", "Só runs ativos", "esconde os que terminaram"),
+          this.seg(t, p, "runs", "Runs no painel", [[3, "3"], [5, "5"], [8, "8"]]),
+          this.seg(t, p, "fit", "Ao abrir o canvas", [["fit", "Ajustar à tela"], ["keep", "Último zoom"]]),
+        ]))
+        .child(this.group(t, "O que aparece no painel", [
+          this.toggle(t, p, "showWaiting", "Esperando você", "perguntas e permissões pendentes, no topo"),
+          this.toggle(t, p, "groupByCto", "Agrupar por CTO", "cada CTO com os seus runs; desligado, uma lista só"),
+          this.toggle(t, p, "showCtos", "CTOs no topo", "quando não agrupa por CTO"),
+          this.seg(t, p, "runOrder", "Ordem dos runs", [["recent", "Recentes"], ["active", "Ativos antes"], ["name", "Nome"]]),
+          this.roleChips(t, p),
+        ]))
+        .child(this.group(t, "Onde o canvas abre", [
+          this.seg(t, p, "canvasOpen", "Botão \"canvas\" abre", [["window", "Janela"], ["split", "Dividida"], ["tab", "Aba"]]),
+          this.seg(t, p, "splitDir", "Canvas fica", [["right", "À direita"], ["down", "Embaixo"]]),
+          this.seg(t, p, "zoomMin", "Zoom mínimo do ajuste", [[0.5, "50%"], [0.75, "75%"]]),
+        ]))
+        .child(this.group(t, "Telas", [this.screensRow(t)]))
+        .child(this.group(t, "Cores de estado", [
+          this.seg(t, p, "palette", "Paleta", [["herdr", "Do tema"], ["vivid", "Viva"], ["calm", "Discreta"]]),
+        ])));
+  }
+
+  // ---- "Novo CTO" (props.role === "newcto"): pick the project; the CTO interviews you there
+
+  initNewCto(cx) {
+    this.task = InputState.new({ value: "" });
+    this.msg = null;
+    this.handle = cx.focus_handle();
+  }
+
+  // Start the project's CTO as a tab of the project's space, tied to the project by a label.
+  startCto(folder, spaceId, cx) {
+    if (this.starting) return;
+    this.starting = true;
+    this.msg = "Abrindo o CTO…";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        let space = spaceId;
+        if (!space) {   // a folder without a space: give it one first
+          run("space.new", { folder, name: baseName(folder), focus: true });
+          for (let i = 0; i < 30 && !space; i++) {
+            await cx.sleep(150);
+            space = spaces().find((s) => !s.machine && s.folder.toLowerCase() === folder.toLowerCase())?.id;
+          }
+        }
+        const taken = new Set(terminals().filter((x) => x.state === "live").map((x) => x.name));
+        const stem = `cto-${baseName(folder).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`.slice(0, 29);
+        let name = stem;
+        for (let i = 2; taken.has(name); i++) name = `${stem}-${i}`;
+        const task = this.task.value().trim();
+        const prompt = `Você é o CTO do projeto em ${folder}. Comece pela seção "Seu projeto" das suas instruções de CTO `
+          + `(vínculo, team.md e entrevista se ele não existir, outros CTOs).`
+          + (task ? ` Depois disso, a primeira tarefa da pessoa: ${task}` : " Depois, espere a primeira tarefa da pessoa.");
+        const args = ["run", "--bg", "--json", "--no-parent", "--name", name, "--cwd", folder, "--label", `herdr.project=${folder}`];
+        if (space) args.push("--label", `herdr.space=${space}`);
+        const out = await hc([...args, "cto", prompt]);
+        const address = /"address":\s*"([^"]+)"/.exec(out.stdout ?? "")?.[1];
+        if (!address) throw new Error((out.stderr || out.stdout || "o hc não devolveu o terminal").trim());
+        // Its tab takes the CTO's name (like the role tabs of herdr-delegate).
+        for (let i = 0; i < 12; i++) {
+          await cx.sleep(250);
+          const ls = JSON.parse((await exec("herdr-app", ["ls"], { timeout: 5000 })).stdout || "{}");
+          const tab = (ls.spaces ?? []).flatMap((s) => s.tabs).find((tb) => (tb.terminals ?? []).some((x) => x.name === name));
+          if (tab) { run("tab.rename", { id: tab.id, name }); break; }
+        }
+        run("agent.focus", { terminal: address });
+        closeOverlay(props().overlay);
+      } catch (e) {
+        this.msg = `Não deu para abrir o CTO: ${e?.message ?? e}`;
+        this.starting = false;
+        cx.notify();
+      }
+    });
+  }
+
+  newCtoView(t) {
+    const all = terminals();
+    const seen = new Set();
+    const projects = spaces().filter((s) => !s.machine && s.folder && !seen.has(s.folder.toLowerCase()) && seen.add(s.folder.toLowerCase()));
+    const row = (id, title, sub, action, onClick) => h_flex().id(id).px(10).py(7).gap(10).rounded(7).items_center().cursor_pointer()
+      .hover((s) => s.bg(t.hover)).on_click(onClick)
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().truncate().text_size(13).text_color(t.foreground).child(title))
+        .child(div().truncate().text_size(11).text_color(t.dim).child(sub)))
+      .child(div().flex_none().px(8).py(3).rounded(6).border(1).border_color(t.border).text_size(12).text_color(t.muted).child(action));
+    return v_flex().id("newcto").size_full().bg(t.popover ?? t.surface).text_color(t.foreground)
+      .child(h_flex().px(14).py(10).items_center().border_b(1).border_color(t.border)
+        .child(div().flex_1().text_size(14).font_semibold().child("Novo CTO"))
+        .child(div().id("close").px(8).py(3).rounded(5).cursor_pointer().text_size(12).text_color(t.muted)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => closeOverlay(props().overlay)).child("Fechar")))
+      .child(v_flex().px(14).pt(10).gap(6)
+        .child(div().text_size(12).text_color(t.muted).child("Cada projeto tem um CTO. Na primeira vez ele lê o projeto, entrevista você e monta o time: os papéis globais e os que ele criar para o projeto."))
+        .child(div().pt(6).text_size(11.5).text_color(t.dim).child("Primeira tarefa (opcional)"))
+        .child(Input.new(this.task).h(34).px(10).rounded(8).border_1().border_color(t.input ?? t.border).bg(t.background).text_size(12.5).text_color(t.foreground))
+        .child(div().pt(8).text_size(11.5).text_color(t.dim).child("Projeto")))
+      .child(div().id("projects").flex_1().min_h(0).overflow_y_scrollbar().px(4).py(4)
+        .children(projects.map((s) => {
+          const cto = ctoOfProject(all, s.folder);
+          return cto
+            ? row(`p-${s.id}`, s.name, `${s.folder} · CTO: ${cto.name ?? cto.address}`, "abrir CTO", () => { run("agent.focus", { terminal: cto.address }); closeOverlay(props().overlay); })
+            : row(`p-${s.id}`, s.name, s.folder, "criar CTO", (_e, cx) => this.startCto(s.folder, s.id, cx));
+        }))
+        .child(row("other", "Outra pasta…", "abre um espaço novo para ela", "escolher", (_e, cx) => cx.spawn(async (cx) => {
+          const folder = await pickFolder({ prompt: "Usar esta pasta" });
+          if (folder) this.startCto(folder, null, cx);
+        }))))
+      .children(this.msg ? [div().px(14).py(8).border_t(1).border_color(t.border).text_size(12).text_color(t.muted).child(this.msg)] : []);
+  }
+
+  // The tab-bar button: shows or hides the panel; a dot with a count when agents wait for you.
+  toggleView(t) {
+    const node = findNode(layout(), PANEL), on = node && !node.hidden;
+    const n = waiting(terminals()), c = stateColors(t, prefs());
+    return h_flex().size_full().pr(6).items_center().justify_end().bg(t.chrome).border_b(1).border_color(t.border)
+      .child(h_flex().id("toggle-orquestracao").h(26).px(8).gap(6).flex_none().items_center().rounded(6).cursor_pointer()
+        .text_size(12).bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted)
+        .hover((s) => s.bg(t.hover)).on_click(() => run("layout.toggle", { id: PANEL }))
+        .child(svg(`${CHROME}/panel-right.svg`).size(14).flex_none().text_color(on ? t.foreground : t.dim))
+        .child("Orquestração")
+        .children(n ? [h_flex().px(5).h(16).rounded(8).items_center().bg(c.blocked).text_size(10.5).text_color(t.background).child(String(n))] : []));
+  }
+
+  // The "Esperando você" strip of a layout block (props.view "waiting"), scrolling when long.
+  waitingView(t) {
+    const p = prefs(), all = terminals();
+    const section = this.waitingSection(t, p, all);
+    return v_flex().size_full().bg(t.chrome)
+      .child(div().id("waiting").flex_1().min_h(0).overflow_y_scrollbar()
+        .child(section ?? h_flex().px(12).py(10).gap(8).items_center()
+          .child(div().w(7).h(7).rounded(4).bg(stateColors(t, p).done))
+          .child(div().text_size(12 * p.text).text_color(t.muted).child("Ninguém esperando você agora."))));
+  }
+
+  render(cx) {
+    const t = theme();
+    if (this.role === "prefs") return this.prefsView(t);
+    if (this.role === "newcto") return this.newCtoView(t);
+    if (this.role === "toggle") return this.toggleView(t);
+    if (this.doc) return this.docView(t);
+    // Layout blocks can ask for one part: props.view "waiting" (only "Esperando você") or "tree"
+    // (everything but it). Without view, the whole panel.
+    const view = props()?.view;
+    if (view === "waiting") return this.waitingView(t);
+    const p = prefs();
+    const all = terminals();
+    const runs = this.visibleRuns(p, all);
+    const empty = this.loaded && !runs.length && !(p.groupByCto && all.some((x) => x.state === "live" && x.template === "cto"));
+    return v_flex().size_full().bg(t.chrome)
+      .child(h_flex().px(12).pt(10).pb(6).items_center().justify_between()
+        .child(div().id("title").cursor_pointer().text_size(13 * p.text).font_semibold().text_color(t.foreground)
+          .on_click((_e, cx) => this.refresh(cx)).child("Orquestração"))   // click: read the runs again
+        .child(h_flex().gap(2)
+          .child(this.button(t, p, "newcto", "+ CTO", () => openNewCto()))
+          .child(this.button(t, p, "canvas", "canvas", () => openCanvas(run, p)))
+          .child(this.button(t, p, "split", "dividir", () => run("pane.split", splitArgs(p))))
+          .child(this.button(t, p, "prefs", "exibir", () => openPrefs()))
+          // Collapse only where the tab bar has the button that brings the panel back.
+          .children(findNode(layout(), "orquestracao-toggle") ? [div().id("collapse").p(4).rounded(5).cursor_pointer().hover((s) => s.bg(t.hover))
+            .on_click(() => run("layout.hide", { id: PANEL }))
+            .child(svg(`${CHROME}/panel-right.svg`).size(13 * p.text).text_color(t.dim))] : [])))
+      .child(div().id("list").flex_1().min_h(0).overflow_y_scrollbar()
+        .child(v_flex()
+          .children([view !== "tree" && p.showWaiting && this.waitingSection(t, p, all), !p.groupByCto && p.showCtos && this.ctoSection(t, p, all)].filter(Boolean))
+          .when(!!this.error, (el) => el.child(div().px(12).py(6).text_size(12 * p.text).text_color(stateColors(t, p).blocked).child(`Erro ao ler os runs: ${this.error}`)))
+          .when(!this.loaded, (el) => el.child(div().px(12).py(6).text_size(12 * p.text).text_color(t.dim).child("Lendo os runs…")))
+          .when(empty, (el) => el.child(div().px(12).py(6).text_size(12 * p.text).text_color(t.muted)
+            .child(p.activeOnly && this.runs.length ? "Nenhum run ativo agora. Desligue \"Só runs ativos\" em Exibir para ver os outros."
+              : "Nenhuma orquestração ainda. Comece com: hc run cto \"tarefa\" na pasta do projeto.")))
+          .children(p.groupByCto
+            ? this.ctoGroups(all, runs).map((g) => this.ctoGroup(t, p, all, g, runs[0]))
+            : runs.map((r, i) => this.runCard(t, p, r, all, i)))
+          .children([this.archivedSection(t, p)].filter(Boolean))));
+  }
+}

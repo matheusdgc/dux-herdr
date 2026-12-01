@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# exportar.sh: copia a personalização do Herdr desta máquina para este repositório, faz o commit
+# e manda para o GitHub. Rode depois de qualquer mudança (Git Bash):
+#   ./exportar.sh "o que mudou"
+# Sem mensagem, só copia e mostra o que mudou, sem commit.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")" && pwd)
+app="$HOME/.config/herdr-app"
+core="$(cygpath -u "$APPDATA")/herdr-core"
+
+rm -rf "$repo/bin" "$repo/herdr-core" "$repo/herdr-app"
+mkdir -p "$repo/bin" "$repo/herdr-core" "$repo/herdr-app/mods" "$repo/herdr-app/layouts"
+
+cp "$HOME"/.local/bin/herdr-{delegate,role,runs,watch,preflight,ctos,notify.ps1,telas.ps1} "$repo/bin/"
+cp -r "$core/templates" "$core/roles" "$core/prompts" "$core/config.toml" "$repo/herdr-core/"
+for m in orquestracao orquestracao-canvas; do
+  cp -r "$app/mods/$m" "$repo/herdr-app/mods/"
+done
+cp "$app"/layouts/{orquestra,tela-unica,tela-unica-foco,tela-vertical,trabalho,trabalho-foco}.json "$repo/herdr-app/layouts/"
+# Fora: capturas de tela e os arquivos de tipos que o próprio Herdr gera para o editor.
+find "$repo/herdr-app" \( -name 'herdr-shot*.png' -o -name 'gpui-kit.d.ts' -o -name 'jsconfig.json' \) -delete
+# As preferências do Exibir (painel e canvas), guardadas pelo app em shared.json.
+python -c "import json,sys; d=json.load(open(sys.argv[1],encoding='utf-8')).get('orquestracao.prefs'); json.dump(d,open(sys.argv[2],'w',encoding='utf-8'),ensure_ascii=False,indent=2)" \
+  "$(cygpath -w "$app/shared.json")" "$(cygpath -w "$repo/herdr-app/prefs.json")"
+
+cd "$repo"
+git add -A
+if git diff --cached --quiet; then echo "Nada mudou."; exit 0; fi
+git diff --cached --stat
+[ $# -eq 0 ] && { echo "Sem mensagem: nada foi gravado. Rode ./exportar.sh \"o que mudou\"."; git reset -q; exit 0; }
+git commit -q -m "$1"
+git push -q origin HEAD
+echo "Gravado e enviado: $(git log -1 --format='%h %s')"
