@@ -5,14 +5,19 @@ Scans <folder>/.herdr/runs/<run>/ in the folders given and in every worktree und
 Roles are whatever the run holds (<role>.task.md / <role>.md): the global team or the roles the
 project's CTO created in <project>/.herdr/roles/. Each role's label and phase come from that file.
 
+Finished runs can be archived: moved to <folder>/.herdr/runs/_arquivo/<run> (nothing is deleted),
+listed with "archived": true after the others, and restored.
+
 Usage: herdr-runs [folder ...]      herdr-runs --self-test
+       herdr-runs --archive <run dir>      herdr-runs --restore <archived run dir>
 """
-import json, os, re, sys
+import json, os, re, shutil, sys
 from pathlib import Path
 
 ROLES = ['po', 'uiux', 'back', 'front', 'qa', 'security', 'devops']   # display order of the global team
 GLOBAL_ROLES = Path(os.environ.get('APPDATA', Path.home() / 'AppData/Roaming')) / 'herdr-core/roles'
 ROLE_NAME = re.compile(r'^[a-z][a-z0-9]{1,10}$')
+ARCHIVE = '_arquivo'   # .herdr/runs/_arquivo/<run>: archived runs
 WORKTREES = Path.home() / 'Documents/Repositories/worktrees'
 VERDICT = re.compile(r'^\s*\**\s*VEREDITO:\s*(.+?)\s*\**\s*$', re.M)
 
@@ -82,9 +87,12 @@ def role_meta(role, project):
             head = f.read_text(encoding='utf-8').split('\n---', 1)[0]
         except OSError:
             continue
-        meta = dict(re.findall(r'^(label|phase):\s*(.+?)\s*$', head, re.M))
+        meta = dict(re.findall(r'^(label|phase|chain):\s*(.+?)\s*$', head, re.M))
         break
-    return {'label': meta.get('label') or role.capitalize(), 'phase': meta.get('phase') or 'Outros'}
+    # The role's first agent: who most likely did the work in runs older than <role>.agent.json.
+    first = (meta.get('chain') or '').split()
+    guess = re.sub(r'(-pro)?-dev$', '', first[0]) if first else None
+    return {'label': meta.get('label') or role.capitalize(), 'phase': meta.get('phase') or 'Outros', 'agent_guess': guess}
 
 
 def role_info(d, role):
@@ -116,9 +124,12 @@ def scan(folders, limit=8):
         base = f / '.herdr/runs'
         if not base.is_dir():
             continue
-        for d in base.iterdir():
+        dirs = [(d, False) for d in base.iterdir() if d.is_dir() and d.name != ARCHIVE]
+        if (base / ARCHIVE).is_dir():
+            dirs += [(d, True) for d in (base / ARCHIVE).iterdir() if d.is_dir()]
+        for d, archived in dirs:
             key = str(d.resolve()).lower()
-            if not d.is_dir() or key in seen:
+            if key in seen:
                 continue
             seen.add(key)
             files = list(d.iterdir())
@@ -135,12 +146,27 @@ def scan(folders, limit=8):
             except (OSError, ValueError):
                 pass
             dec_text = dec.read_text(encoding='utf-8', errors='replace') if dec.exists() else ''
-            runs.append({'run': d.name, 'folder': str(f), 'dir': str(d), 'mtime': mtime, 'roles': roles,
+            runs.append({'run': d.name, 'folder': str(f), 'dir': str(d), 'mtime': mtime, 'roles': roles, 'archived': archived,
                          'project': project, 'team': str(team) if team.exists() else None,
                          'decisions': str(dec) if dec.exists() else None, 'cto': cto, 'models': models,
                          'decisions_tail': [l for l in dec_text.splitlines() if l.strip()][-6:]})
     runs.sort(key=lambda r: -r['mtime'])
-    return runs[:limit]
+    live = [r for r in runs if not r['archived']]
+    return live[:limit] + [r for r in runs if r['archived']][:20]
+
+
+def move_run(src, archive):
+    # Archive: <base>/<run> -> <base>/_arquivo/<run>; restore: the way back. Refuses anything else.
+    d = Path(src).resolve()
+    base = d.parent.parent if archive is False else d.parent
+    if not d.is_dir() or base.name != 'runs' or base.parent.name != '.herdr' or (archive is False and d.parent.name != ARCHIVE)             or (archive and d.name == ARCHIVE):
+        sys.exit(f'não é um run{" arquivado" if archive is False else ""}: {src}')
+    dest = (base / ARCHIVE / d.name) if archive else (base / d.name)
+    if dest.exists():
+        sys.exit(f'já existe: {dest}')
+    dest.parent.mkdir(exist_ok=True)
+    shutil.move(str(d), str(dest))
+    return dest
 
 
 def self_test():
@@ -164,14 +190,27 @@ def self_test():
         assert project_of(wt).replace('\\', '/') == 'C:/r/proj', project_of(wt)
         (Path(t) / '.herdr/roles').mkdir(parents=True)
         (Path(t) / '.herdr/roles/dados.md').write_text('---\nname: dados\nlabel: Dados\nphase: Construção\n---\nx', encoding='utf-8')
-        assert role_meta('dados', t) == {'label': 'Dados', 'phase': 'Construção'}
-        assert role_meta('zzz', t) == {'label': 'Zzz', 'phase': 'Outros'}
+        assert role_meta('dados', t) == {'label': 'Dados', 'phase': 'Construção', 'agent_guess': None}
+        assert role_meta('zzz', t) == {'label': 'Zzz', 'phase': 'Outros', 'agent_guess': None}
+        (Path(t) / '.herdr/roles/dados.md').write_text('---\nname: dados\nchain: deepseek-pro-dev claude-dev\n---\nx', encoding='utf-8')
+        assert role_meta('dados', t)['agent_guess'] == 'deepseek'
+        runs = Path(t) / 'proj/.herdr/runs'
+        (runs / 'velho').mkdir(parents=True)
+        (runs / 'velho/qa.md').write_text('VEREDITO: APROVADO', encoding='utf-8')
+        moved = move_run(runs / 'velho', True)
+        assert moved == (runs / ARCHIVE / 'velho').resolve() and not (runs / 'velho').exists()
+        mine = lambda: [(r['run'], r['archived']) for r in scan([Path(t) / 'proj'], limit=None) if r['folder'].startswith(t)]
+        assert mine() == [('velho', True)], mine()
+        move_run(moved, False)
+        assert (runs / 'velho/qa.md').exists() and mine() == [('velho', False)], mine()
     print('self-test ok')
 
 
 if __name__ == '__main__':
     if '--self-test' in sys.argv:
         self_test()
+    elif sys.argv[1:2] in (['--archive'], ['--restore']) and len(sys.argv) == 3:
+        print(move_run(sys.argv[2], sys.argv[1] == '--archive'))
     else:
         sys.stdout.reconfigure(encoding='utf-8')
         print(json.dumps(scan(sys.argv[1:]), ensure_ascii=False))

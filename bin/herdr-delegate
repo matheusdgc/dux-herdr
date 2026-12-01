@@ -148,7 +148,14 @@ $prompt" 2>&1)
   fi
   echo "[herdr-delegate] $t: terminou (hc read $t)" >&2
   if [ -n "$HERDR_AGENT_FILE" ]; then   # which agent and model did the work (herdr-role sets the path)
-    model=$(echo "$screen" | grep -oE 'Gemini [0-9][0-9.]*( [A-Z][a-zA-Z]+){0,2}|DeepSeek V[0-9][0-9.]*( (Flash|Free|Pro|Chat|Reasoner|Lite|Max))*|(Opus|Sonnet|Haiku|Fable) [0-9][0-9.]*' | tail -1)
+    # Only the agent's own family: a Claude screen can quote "DeepSeek V4.1" from the files it read.
+    case "$tpl" in
+      claude*)      fam='(Opus|Sonnet|Haiku|Fable) [0-9][0-9.]*' ;;
+      deepseek*)    fam='DeepSeek V[0-9][0-9.]*( (Flash|Free|Pro|Chat|Reasoner|Lite|Max))*' ;;
+      antigravity*) fam='Gemini [0-9][0-9.]*( [A-Z][a-zA-Z]+){0,2}' ;;
+      *)            fam='$^' ;;
+    esac
+    model=$(echo "$screen" | grep -oE "$fam" | tail -1)
     printf '{"agent":"%s","model":"%s","terminal":"%s"}
 ' "${tpl%-dev}" "$model" "$t" > "$HERDR_AGENT_FILE" 2>/dev/null
   fi

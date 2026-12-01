@@ -94,7 +94,7 @@ export default class OrquestracaoCanvas extends View {
   visibleRuns() {
     const p = prefs(), all = terminals();
     const active = (r) => Object.values(liveOf(all, r).roles).some((x) => x.status === "working" || x.status === "blocked");
-    const runs = orderRuns(this.runs, active, p);
+    const runs = orderRuns(this.runs.filter((r) => !r.archived), active, p);
     return p.activeOnly ? runs.filter(active) : runs;
   }
 
@@ -263,7 +263,7 @@ export default class OrquestracaoCanvas extends View {
       .when(key === "blocked" && p.anim, (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1200 }));
   }
 
-  card(t, p, size, { id, key, run: r, x, y, title, sub, state, agent, model, lines, footer, footerGood, onClick, accent }) {
+  card(t, p, size, { id, key, run: r, x, y, title, sub, state, agent, guess, model, lines, footer, footerGood, onClick, accent }) {
     const z = this.zoom, k = p.text, mono = settings().font_family, c = stateColors(t, p);
     const { W, H } = size;
     const tint = state === "blocked" ? c.blocked : state === "working" ? c.working : state === "done" ? c.done : t.dim;
@@ -285,7 +285,7 @@ export default class OrquestracaoCanvas extends View {
         .child(h_flex().px(12 * z).py(8 * z).gap(8 * z).items_center().bg(t.surface).border_b(1).border_color(t.border)
           .child(this.dot(t, p, state, z))
           .child(div().flex_1().min_w(0).truncate().text_size(15 * z * k).font_semibold().text_color(t.foreground).child(title))
-          .children([p.model && agent && modelTag(t, agent, model, z * k)].filter(Boolean)))
+          .children([p.model && agent && modelTag(t, agent, model, z * k, guess)].filter(Boolean)))
         .child(div().px(12 * z).pt(6 * z).text_size(12 * z * k).text_color(state === "blocked" ? c.blocked : t.muted).truncate().child(sub))
         .children(body)
         .children(foot))
@@ -408,10 +408,11 @@ export default class OrquestracaoCanvas extends View {
     }));
     for (const c of geo.cols) for (const k of c.roles) {
       const info = geo.byRole[k], lv = live.roles[k], st = states[k], pos = geo.pos[k];
-      const agent = lv?.agent ?? info?.agent;
+      const agent = lv?.agent ?? info?.agent ?? info?.agent_guess;
+      const guess = !lv && !info?.agent && !!info?.agent_guess;
       const sub = `${c.phase} · ${STATE[st]}${p.rounds && info?.rounds ? ` · refeito ${info.rounds}×` : ""}`;
       cards.push(this.card(t, p, size, {
-        id: `role-${k}`, key: k, run: r, x: pos.x, y: pos.y, title: roleLabel(info), agent, state: st, sub,
+        id: `role-${k}`, key: k, run: r, x: pos.x, y: pos.y, title: roleLabel(info), agent, guess, state: st, sub,
         model: modelOf(agent, { screen: lv && this.screens[lv.address], info, defaults: r.models }),
         lines: lv && (st === "working" || st === "blocked") ? this.screens[lv.address] : info?.excerpt?.length ? info.excerpt : lv && this.screens[lv.address],
         footer: info?.verdict, footerGood: good(info?.verdict),

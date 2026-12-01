@@ -60,7 +60,7 @@ def describe(cto, runs, me):
         out += [f"  > {l}" for l in summary(team)]
     else:
         out.append('- Ainda sem .herdr/team.md (entrevista não feita).')
-    found = [r for r in every if r['project'].lower() == str(project).lower()][:3]
+    found = [r for r in every if not r.get('archived') and r['project'].lower() == str(project).lower()][:3]
     for r in found:
         roles = ', '.join(f"{x['label']}: {role_state(x)}" for x in r['roles'])
         out.append(f"- Run {r['run']} ({r['folder']}): {roles}")

@@ -112,7 +112,7 @@ export default class Orquestracao extends View {
   // The runs the panel shows, in the chosen order and number.
   visibleRuns(p, all) {
     const active = (r) => ["blocked", "working"].includes(runHead(r, roleTerminals(all, r.run, r.roles))[0]);
-    const runs = orderRuns(this.runs, active, p);
+    const runs = orderRuns(this.runs.filter((r) => !r.archived), active, p);
     return (p.activeOnly ? runs.filter(active) : runs).slice(0, p.runs);
   }
 
@@ -208,6 +208,35 @@ export default class Orquestracao extends View {
     });
   }
 
+  // Archive or restore a run (herdr-runs moves its folder), then read the runs again.
+  moveRun(r, flag, cx) {
+    cx.spawn(async (cx) => {
+      const out = await exec("python", [`${home()}/.local/bin/herdr-runs`, flag, r.dir], { timeout: 20000 });
+      this.error = out.code === 0 || out.exit_code === 0 ? null : (out.stderr || out.stdout || "").trim() || null;
+      this.refresh(cx);
+    });
+  }
+
+  // "Arquivados": the archived runs at the end of the list, folded; each one can come back.
+  archivedSection(t, p) {
+    const list = this.runs.filter((r) => r.archived);
+    if (!list.length) return null;
+    const k = p.text;
+    return v_flex().pt(6).pb(10)
+      .child(h_flex().id("archived").mx(6).px(6).py(4).gap(6).rounded(6).items_center().cursor_pointer()
+        .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.showArchived = !this.showArchived; cx.notify(); })
+        .child(svg(`${CHROME}/${this.showArchived ? "chevron-down" : "chevron-right"}.svg`).size(12 * k).flex_none().text_color(t.dim))
+        .child(svg(`${CHROME}/archive.svg`).size(12 * k).flex_none().text_color(t.dim))
+        .child(div().text_size(11.5 * k).text_color(t.dim).child(`Arquivados · ${list.length}`)))
+      .when(!!this.showArchived, (el) => el.children(list.map((r) => h_flex().mx(6).pl(30).pr(6).py(3).gap(8).items_center()
+        .child(v_flex().flex_1().min_w(0)
+          .child(div().truncate().text_size(12 * k).text_color(t.muted).child(r.run))
+          .child(div().truncate().text_size(10.5 * k).text_color(t.dim).child(`${baseName(r.folder)} · ${ago(r.mtime * 1000)}`)))
+        .child(div().id(`restore-${r.dir}`).px(6).py(2).rounded(5).flex_none().cursor_pointer().text_size(11 * k).text_color(t.dim)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => this.moveRun(r, "--restore", cx)).child("restaurar")))));
+  }
+
   open(title, path, cx) {
     cx.spawn(async (cx) => {
       const body = await readTextFile(path);
@@ -227,11 +256,12 @@ export default class Orquestracao extends View {
       .when(key === "blocked" && p.anim, (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1200 }));
   }
 
-  // Tag for the agent that has (or had) the role; old runs without a record show none.
+  // Tag for the agent that has (or had) the role; old runs without a record show the role's first agent, marked "?".
   roleModel(t, p, runObj, info, live) {
-    const agent = live?.agent ?? info?.agent;
+    const agent = live?.agent ?? info?.agent ?? info?.agent_guess;
+    const guess = !live && !info?.agent && !!info?.agent_guess;   // run older than the agent record
     const screen = live && this.screens[live.address];
-    return p.model && agent ? modelTag(t, agent, modelOf(agent, { screen, info, defaults: runObj.models }), p.text) : null;
+    return p.model && agent ? modelTag(t, agent, modelOf(agent, { screen, info, defaults: runObj.models }), p.text, guess) : null;
   }
 
   button(t, p, id, label, fn) {
@@ -384,6 +414,12 @@ export default class Orquestracao extends View {
             .child(div().px(8).pb(2).text_size(10.5 * k).text_color(t.dim).child(phase))
             .children(rows);
         }).filter(Boolean))
+        // Finished runs can leave the list: moved to .herdr/runs/_arquivo, back with "restaurar".
+        .when(head[0] !== "blocked" && head[0] !== "working", (el) => el.child(h_flex().id(`arch-${r.dir}`).mx(4).mt(4 * z).px(8 * z).py(4 * z).gap(6).rounded(6)
+          .items_center().cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => this.moveRun(r, "--archive", cx))
+          .child(svg(`${CHROME}/archive.svg`).size(12 * k).flex_none().text_color(t.dim))
+          .child(div().text_size(12 * k).text_color(t.muted).child("Arquivar este run"))))
         .when(p.note && !!r.decisions, (el) => el.child(h_flex().id(`dec-${r.dir}`).mx(4).mt(4 * z).px(8 * z).py(4 * z).gap(6).rounded(6)
           .items_center().cursor_pointer().hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => this.open(`Decisões · ${r.run}`, r.decisions, cx))
@@ -636,6 +672,7 @@ export default class Orquestracao extends View {
               : "Nenhuma orquestração ainda. Comece com: hc run cto \"tarefa\" na pasta do projeto.")))
           .children(p.groupByCto
             ? this.ctoGroups(all, runs).map((g) => this.ctoGroup(t, p, all, g, runs[0]))
-            : runs.map((r, i) => this.runCard(t, p, r, all, i)))));
+            : runs.map((r, i) => this.runCard(t, p, r, all, i)))
+          .children([this.archivedSection(t, p)].filter(Boolean))));
   }
 }
