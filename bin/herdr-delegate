@@ -15,6 +15,8 @@
 LIMIT_RE='out of credits|insufficient (balance|credits)|rate[ -]?limit(ed)?|usage limit|hit your limit|limit reached|quota (exceeded|exhausted|reached)|exhausted your quota|resource_exhausted|too many requests|429 '
 # OpenCode's free tier: "You've used today's free messages" (and variants), a daily limit.
 LIMIT_RE="$LIMIT_RE"'|used (up )?(all (of )?)?(today.{0,3}s|your|the)( daily)? free (messages|requests|usage)|no (more )?free (messages|requests)|(daily|free) (message|request)s? (limit|quota)'
+# Other providers (through OpenCode or their own CLIs): OpenAI, OpenRouter, Anthropic API, Groq, Mistral...
+LIMIT_RE="$LIMIT_RE"'|exceeded your (current )?quota|insufficient_quota|rate_limit(_exceeded)?|payment required|requires more credits|credit balance is too low|billing (hard )?limit|(key|spend(ing)?) limit (exceeded|reached)|tokens per (minute|day) .{0,40}(limit|exceeded)'
 
 is_limit() { grep -qiE "$LIMIT_RE"; }
 # The handoff quotes the previous screen: drop its limit lines, or the successor's
@@ -26,11 +28,17 @@ if [ "$1" = "--self-test" ]; then
   for s in "Personal is out of credits" "Error: 429 Too Many Requests" "You've hit your limit · resets 5pm" \
            "RESOURCE_EXHAUSTED: quota exceeded" "Claude usage limit reached" \
            "You've used today's free messages" "You’ve used all of today’s free messages. Try again tomorrow." \
-           "You have used your daily free requests" "Daily message limit reached" "No more free messages left"; do
+           "You have used your daily free requests" "Daily message limit reached" "No more free messages left" \
+           "You exceeded your current quota, please check your plan and billing details." \
+           "Error code: 429 - {'error': {'code': 'insufficient_quota'}}" "402 Payment Required" \
+           "This request requires more credits, or fewer max_tokens." \
+           "Your credit balance is too low to access the Anthropic API." "Billing hard limit has been reached" \
+           "Key limit exceeded" "rate_limit_exceeded: Rate limit reached for tokens per minute"; do
     echo "$s" | is_limit || { echo "MISS: $s"; ok=0; }
   done
   for s in "user@example.com (Antigravity Starter Quota)" "OK DEEPSEEK" "Build · DeepSeek V4.1 Flash Free · 2.5s" \
-           "opencode/deepseek-v4.1-flash-free" "Free messages are a great way to start"; do
+           "opencode/deepseek-v4.1-flash-free" "Free messages are a great way to start" \
+           "openrouter/qwen/qwen3-coder" "const MAX_TOKENS = 402;" "Reading billing.ts (credit balance UI)"; do
     echo "$s" | is_limit && { echo "FALSE HIT: $s"; ok=0; }
   done
   q=$(printf 'Lendo package.json\n┃ Personal is out of credits\n┃ Paid models are paused\n' | quote_tail)
@@ -93,6 +101,9 @@ for tpl in "${chain[@]}"; do
     for try in 1 2 3; do
       out=$(hc run --bg --json --no-notify "${place[@]}" --name "$t" --cwd "$cwd" sh -c "$cmd" 2>&1)
       hc wait "$t" --timeout 60 >/dev/null 2>&1
+      # Ready means its input box is on screen ("ctrl+p commands"): other models take longer to boot.
+      for i in $(seq 30); do hc read "$t" --lines 60 2>/dev/null | grep -q 'ctrl+p commands' && break; sleep 2; done
+      sleep 2
       r=$(hc send --json --wait --timeout 20 "$t" "$tbody
 
 $prompt" 2>&1)
@@ -161,6 +172,8 @@ $prompt" 2>&1)
       *)            fam='$^' ;;
     esac
     model=$(echo "$screen" | grep -oE "$fam" | tail -1)
+    # Any other model (OpenRouter, OpenAI, ...): the name registered with herdr-models.
+    [ -z "$model" ] && model=$(python "$(dirname "$0")/herdr-models" label "$tpl" 2>/dev/null | tr -d '\r"')
     printf '{"agent":"%s","model":"%s","terminal":"%s"}
 ' "${tpl%-dev}" "$model" "$t" > "$HERDR_AGENT_FILE" 2>/dev/null
   fi

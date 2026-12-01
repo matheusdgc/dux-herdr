@@ -6,12 +6,31 @@ import { shared, setShared } from "herdr";
 export const PHASE_ORDER = ["Produto", "Design", "Construção", "Revisão", "Entrega"];
 export const ROLE = { po: "PO", uiux: "UI/UX", back: "Back", front: "Front", qa: "QA", security: "Segurança", devops: "DevOps" };
 const KNOWN = "orquestracao.roles";   // role -> label of every role seen, for the "Papéis" chips
+const AGENTS = "orquestracao.agents"; // agent -> model name: the built-in ones and those of herdr-models
+const BUILTIN_AGENTS = ["claude", "deepseek", "antigravity"];
+
+// Remember the agents herdr-runs knows (its "models" map), only when the set changes.
+export function rememberAgents(models) {
+  if (!models || JSON.stringify(models) === JSON.stringify(shared(AGENTS))) return;
+  setShared(AGENTS, models);
+}
+
+export function knownAgents() {
+  const a = shared(AGENTS);
+  return [...new Set([...BUILTIN_AGENTS, ...Object.keys(a && typeof a === "object" ? a : {})])];
+}
+
+// A role terminal's name: <run>-<role>-<agent>, with any agent the team knows.
+export function roleName(name) {
+  const m = /^([a-z0-9-]+)-([a-z][a-z0-9]{1,10})-([a-z][a-z0-9]*)$/.exec(name ?? "");
+  return m && knownAgents().includes(m[3]) ? { run: m[1], role: m[2], agent: m[3] } : null;
+}
 
 // Live role terminals of a run, by role: named <run>-<role>-<agent> (herdr-role + herdr-delegate).
 export function roleTerminals(all, runId, roles) {
   const names = (roles ?? []).map((x) => x.role ?? x).filter((n) => /^[a-z][a-z0-9]{1,10}$/.test(n));
   if (!names.length) return {};
-  const re = new RegExp(`^${runId.replace(/[^a-z0-9-]/g, "")}-(${names.join("|")})-([a-z]+)$`);
+  const re = new RegExp(`^${runId.replace(/[^a-z0-9-]/g, "")}-(${names.join("|")})-([a-z][a-z0-9]*)$`);
   const out = {};
   for (const t of all) {
     const m = t.state === "live" && re.exec(t.name ?? "");

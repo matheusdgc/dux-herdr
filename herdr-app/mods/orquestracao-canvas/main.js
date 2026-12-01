@@ -32,7 +32,7 @@ const good = (v) => /^(APROVADO|SEM BLOQUEIO)/i.test(v ?? "");
 // (herdr-role sets it), else the address saved in cto.json, else the parent of a live role.
 function liveOf(all, r) {
   const names = r.roles.map((x) => x.role).filter((n) => /^[a-z][a-z0-9]{1,10}$/.test(n));
-  const re = names.length && new RegExp(`^${r.run.replace(/[^a-z0-9-]/g, "")}-(${names.join("|")})-([a-z]+)$`);
+  const re = names.length && new RegExp(`^${r.run.replace(/[^a-z0-9-]/g, "")}-(${names.join("|")})-([a-z][a-z0-9]*)$`);
   const roles = {};
   for (const t of all) {
     const m = re && t.state === "live" && re.exec(t.name ?? "");

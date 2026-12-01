@@ -1,0 +1,172 @@
+#!/usr/bin/env python
+"""herdr-models: os modelos de LLM que o time do Goat Herdr pode usar, além dos templates prontos
+(claude-dev, deepseek-dev, antigravity-dev). Cada modelo cadastrado vira um template <nome>-dev
+que os papéis usam na cadeia (chain:) e o herdr-delegate roda com failover.
+
+- Pelo OpenCode (padrão): qualquer provedor que o OpenCode conhece, como OpenRouter, OpenAI,
+  Anthropic, Google, Groq ou Ollama local. O modelo é "provedor/modelo" (veja `opencode models`).
+  A chave da API fica no OpenCode (`opencode auth login`), nunca aqui.
+- Por outro programa: --comando "<linha de comando>" (ex.: "codex --no-daemon -m gpt-5.5").
+
+Os cadastros ficam em %APPDATA%/herdr-core/models.json; os templates, em templates/.
+
+Uso:
+  herdr-models list
+  herdr-models add <nome> <provedor/modelo> [--label "Nome na tela"] [--descricao "..."]
+  herdr-models add <nome> --comando "<linha de comando>" [--label ...] [--descricao ...]
+  herdr-models remove <nome>
+  herdr-models sync                 regrava os templates a partir do models.json
+  herdr-models label <template>     o nome do modelo para a tela (usado pelo herdr-delegate)
+  herdr-models --self-test
+<nome>: 2 a 11 letras minúsculas ou números, começando por letra (vai no nome do terminal).
+"""
+import json, os, re, sys
+from pathlib import Path
+
+CORE = Path(os.environ.get('HERDR_CORE_DIR') or Path(os.environ.get('APPDATA', Path.home() / 'AppData/Roaming')) / 'herdr-core')
+NAME = re.compile(r'^[a-z][a-z0-9]{1,10}$')
+BUILTIN = {'claude': 'Claude Code', 'deepseek': 'OpenCode com DeepSeek', 'antigravity': 'Antigravity (Gemini)', 'cto': 'CTO'}
+MARK = '<!-- herdr-models: gerado; edite com herdr-models, não à mão -->'
+BODY = """Você é um agente filho coordenado pelo Herdr (`hc`). Siga a tarefa abaixo exatamente no escopo dado.
+
+- Mexa só nos arquivos que a tarefa nomeia. Não inicie outros agentes.
+- Não faça commit nem push, a menos que a tarefa peça.
+- Ao terminar, ou se travar, avise quem te chamou com `hc send <endereço do pai> "<resumo curto>"`. O endereço vem na tarefa.
+- Responda em português do Brasil.
+"""
+
+
+def load():
+    try:
+        return json.loads((CORE / 'models.json').read_text(encoding='utf-8')).get('models', {})
+    except (OSError, ValueError):
+        return {}
+
+
+def save(models):
+    CORE.mkdir(parents=True, exist_ok=True)
+    (CORE / 'models.json').write_text(json.dumps({'models': models}, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+
+
+def pretty(model):
+    # openrouter/qwen/qwen3-coder -> Qwen3 Coder; openai/gpt-5.5 -> GPT 5.5
+    last = model.split('/')[-1].replace(':free', ' free')
+    words = [w.upper() if w in ('gpt', 'glm', 'gpt5') else w.capitalize() for w in re.split(r'[-_ ]+', last) if w]
+    out = ' '.join(words)
+    return re.sub(r'^GPT (\d)', r'GPT-\1', out)
+
+
+def command_of(m):
+    if m.get('comando'):
+        return m['comando']
+    cfg = json.dumps({'model': m['model']}, separators=(',', ':'))
+    return f"OPENCODE_CONFIG_CONTENT='{cfg}' opencode --standalone"
+
+
+def template_text(name, m):
+    via = f"pelo comando `{m['comando']}`" if m.get('comando') else f"pelo OpenCode com `{m['model']}`"
+    desc = m.get('descricao') or f"{m['label']} {via}."
+    return f"---\nname: {name}-dev\ndescription: {desc}\ncommand: {command_of(m)}\n---\n\n{MARK}\n{BODY}"
+
+
+def sync(models):
+    tdir = CORE / 'templates'
+    tdir.mkdir(parents=True, exist_ok=True)
+    for f in tdir.glob('*-dev.md'):   # generated templates no longer registered go away
+        if MARK in f.read_text(encoding='utf-8', errors='replace') and f.stem[:-4] not in models:
+            f.unlink()
+    for name, m in models.items():
+        (tdir / f'{name}-dev.md').write_text(template_text(name, m), encoding='utf-8', newline='\n')
+
+
+def label(template, models):
+    base = re.sub(r'(-pro)?-dev$', '', template)
+    m = models.get(base) or models.get(template)
+    return m['label'] if m else ''
+
+
+def add(args, models):
+    if not args:
+        sys.exit('uso: herdr-models add <nome> <provedor/modelo> | --comando "<linha>"')
+    name, rest = args[0], args[1:]
+    if not NAME.match(name):
+        sys.exit(f'nome inválido: {name} (2 a 11 letras minúsculas ou números, começando por letra)')
+    if name in BUILTIN:
+        sys.exit(f'{name} é um template pronto do Goat Herdr; escolha outro nome')
+    opts, pos, i = {}, [], 0
+    while i < len(rest):
+        if rest[i] in ('--label', '--descricao', '--comando') and i + 1 < len(rest):
+            opts[rest[i][2:]] = rest[i + 1]; i += 2
+        else:
+            pos.append(rest[i]); i += 1
+    if not pos and not opts.get('comando'):
+        sys.exit('falta o modelo ("provedor/modelo", veja `opencode models`) ou --comando')
+    m = {'model': pos[0] if pos else None, 'label': opts.get('label') or (pretty(pos[0]) if pos else name)}
+    if opts.get('comando'):
+        m['comando'] = opts['comando']
+    if opts.get('descricao'):
+        m['descricao'] = opts['descricao']
+    models[name] = {k: v for k, v in m.items() if v}
+    save(models)
+    sync(models)
+    print(f'{name}-dev: {m["label"]} ({m.get("comando") or m["model"]}). Use "{name}-dev" no chain: dos papéis.')
+
+
+def show(models):
+    print(f'{"template":<16}{"modelo":<34}{"na tela"}')
+    for name, title in BUILTIN.items():
+        if name != 'cto':
+            print(f'{name + "-dev":<16}{"(pronto)":<34}{title}')
+    for name, m in models.items():
+        print(f'{name + "-dev":<16}{(m.get("comando") or m.get("model") or "")[:33]:<34}{m["label"]}')
+
+
+def self_test():
+    import tempfile
+    global CORE
+    with tempfile.TemporaryDirectory() as t:
+        CORE = Path(t)
+        (CORE / 'templates').mkdir()
+        (CORE / 'templates/claude-dev.md').write_text('---\nname: claude-dev\n---\nx', encoding='utf-8')
+        models = load()
+        add(['gpt55', 'openai/gpt-5.5'], models)
+        add(['qwen', 'openrouter/qwen/qwen3-coder', '--label', 'Qwen3 Coder'], models)
+        add(['codex', '--comando', 'codex --no-daemon -m gpt-5.5', '--label', 'Codex'], models)
+        txt = (CORE / 'templates/gpt55-dev.md').read_text(encoding='utf-8')
+        assert "command: OPENCODE_CONFIG_CONTENT='{\"model\":\"openai/gpt-5.5\"}' opencode --standalone" in txt, txt
+        assert 'command: codex --no-daemon -m gpt-5.5' in (CORE / 'templates/codex-dev.md').read_text(encoding='utf-8')
+        assert label('gpt55-dev', load()) == 'GPT-5.5' and label('qwen-dev', load()) == 'Qwen3 Coder'
+        assert label('claude-dev', load()) == ''
+        models = load(); del models['qwen']; save(models); sync(models)
+        assert not (CORE / 'templates/qwen-dev.md').exists() and (CORE / 'templates/claude-dev.md').exists()
+        for bad in (['Bad', 'x/y'], ['claude', 'x/y'], ['abcdefghijkl', 'x/y']):
+            try:
+                add(bad, load()); raise AssertionError(f'aceitou {bad}')
+            except SystemExit:
+                pass
+        assert pretty('openrouter/deepseek/deepseek-chat-v3:free') == 'Deepseek Chat V3 Free'
+    print('self-test ok')
+
+
+if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
+    a = sys.argv[1:]
+    cmd = a[0] if a else 'list'
+    models = load()
+    if cmd == '--self-test':
+        self_test()
+    elif cmd == 'list':
+        show(models)
+    elif cmd == 'add':
+        add(a[1:], models)
+    elif cmd == 'remove' and len(a) == 2:
+        if a[1] not in models:
+            sys.exit(f'não cadastrado: {a[1]}')
+        del models[a[1]]; save(models); sync(models); print(f'{a[1]}-dev removido')
+    elif cmd == 'sync':
+        sync(models); print(f'{len(models)} modelo(s) com template')
+    elif cmd == 'label' and len(a) == 2:
+        print(label(a[1], models))
+    else:
+        print(__doc__)
+        sys.exit(64)

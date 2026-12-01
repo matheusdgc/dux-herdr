@@ -47,9 +47,16 @@ def default_models():
             return json.loads((Path.home() / path).read_text(encoding='utf-8')).get(key)
         except (OSError, ValueError):
             return None
-    return {'claude': pretty(setting('.claude/settings.json', 'model')) or 'Claude',
-            'deepseek': pretty(setting('.config/opencode/opencode.json', 'model')) or 'DeepSeek',
-            'antigravity': 'Gemini'}
+    out = {'claude': pretty(setting('.claude/settings.json', 'model')) or 'Claude',
+           'deepseek': pretty(setting('.config/opencode/opencode.json', 'model')) or 'DeepSeek',
+           'antigravity': 'Gemini'}
+    # Models registered with herdr-models (OpenRouter, OpenAI, ...): their names on screen.
+    try:
+        reg = json.loads((GLOBAL_ROLES.parent / 'models.json').read_text(encoding='utf-8')).get('models', {})
+        out.update({name: m.get('label') or name for name, m in reg.items()})
+    except (OSError, ValueError):
+        pass
+    return out
 
 
 def excerpt(text, n=8):

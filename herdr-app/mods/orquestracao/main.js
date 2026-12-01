@@ -11,7 +11,7 @@ import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
 import { exec, hc, home, spaces, terminals, run, theme, window, readTextFile, checking, props, openOverlay, closeOverlay, pickFolder, layout } from "herdr";
 import { modelOf, modelTag } from "./model.js";
 import { prefs, setPref, resetPrefs, stateColors, splitArgs, openCanvas, orderRuns, toggleRole } from "./prefs.js";
-import { roleTerminals, phases, roleLabel, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey } from "./team.js";
+import { roleTerminals, phases, roleLabel, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName } from "./team.js";
 
 const CHROME = "mods/workspace-chrome";
 const PANEL = "orquestracao-panel";   // this panel's node in layouts/orquestra.json; hidden state is the layout's
@@ -25,7 +25,7 @@ function findNode(node, id) {
 // Agents waiting for the person: CTOs and role terminals (<run>-<role>-<agent>) that are blocked.
 function waitingAgents(all) {
   return all.filter((t) => t.state === "live" && (t.status === "blocked" || t.status === "error")
-    && (t.template === "cto" || /^[a-z0-9-]+-[a-z][a-z0-9]{1,10}-(claude|deepseek|antigravity)$/.test(t.name ?? "")));
+    && (t.template === "cto" || !!roleName(t.name)));
 }
 const waiting = (all) => waitingAgents(all).length;
 
@@ -147,7 +147,7 @@ export default class Orquestracao extends View {
         .child(div().text_size(11 * k).text_color(c.blocked).child("Esperando você"))
         .child(div().text_size(11 * k).text_color(t.dim).child(String(list.length))))
       .children(list.map(({ t: x, ask }) => {
-        const role = /^([a-z0-9-]+)-([a-z][a-z0-9]{1,10})-(claude|deepseek|antigravity)$/.exec(x.name ?? "");
+        const rn = roleName(x.name), role = rn && [null, rn.run, rn.role, rn.agent];
         const who = x.template === "cto" ? (x.name ?? x.address) : role ? `${knownRoles()[role[2]] ?? role[2]} · ${role[1]}` : (x.name ?? x.address);
         const where = baseName(x.labels?.["herdr.project"] ?? x.cwd);
         const kind = x.status === "error" ? "erro" : ask.kind === "question" ? "pergunta" : ask.kind === "permission" ? "permissão" : "esperando";
@@ -197,6 +197,7 @@ export default class Orquestracao extends View {
         const r = await exec("python", [`${home()}/.local/bin/herdr-runs`, ...folders], { timeout: 20000 });
         if (r.code === 0 || r.exit_code === 0 || r.stdout) this.runs = JSON.parse(r.stdout || "[]");
         rememberRoles(this.runs);
+        rememberAgents(this.runs[0]?.models);
         this.readTeams(cx);
         this.error = null;
       } catch (e) {

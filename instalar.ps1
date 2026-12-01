@@ -2,6 +2,9 @@
 # Vem do repositório matheusdgc/goat-herdr: git clone, depois este script.
 # Rode com o Herdr FECHADO:  powershell -ExecutionPolicy Bypass -File .\instalar.ps1
 # Tudo o que for substituído vai antes para ~\herdr-backup-<data>.
+# No fim abre o menu de configuração (configurar.ps1): telas, painel, agentes, modelos e APIs.
+#   -SemPerguntas  instala com o padrão, sem o menu    -Respostas <arquivo>  responde o menu por arquivo
+param([switch]$SemPerguntas, [string]$Respostas)
 $ErrorActionPreference = "Stop"
 $src = $PSScriptRoot
 $bin = Join-Path $HOME ".local\bin"
@@ -67,10 +70,16 @@ if (-not (($path -split ';') -contains $bin)) {
 }
 
 Write-Host "5/5 Conferindo"
-& "C:\Program Files\Git\bin\bash.exe" -lc "export PATH=`"`$HOME/.local/bin:`$PATH`"; herdr-delegate --self-test >/dev/null && echo '   herdr-delegate ok'; python `$HOME/.local/bin/herdr-runs --self-test >/dev/null && echo '   herdr-runs ok'; python `$HOME/.local/bin/herdr-watch --self-test >/dev/null && echo '   herdr-watch ok'; python `$HOME/.local/bin/herdr-ctos --self-test >/dev/null && echo '   herdr-ctos ok'"
+& "C:\Program Files\Git\bin\bash.exe" -lc "export PATH=`"`$HOME/.local/bin:`$PATH`"; herdr-delegate --self-test >/dev/null && echo '   herdr-delegate ok'; python `$HOME/.local/bin/herdr-runs --self-test >/dev/null && echo '   herdr-runs ok'; python `$HOME/.local/bin/herdr-watch --self-test >/dev/null && echo '   herdr-watch ok'; python `$HOME/.local/bin/herdr-ctos --self-test >/dev/null && echo '   herdr-ctos ok'; python `$HOME/.local/bin/herdr-models --self-test >/dev/null && echo '   herdr-models ok'"
+$menu = @{ Core = $core; App = $app; Bin = $bin }
+if ($Respostas) { & (Join-Path $src "configurar.ps1") -Respostas $Respostas @menu }
+elseif (-not $SemPerguntas) { & (Join-Path $src "configurar.ps1") @menu }
 Write-Host ""
-Write-Host "Goat Herdr instalado. Abra o Herdr e, num terminal dele (Git Bash), rode:" -ForegroundColor Green
-Write-Host "   herdr-app do layout.switch '{`"name`":`"orquestra`"}'"
+if ($SemPerguntas) {
+  Write-Host "Goat Herdr instalado. Abra o Herdr e escolha as telas em exibir → Telas (ou rode configurar.ps1)." -ForegroundColor Green
+} else {
+  Write-Host "Goat Herdr instalado. Abra o Herdr." -ForegroundColor Green
+}
 if (-not (Test-Path (Join-Path $app "mods\skillshare"))) {
   Write-Host "O layout orquestra tem o painel skillshare: instale o mod dele (veja o README)." -ForegroundColor Yellow
 }

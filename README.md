@@ -2,7 +2,7 @@
 
 **Goat Herdr** é um conjunto de mods, scripts e templates para o [Herdr](https://herdr.dev) que coloca um time de agentes de IA em cada projeto.
 
-Cada projeto tem um **CTO** (Claude). Na primeira vez, ele entrevista a pessoa e monta o time do projeto: papéis prontos e papéis que ele cria. Depois, recebe as tarefas, escolhe o fluxo de trabalho e distribui o trabalho entre Claude, DeepSeek e Antigravity. Quando um modelo fica sem limite, o próximo da lista assume. Um **painel** e um **canvas** dentro do Herdr mostram quem está trabalhando, quem espera você e o que cada um entregou.
+Cada projeto tem um **CTO** (Claude). Na primeira vez, ele entrevista a pessoa e monta o time do projeto: papéis prontos e papéis que ele cria. Depois, recebe as tarefas, escolhe o fluxo de trabalho e distribui o trabalho entre os modelos que você usa: Claude, DeepSeek e Antigravity prontos, e qualquer outro pelo OpenCode (OpenRouter, OpenAI, Anthropic, Google, Groq, Ollama...) ou por outro programa de agente. Quando um modelo fica sem limite, o próximo da lista assume. Um **painel** e um **canvas** dentro do Herdr mostram quem está trabalhando, quem espera você e o que cada um entregou.
 
 ## Instalar (cerca de 15 minutos com os programas já instalados)
 
@@ -16,8 +16,9 @@ Cada projeto tem um **CTO** (Claude). Na primeira vez, ele entrevista a pessoa e
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\instalar.ps1
    ```
-5. Abra o Herdr e escolha o layout em **exibir → Telas** (veja [Telas](#telas)). Também dá para escolher pelo terminal: `herdr-app do layout.switch '{"name":"orquestra"}'`.
-6. Faça login no `claude`, no `opencode` e no `agy`. O repositório não guarda senhas nem logins.
+   No fim, ele abre o [menu de configuração](#configurar).
+5. Faça login no `claude`, no `opencode` e no `agy`. O repositório não guarda senhas nem logins.
+6. Abra o Herdr. Se escolheu duas telas no menu, abra a segunda em **exibir → Telas**.
 7. O layout tem o painel **skillshare**, que não vem neste repositório. Para instalá-lo, peça a um agente no Herdr: `Read ~/.config/herdr-app/AGENTS.md, then add this mod: https://github.com/runkids/skillshare/tree/main/herdr/skillshare-mod`.
 
 O instalador:
@@ -25,7 +26,8 @@ O instalador:
 - guarda tudo o que vai substituir em `~\herdr-backup-<data>`;
 - copia os arquivos e põe `~\.local\bin` no PATH;
 - grava as preferências do painel;
-- roda os autotestes dos scripts.
+- roda os autotestes dos scripts;
+- abre o menu de configuração. Use `-SemPerguntas` para instalar com o padrão.
 
 | Programa | Para quê | Obrigatório |
 |---|---|---|
@@ -35,6 +37,44 @@ O instalador:
 | Claude Code (`claude`) | o CTO e o template `claude-dev` | sim |
 | OpenCode (`opencode`), com o modelo `opencode/deepseek-v4.1-flash-free` | o template `deepseek-dev` | para o failover |
 | Antigravity CLI (`agy`) | o template `antigravity-dev` | para o failover |
+
+## Configurar
+
+O menu `configurar.ps1` abre no fim da instalação. Rode-o de novo quando quiser mudar algo, com o Herdr fechado:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\configurar.ps1
+```
+
+Ele pergunta uma coisa por vez, e Enter aceita o padrão:
+
+1. **Telas:** uma das 7 opções de [Telas](#telas).
+2. **Painel:** tamanho do texto, densidade e cores de estado.
+3. **Agentes:** quais dos prontos você usa. O Claude Code entra sempre, porque o CTO roda nele; os outros são o OpenCode com DeepSeek e o Antigravity. Os que não estão instalados ficam de fora.
+4. **Modelos de outros provedores:**
+   - escolha o provedor e faça o login: o menu abre o `opencode auth login`, e a chave você digita lá;
+   - veja a lista de modelos e escolha quantos quiser;
+   - também aceita outro programa de agente pelo comando, como Codex, Gemini CLI ou Aider.
+5. **Qual modelo cada papel usa:** mantém as cadeias do Goat Herdr sem os agentes que você não usa, ou aplica a sua ordem de preferência em todos os papéis.
+
+No fim, ele mostra um resumo e só aplica depois do seu sim. As respostas ficam em `%APPDATA%\herdr-core\goat-herdr.json`. Para configurar sem perguntas, passe um arquivo de respostas: `configurar.ps1 -Respostas .\minhas-respostas.json`. O modelo está em `respostas-exemplo.json`.
+
+## Modelos de qualquer provedor
+
+O `herdr-models` cadastra modelos e cria para cada um um template `<nome>-dev`, que os papéis usam na cadeia (`chain:`):
+
+```bash
+herdr-models add qwen openrouter/qwen/qwen3-coder --label "Qwen3 Coder"
+herdr-models add gpt55 openai/gpt-5.5
+herdr-models add codex --comando "codex --no-daemon" --label "Codex"
+herdr-models list
+herdr-models remove qwen
+```
+
+- Pelo OpenCode, vale qualquer `provedor/modelo` que `opencode models` mostra. A chave da API fica no OpenCode (`opencode auth login`).
+- O failover reconhece os avisos de limite e de crédito de OpenAI, OpenRouter, Anthropic API, Google, Groq, Mistral e do plano grátis do OpenCode. Quando um aparece, o próximo modelo da cadeia assume.
+- O painel e o canvas mostram o nome cadastrado na tag do modelo, com o ícone da família (Claude, GPT, Gemini, Grok, Kimi, Ollama...).
+- O CTO só usa modelos dessa lista. Cadastrar um modelo novo é decisão sua, porque custa dinheiro e precisa de chave.
 
 ## O CTO de cada projeto
 
@@ -82,21 +122,9 @@ Com duas telas, a outra tela recebe uma segunda instância do Herdr, com a pasta
 
 | Pasta | Vai para | O quê |
 |---|---|---|
-| `bin/` | `~\.local\bin` | `herdr-delegate` (roda um agente com a cadeia de modelos e o failover), `herdr-role` (um papel do time), `herdr-runs` (os runs em JSON, arquivar e restaurar), `herdr-ctos` (o que cada CTO faz), `herdr-watch` (notifica quando um CTO espera você), `herdr-preflight` (confere o projeto antes do time começar), `herdr-notify.ps1` (notificação do Windows), `herdr-telas.ps1` (as opções de telas) |
+| `bin/` | `~\.local\bin` | `herdr-models` (cadastro de modelos de qualquer provedor), `herdr-delegate` (roda um agente com a cadeia de modelos e o failover), `herdr-role` (um papel do time), `herdr-runs` (os runs em JSON, arquivar e restaurar), `herdr-ctos` (o que cada CTO faz), `herdr-watch` (notifica quando um CTO espera você), `herdr-preflight` (confere o projeto antes do time começar), `herdr-notify.ps1` (notificação do Windows), `herdr-telas.ps1` (as opções de telas) |
 | `herdr-core/` | `%APPDATA%\herdr-core` | templates dos agentes, `prompts/cto.md` (instruções do CTO), papéis globais e `roles/workflows.md`, `config.toml` (Git Bash como shell) |
 | `herdr-app/mods/` | `~\.config\herdr-app\mods` | `orquestracao` (painel, Exibir, Novo CTO) e `orquestracao-canvas` |
 | `herdr-app/layouts/` | `~\.config\herdr-app\layouts` | `orquestra`, `tela-unica`, `tela-unica-foco`, `tela-vertical`, `trabalho`, `trabalho-foco` (os da segunda tela, o `herdr-telas.ps1` cria) |
 | `herdr-app/prefs.json` | `~\.config\herdr-app\shared.json` | preferências do Exibir |
-| `instalar.ps1`, `exportar.sh` | — | instalar numa máquina e mandar as mudanças para cá |
-
-## Atualizar este repositório
-
-Toda mudança no Goat Herdr vem para cá. Na máquina onde a mudança foi feita, rode no Git Bash:
-
-```bash
-./exportar.sh "o que mudou"
-```
-
-O script copia os arquivos da máquina para o repositório, faz o commit e o push. Sem a mensagem, ele só mostra o que mudou. Para levar a mudança a outra máquina, rode lá `git pull` e o `instalar.ps1` de novo.
-
-O repositório é público: nada de senhas, e-mails, caminhos da máquina ou dados de projetos.
+| `instalar.ps1`, `configurar.ps1`, `respostas-exemplo.json` | — | instalar, o menu de configuração e um exemplo de respostas para ele |
