@@ -14,10 +14,11 @@
   "runs": 8,
   "fit": "fit",
   "palette": "herdr",
-  "canvasOpen": "tab",
-  "splitDir": "right",
+  "canvasOpen": "split",
+  "splitDir": "down",
   "zoomMin": 0.75,
   "hideRoles": [],
+  "showWaiting": true,
   "showCtos": true,
   "runOrder": "recent"
 }

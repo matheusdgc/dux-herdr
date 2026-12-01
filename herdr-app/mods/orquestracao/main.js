@@ -11,7 +11,7 @@ import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
 import { exec, hc, home, spaces, terminals, run, theme, window, readTextFile, checking, props, openOverlay, closeOverlay, pickFolder, layout } from "herdr";
 import { modelOf, modelTag } from "./model.js";
 import { prefs, setPref, resetPrefs, stateColors, splitArgs, openCanvas, orderRuns, toggleRole } from "./prefs.js";
-import { roleTerminals, phases, roleLabel, rememberRoles, knownRoles, ctoOfProject, ctoName } from "./team.js";
+import { roleTerminals, phases, roleLabel, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey } from "./team.js";
 
 const CHROME = "mods/workspace-chrome";
 const PANEL = "orquestracao-panel";   // this panel's node in layouts/orquestra.json; hidden state is the layout's
@@ -98,6 +98,8 @@ export default class Orquestracao extends View {
     this.doc = null;          // { title, body }
     this.toggled = new Map();   // run dir -> open (true) or folded (false), set by a click
     this.screens = {};          // address -> last lines, for the "Prévia da tela" under live roles
+    this.teams = {};            // CTO project -> path of its team.md, or null before the interview
+    this.foldCto = new Map();   // CTO group -> folded (true), set by a click
     if (checking()) { this.loaded = true; return; }
     this.refresh(cx);
     cx.timer.every(5000, (cx) => { if (window()?.visible !== false && !this.doc) this.refresh(cx); });
@@ -195,6 +197,7 @@ export default class Orquestracao extends View {
         const r = await exec("python", [`${home()}/.local/bin/herdr-runs`, ...folders], { timeout: 20000 });
         if (r.code === 0 || r.exit_code === 0 || r.stdout) this.runs = JSON.parse(r.stdout || "[]");
         rememberRoles(this.runs);
+        this.readTeams(cx);
         this.error = null;
       } catch (e) {
         this.error = String(e?.message ?? e);
@@ -236,6 +239,14 @@ export default class Orquestracao extends View {
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(fn).child(label);
   }
 
+  // A live CTO's state: its own status, or "working" while a role it started works.
+  ctoState(all, cto) {
+    const st = cto.status === "blocked" || cto.status === "error" ? "blocked" : cto.status === "working" ? "working" : cto.status === "done" ? "done" : "idle";
+    const busy = all.filter((x) => x.state === "live" && x.parent === cto.address && x.status === "working").length;
+    const label = st === "blocked" ? "esperando você" : st === "working" ? "trabalhando" : busy ? `aguardando ${busy} papel(is)` : "parado: veja a resposta";
+    return { key: busy && st !== "blocked" ? "working" : st, label, blocked: st === "blocked" };
+  }
+
   ctoSection(t, p, all) {
     const ctos = all.filter((x) => x.state === "live" && x.template === "cto");
     if (!ctos.length) return null;
@@ -243,21 +254,83 @@ export default class Orquestracao extends View {
     return v_flex().gap(2).pb(8)
       .child(div().px(12).pt(10).pb(4).text_size(11 * k).text_color(t.dim).child("CTOs"))
       .children(ctos.map((cto) => {
-        const st = cto.status === "blocked" || cto.status === "error" ? "blocked" : cto.status === "working" ? "working" : cto.status === "done" ? "done" : "idle";
-        const kids = all.filter((x) => x.state === "live" && x.parent === cto.address);
-        const busy = kids.filter((x) => x.status === "working").length;
-        const label = st === "blocked" ? "esperando você" : st === "working" ? "trabalhando" : busy ? `aguardando ${busy} papel(is)` : "parado: veja a resposta";
+        const st = this.ctoState(all, cto);
         return h_flex().id(`cto-${cto.address}`).mx(6).px(6).py(dense ? 3 : 5).gap(8).rounded(6).items_center().cursor_pointer()
           .hover((s) => s.bg(t.hover))
           .on_click(() => run("agent.focus", { terminal: cto.address }))
-          .child(this.dot(t, p, busy && st !== "blocked" ? "working" : st))
+          .child(this.dot(t, p, st.key))
           .child(v_flex().flex_1().min_w(0)
             .child(h_flex().gap(6).items_center().min_w(0)
               .child(div().truncate().text_size(13 * k).text_color(t.foreground).child(cto.name ?? cto.address))
               .children([p.model && modelTag(t, "claude", modelOf("claude", { defaults: this.runs[0]?.models }), k)].filter(Boolean)))
-            .children(dense ? [] : [div().truncate().text_size(11 * k).text_color(st === "blocked" ? c.blocked : t.muted)
-              .child(`${label} · ${baseName(cto.labels?.["herdr.project"] ?? cto.cwd) ?? cto.address}`)]));
+            .children(dense ? [] : [div().truncate().text_size(11 * k).text_color(st.blocked ? c.blocked : t.muted)
+              .child(`${st.label} · ${baseName(cto.labels?.["herdr.project"] ?? cto.cwd) ?? cto.address}`)]));
       }));
+  }
+
+  // ---- The panel as a tree: each CTO, its runs, and each run's roles by phase.
+
+  // [{ key, cto, project, runs }]: every live CTO (with or without runs) and the runs whose CTO is
+  // gone, grouped by project. Waiting for you first, then working, then the most recent.
+  ctoGroups(all, runs) {
+    const groups = new Map();
+    for (const cto of all.filter((x) => x.state === "live" && x.template === "cto")) {
+      groups.set(cto.name ?? cto.address, { key: cto.name ?? cto.address, cto, project: cto.labels?.["herdr.project"] ?? cto.cwd, runs: [] });
+    }
+    for (const r of runs) {
+      const key = ctoKey(r, all);
+      if (!groups.has(key)) groups.set(key, { key, cto: null, project: r.project || r.folder, runs: [] });
+      groups.get(key).runs.push(r);
+    }
+    const rank = (g) => {
+      const heads = g.runs.map((r) => runHead(r, roleTerminals(all, r.run, r.roles))[0]);
+      const st = g.cto ? this.ctoState(all, g.cto).key : null;
+      return st === "blocked" || heads.includes("blocked") ? 0 : st === "working" || heads.includes("working") ? 1 : g.cto ? 2 : 3;
+    };
+    const newest = (g) => Math.max(0, ...g.runs.map((r) => r.mtime));
+    return [...groups.values()].sort((a, b) => rank(a) - rank(b) || newest(b) - newest(a));
+  }
+
+  // Whether each live CTO's project has its team (.herdr/team.md, written after the interview).
+  readTeams(cx) {
+    const projects = terminals().filter((x) => x.state === "live" && x.template === "cto")
+      .map((x) => x.labels?.["herdr.project"] ?? x.cwd).filter(Boolean);
+    cx.spawn(async (cx) => {
+      for (const proj of projects) {
+        const path = `${proj.replace(/[\\/]+$/, "")}/.herdr/team.md`;
+        try { this.teams[proj] = (await readTextFile(path)) != null ? path : null; } catch { this.teams[proj] = null; }
+      }
+      cx.notify();
+    });
+  }
+
+  ctoGroup(t, p, all, g, firstRun) {
+    const c = stateColors(t, p), k = p.text, dense = p.density === "compact";
+    const st = g.cto ? this.ctoState(all, g.cto) : null;
+    const folded = this.foldCto.get(g.key) ?? false;
+    const team = g.cto ? this.teams[g.project] : undefined;   // path, null (no team yet) or undefined (not read)
+    const line = [st?.label ?? "CTO encerrado", baseName(g.project),
+      team === null ? "entrevista pendente" : null, `${g.runs.length} run${g.runs.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
+    const icon = (id, file, onClick) => div().id(id).p(4).rounded(5).flex_none().cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_click(onClick).child(svg(`${CHROME}/${file}`).size(13 * k).text_color(t.dim));
+    return v_flex().pb(6 * p.card)
+      .child(h_flex().mx(6).gap(2).items_center()
+        .child(h_flex().id(`grp-${g.key}`).flex_1().min_w(0).px(6).py(dense ? 3 : 5).gap(8).rounded(6).items_center().cursor_pointer()
+          .hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => { this.foldCto.set(g.key, !folded); cx.notify(); })
+          .child(svg(`${CHROME}/${folded ? "chevron-right" : "chevron-down"}.svg`).size(12 * k).flex_none().text_color(t.dim))
+          .child(st ? this.dot(t, p, st.key) : div().w(7 * k).h(7 * k).mx(2).flex_none().rounded(8).border(1).border_color(t.dim))
+          .child(v_flex().flex_1().min_w(0)
+            .child(h_flex().gap(6).items_center().min_w(0)
+              .child(div().truncate().text_size(13 * k).font_semibold().text_color(g.cto ? t.foreground : t.muted).child(g.key))
+              .children([g.cto && p.model && modelTag(t, "claude", modelOf("claude", { defaults: this.runs[0]?.models }), k)].filter(Boolean)))
+            .children(dense ? [] : [div().truncate().text_size(11 * k).text_color(st?.blocked ? c.blocked : t.muted).child(line)])))
+        .children(team ? [icon(`team-${g.key}`, "file-text.svg", (_e, cx) => this.open(`Time · ${baseName(g.project)}`, team, cx))] : [])
+        .children(g.cto ? [icon(`go-${g.key}`, "terminal.svg", () => run("agent.focus", { terminal: g.cto.address }))] : []))
+      .when(!folded, (el) => el.child(v_flex().ml(17).pl(2).pt(4).border_l(1).border_color(t.border)
+        .children(g.runs.map((r) => this.runCard(t, p, r, all, r === firstRun ? 0 : 1, true)))
+        .children(g.runs.length ? [] : [div().px(10).py(4).text_size(11.5 * k).text_color(t.dim)
+          .child(team === null ? "Ainda sem time gravado: o CTO grava o time quando você aprovar a proposta da entrevista." : "Nenhuma orquestração ainda.")])));
   }
 
   roleRow(t, p, runObj, role, info, live) {
@@ -286,13 +359,13 @@ export default class Orquestracao extends View {
         .children(lines.slice(-p.lines).map((l) => div().truncate().text_size(10.5 * k).line_height(`${14 * k}px`).text_color(t.muted).child(l))));
   }
 
-  runCard(t, p, r, all, index) {
+  runCard(t, p, r, all, index, inGroup = false) {
     const live = roleTerminals(all, r.run, r.roles);
     const head = runHead(r, live);
     const c = stateColors(t, p), k = p.text, z = p.card;
     // Open by default: the newest run and any run with a role working or waiting for the person.
     const folded = !(this.toggled.get(r.dir) ?? (index === 0 || head[0] === "blocked" || head[0] === "working"));
-    const project = [ctoName(r, all), baseName(r.folder)].filter(Boolean).join(" · ");
+    const project = [inGroup ? null : ctoName(r, all), baseName(r.folder)].filter(Boolean).join(" · ");
     return v_flex().mx(6).mb(8 * z).rounded(8 * z).border(1).border_color(head[0] === "blocked" ? c.blocked : t.border).bg(t.surface)
       .child(h_flex().id(`run-${r.dir}`).px(10 * z).py((p.density === "compact" ? 5 : 8) * z).gap(8).items_center().cursor_pointer()
         .on_click((_e, cx) => { this.toggled.set(r.dir, folded); cx.notify(); })
@@ -415,7 +488,8 @@ export default class Orquestracao extends View {
         ]))
         .child(this.group(t, "O que aparece no painel", [
           this.toggle(t, p, "showWaiting", "Esperando você", "perguntas e permissões pendentes, no topo"),
-          this.toggle(t, p, "showCtos", "CTOs no topo"),
+          this.toggle(t, p, "groupByCto", "Agrupar por CTO", "cada CTO com os seus runs; desligado, uma lista só"),
+          this.toggle(t, p, "showCtos", "CTOs no topo", "quando não agrupa por CTO"),
           this.seg(t, p, "runOrder", "Ordem dos runs", [["recent", "Recentes"], ["active", "Ativos antes"], ["name", "Nome"]]),
           this.roleChips(t, p),
         ]))
@@ -539,7 +613,7 @@ export default class Orquestracao extends View {
     const p = prefs();
     const all = terminals();
     const runs = this.visibleRuns(p, all);
-    const empty = this.loaded && !runs.length;
+    const empty = this.loaded && !runs.length && !(p.groupByCto && all.some((x) => x.state === "live" && x.template === "cto"));
     return v_flex().size_full().bg(t.chrome)
       .child(h_flex().px(12).pt(10).pb(6).items_center().justify_between()
         .child(div().id("title").cursor_pointer().text_size(13 * p.text).font_semibold().text_color(t.foreground)
@@ -554,12 +628,14 @@ export default class Orquestracao extends View {
             .child(svg(`${CHROME}/panel-right.svg`).size(13 * p.text).text_color(t.dim)))))
       .child(div().id("list").flex_1().min_h(0).overflow_y_scrollbar()
         .child(v_flex()
-          .children([p.showWaiting && this.waitingSection(t, p, all), p.showCtos && this.ctoSection(t, p, all)].filter(Boolean))
+          .children([p.showWaiting && this.waitingSection(t, p, all), !p.groupByCto && p.showCtos && this.ctoSection(t, p, all)].filter(Boolean))
           .when(!!this.error, (el) => el.child(div().px(12).py(6).text_size(12 * p.text).text_color(stateColors(t, p).blocked).child(`Erro ao ler os runs: ${this.error}`)))
           .when(!this.loaded, (el) => el.child(div().px(12).py(6).text_size(12 * p.text).text_color(t.dim).child("Lendo os runs…")))
           .when(empty, (el) => el.child(div().px(12).py(6).text_size(12 * p.text).text_color(t.muted)
             .child(p.activeOnly && this.runs.length ? "Nenhum run ativo agora. Desligue \"Só runs ativos\" em Exibir para ver os outros."
               : "Nenhuma orquestração ainda. Comece com: hc run cto \"tarefa\" na pasta do projeto.")))
-          .children(runs.map((r, i) => this.runCard(t, p, r, all, i)))));
+          .children(p.groupByCto
+            ? this.ctoGroups(all, runs).map((g) => this.ctoGroup(t, p, all, g, runs[0]))
+            : runs.map((r, i) => this.runCard(t, p, r, all, i)))));
   }
 }
