@@ -484,17 +484,25 @@ export default class Orquestracao extends View {
       })));
   }
 
-  // "Telas": one screen, two side by side, or a vertical plus a horizontal one (herdr-telas.ps1).
+  // "Telas": two options for each way of using the screens (herdr-telas.ps1).
   screensRow(t) {
-    const modes = [["unica", "Uma tela"], ["horizontal", "Duas lado a lado"], ["vertical", "Vertical + horizontal"]];
+    const rows = [
+      ["Uma tela", [["unica", "Visão geral", "terminais e o painel"], ["unica-foco", "Foco", "terminais largos; painel recolhido"]]],
+      ["Duas lado a lado", [["horizontal", "Acompanhar", "na 2ª tela, painel e canvas"], ["horizontal-canvas", "Canvas em foco", "na 2ª tela, espera e canvas grande"]]],
+      ["Vertical + horizontal", [["vertical", "Acompanhar", "na vertical, painel e canvas"], ["vertical-lista", "Lista", "na vertical, o painel inteiro"]]],
+    ];
     const go = (mode) => (_e, cx) => cx.spawn(async () => {
       await exec("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", `${home()}/.local/bin/herdr-telas.ps1`, mode], { timeout: 60000 });
     });
-    return v_flex().px(10).py(5).gap(6)
-      .child(h_flex().flex_wrap().gap(4).children(modes.map(([mode, label]) => div().id(`screens-${mode}`).px(9).py(3).rounded(12)
-        .cursor_pointer().text_size(12).border(1).border_color(t.border).bg(t.chrome).text_color(t.muted)
-        .hover((s) => s.text_color(t.foreground).bg(t.hover)).on_click(go(mode)).child(label))))
-      .child(div().text_size(11).text_color(t.dim).child("Com duas telas, os terminais ficam nesta janela e a orquestração abre numa segunda janela do Herdr, na outra tela."));
+    return v_flex().px(10).py(5).gap(8)
+      .children(rows.map(([title, options]) => v_flex().gap(4)
+        .child(div().text_size(12).text_color(t.foreground).child(title))
+        .child(h_flex().gap(6).children(options.map(([mode, label, hint]) => v_flex().id(`screens-${mode}`).flex_1().min_w(0)
+          .px(9).py(5).rounded(8).cursor_pointer().border(1).border_color(t.border).bg(t.chrome)
+          .hover((s) => s.bg(t.hover)).on_click(go(mode))
+          .child(div().text_size(12).text_color(t.foreground).child(label))
+          .child(div().text_size(10.5).text_color(t.dim).child(hint)))))))
+      .child(div().text_size(11).text_color(t.dim).child("Com duas telas, a orquestração abre numa segunda janela do Herdr, na outra tela."));
   }
 
   group(t, title, rows) {
@@ -654,12 +662,27 @@ export default class Orquestracao extends View {
         .children(n ? [h_flex().px(5).h(16).rounded(8).items_center().bg(c.blocked).text_size(10.5).text_color(t.background).child(String(n))] : []));
   }
 
+  // The "Esperando você" strip of a layout block (props.view "waiting"), scrolling when long.
+  waitingView(t) {
+    const p = prefs(), all = terminals();
+    const section = this.waitingSection(t, p, all);
+    return v_flex().size_full().bg(t.chrome)
+      .child(div().id("waiting").flex_1().min_h(0).overflow_y_scrollbar()
+        .child(section ?? h_flex().px(12).py(10).gap(8).items_center()
+          .child(div().w(7).h(7).rounded(4).bg(stateColors(t, p).done))
+          .child(div().text_size(12 * p.text).text_color(t.muted).child("Ninguém esperando você agora."))));
+  }
+
   render(cx) {
     const t = theme();
     if (this.role === "prefs") return this.prefsView(t);
     if (this.role === "newcto") return this.newCtoView(t);
     if (this.role === "toggle") return this.toggleView(t);
     if (this.doc) return this.docView(t);
+    // Layout blocks can ask for one part: props.view "waiting" (only "Esperando você") or "tree"
+    // (everything but it). Without view, the whole panel.
+    const view = props()?.view;
+    if (view === "waiting") return this.waitingView(t);
     const p = prefs();
     const all = terminals();
     const runs = this.visibleRuns(p, all);
@@ -679,7 +702,7 @@ export default class Orquestracao extends View {
             .child(svg(`${CHROME}/panel-right.svg`).size(13 * p.text).text_color(t.dim))] : [])))
       .child(div().id("list").flex_1().min_h(0).overflow_y_scrollbar()
         .child(v_flex()
-          .children([p.showWaiting && this.waitingSection(t, p, all), !p.groupByCto && p.showCtos && this.ctoSection(t, p, all)].filter(Boolean))
+          .children([view !== "tree" && p.showWaiting && this.waitingSection(t, p, all), !p.groupByCto && p.showCtos && this.ctoSection(t, p, all)].filter(Boolean))
           .when(!!this.error, (el) => el.child(div().px(12).py(6).text_size(12 * p.text).text_color(stateColors(t, p).blocked).child(`Erro ao ler os runs: ${this.error}`)))
           .when(!this.loaded, (el) => el.child(div().px(12).py(6).text_size(12 * p.text).text_color(t.dim).child("Lendo os runs…")))
           .when(empty, (el) => el.child(div().px(12).py(6).text_size(12 * p.text).text_color(t.muted)

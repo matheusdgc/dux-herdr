@@ -25,15 +25,18 @@ O instalador guarda tudo o que vai substituir em `~\herdr-backup-<data>`.
 
 ## Telas
 
-Escolha o jeito de usar as telas em **exibir → Telas** ou no PowerShell com `herdr-telas.ps1 <modo>`:
+Escolha o jeito de usar as telas em **exibir → Telas** ou no PowerShell com `herdr-telas.ps1 <opção>`. Cada organização de telas tem duas opções:
 
-| Modo | Tela principal | Outra tela |
-|---|---|---|
-| `unica` | layout `tela-unica`: tudo numa janela, com o skillshare recolhido | nenhuma |
-| `horizontal` | layout `trabalho`: só os terminais | segunda janela do Herdr com o painel da orquestração à esquerda e o canvas à direita |
-| `vertical` | layout `trabalho` (use a horizontal como principal) | segunda janela com o painel em cima e o canvas embaixo, na tela vertical |
+| Telas | Opção | Tela principal | Outra tela | Para quê |
+|---|---|---|---|---|
+| Uma | `unica` (Visão geral) | `tela-unica`: terminais e painel da orquestração; skillshare recolhido | nenhuma | ver o time sem trocar de janela |
+| Uma | `unica-foco` (Foco) | `tela-unica-foco`: terminais largos, painel recolhido; o botão Orquestração da barra de abas mostra quantos esperam você | nenhuma | escrever código com o máximo de espaço |
+| Duas lado a lado | `horizontal` (Acompanhar) | `trabalho`: terminais e barra lateral | painel à esquerda e canvas à direita | acompanhar o time inteiro o tempo todo |
+| Duas lado a lado | `horizontal-canvas` (Canvas em foco) | `trabalho-foco`: só terminais, sem barra lateral (Ctrl+Shift+B traz de volta) | "Esperando você" no topo e o canvas grande | ver o fluxo e responder rápido |
+| Vertical + horizontal | `vertical` (Acompanhar) | `trabalho` | na vertical, painel em cima e canvas embaixo | lista e diagrama juntos |
+| Vertical + horizontal | `vertical-lista` (Lista) | `trabalho-foco` | na vertical, o painel inteiro de cima a baixo; o canvas abre pelo botão | ver muitos CTOs e papéis de uma vez |
 
-A segunda janela é outra instância do Herdr com a pasta `~\.config\herdr-app-tela2`. Ela se liga ao mesmo `hc`, então vê os mesmos terminais, e abre maximizada na outra tela (no modo `vertical`, na tela mais alta do que larga). Os mods da orquestração são os mesmos nas duas janelas, por junção de pasta, e as preferências do Exibir são copiadas da janela principal. Para voltar a uma tela só, use o modo `unica`, que também fecha a segunda janela.
+A segunda janela é outra instância do Herdr com a pasta `~\.config\herdr-app-tela2`. Ela se liga ao mesmo `hc`, então vê os mesmos terminais, e abre maximizada na outra tela (nas opções verticais, na tela mais alta do que larga). Os mods da orquestração são os mesmos nas duas janelas, por junção de pasta, e as preferências do Exibir são copiadas da janela principal. Para voltar a uma tela só, escolha uma opção de uma tela: ela também fecha a segunda janela.
 
 | Programa | Para quê | Obrigatório |
 |---|---|---|
