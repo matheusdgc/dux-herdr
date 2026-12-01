@@ -38,7 +38,8 @@ O instalador guarda tudo o que vai substituir em `~\herdr-backup-<data>`.
 - **Entrevista:** na primeira vez em um projeto, o CTO lê o código e faz perguntas, uma por vez: produto, estágio, plataformas, stack, prioridades, limites e ritmo. Com as respostas, monta o time. Pode usar os papéis globais (PO, UI/UX, Back, Front, QA, Segurança, DevOps) e criar outros, como dados, IA, mobile, SRE ou growth. Ele mostra a proposta e espera o seu sim.
 - **Onde fica o time:** em `<projeto>/.herdr/team.md` e `<projeto>/.herdr/roles/<papel>.md`. A pasta `.herdr/` fica fora do git do projeto.
 - **Outros CTOs:** cada CTO roda `herdr-ctos` para ver o que os outros fazem (projeto, time, orquestrações, decisões). Ele lê, mas não edita outro projeto.
-- **Painel e canvas:** o painel lista os CTOs e as orquestrações por fase. O canvas agrupa as orquestrações por CTO. O botão **exibir** abre as preferências, que valem nos dois.
+- **Instruções do CTO:** ficam em `herdr-core/prompts/cto.md` e entram como prompt de sistema (`claude --append-system-prompt-file`). Elas não aparecem na conversa e continuam valendo depois de um `/clear` ou de uma compactação.
+- **Painel:** no topo, "Esperando você" mostra cada pergunta pendente. Abaixo, cada CTO aparece com os seus runs e os papéis por fase. Um run terminado pode ser arquivado e restaurado, e nada é apagado. O canvas agrupa as orquestrações por CTO. O botão **exibir** abre as preferências, que valem no painel e no canvas.
 
 ## O que tem aqui
 

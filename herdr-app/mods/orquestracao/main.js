@@ -568,7 +568,7 @@ export default class Orquestracao extends View {
         let name = stem;
         for (let i = 2; taken.has(name); i++) name = `${stem}-${i}`;
         const task = this.task.value().trim();
-        const prompt = `Você é o CTO do projeto em ${folder}. Comece pela seção "Seu projeto" do seu template `
+        const prompt = `Você é o CTO do projeto em ${folder}. Comece pela seção "Seu projeto" das suas instruções de CTO `
           + `(vínculo, team.md e entrevista se ele não existir, outros CTOs).`
           + (task ? ` Depois disso, a primeira tarefa da pessoa: ${task}` : " Depois, espere a primeira tarefa da pessoa.");
         const args = ["run", "--bg", "--json", "--no-parent", "--name", name, "--cwd", folder, "--label", `herdr.project=${folder}`];

@@ -34,6 +34,7 @@ $alvos = @(
   @{ de = "bin"; para = $bin },
   @{ de = "herdr-core\templates"; para = (Join-Path $core "templates") },
   @{ de = "herdr-core\roles"; para = (Join-Path $core "roles") },
+  @{ de = "herdr-core\prompts"; para = (Join-Path $core "prompts") },
   @{ de = "herdr-app\mods\orquestracao"; para = (Join-Path $app "mods\orquestracao") },
   @{ de = "herdr-app\mods\orquestracao-canvas"; para = (Join-Path $app "mods\orquestracao-canvas") }
 )
