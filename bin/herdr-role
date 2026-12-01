@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# herdr-role: run one team role (po, uiux, front, back, qa, security, devops) on a task,
+# through herdr-delegate with the role's agent chain (failover included).
+#
+# Usage: herdr-role <role> <run> <cwd> "<task>"
+#   run: short id for this orchestration (a-z 0-9 -, cut to 8 chars), e.g. "login2fa".
+#   Report lands in <cwd>/.herdr/runs/<run>/<role>.md (kept out of git via .git/info/exclude).
+#   CHAIN="claude-dev" herdr-role ...  overrides the role's chain for this call.
+# Exit: same as herdr-delegate (0 done, 2 needs a person, 3 whole chain limited),
+#   4 the agent stopped without writing its report, 64 bad usage.
+#   herdr-role --list [cwd]   lists roles and their chains (with cwd: the project's own roles too).
+# Roles: <project>/.herdr/roles/<role>.md (the team the project's CTO set up) wins over the
+#   global %APPDATA%/herdr-core/roles/<role>.md. <project> is the main checkout of <cwd>.
+
+ROLES="${HERDR_ROLES:-$APPDATA/herdr-core/roles}"
+[ -d "$ROLES" ] || ROLES="$(cygpath -u "$APPDATA")/herdr-core/roles"
+
+front() { sed -n "2,/^---\$/{s/^$2: *//p}" "$1"; }          # frontmatter value
+body()  { awk 'n>=2{print} /^---$/{n++}' "$1"; }            # text after the frontmatter
+
+# The project a folder belongs to: the main checkout when it is a git worktree, else the folder.
+project_of() {
+  local u common; u=$(cygpath -u "$1" 2>/dev/null || echo "$1")
+  common=$(git -C "$u" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+  if [ "$(basename "$common" 2>/dev/null)" = .git ]; then cygpath -u "$(dirname "$common")"; else echo "$u"; fi
+}
+# A role's file: the project's own first, then the global one.
+role_file() {
+  local own; own="$(project_of "$2")/.herdr/roles/$1.md"
+  if [ -f "$own" ]; then echo "$own"; else echo "$ROLES/$1.md"; fi
+}
+
+if [ "$1" = "--list" ]; then
+  own=""; [ -n "$2" ] && own="$(project_of "$2")/.herdr/roles"
+  seen=" "
+  for f in ${own:+"$own"/*.md} "$ROLES"/*.md; do
+    [ -f "$f" ] || continue
+    r=$(basename "$f" .md); [ "$r" = workflows ] && continue
+    case "$seen" in *" $r "*) continue;; esac; seen="$seen$r "
+    where=global; [ -n "$own" ] && [ "$(dirname "$f")" = "$own" ] && where=projeto
+    printf '%-12s %-8s %-42s %s\n' "$r" "$where" "$(front "$f" chain)" "$(front "$f" label)"
+  done
+  exit 0
+fi
+
+role=$1 run=$2 cwd=$3 task=$4
+# Role names go into terminal names (<run>-<role>-<agent>, at most 32 chars): a-z and digits, 2-11 chars.
+if [ -n "$role" ] && ! printf '%s' "$role" | grep -Eq '^[a-z][a-z0-9]{1,10}$'; then
+  echo "nome de papel inválido: $role (2 a 11 letras minúsculas ou números, começando por letra)" >&2; exit 64
+fi
+file=$(role_file "$role" "$cwd")
+if [ -z "$role" ] || [ -z "$run" ] || [ -z "$cwd" ] || [ -z "$task" ] || [ ! -f "$file" ]; then
+  sed -n '5,11p' "$0"; [ -n "$role" ] && [ ! -f "$file" ] && echo "papel desconhecido: $role (veja herdr-role --list)" >&2
+  exit 64
+fi
+
+# hc names: 1-32 chars of a-z 0-9 - _; herdr-delegate adds -<agent> (up to 12 chars).
+run=$(printf '%s' "$run" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9-' '-' | cut -c1-8 | sed 's/-*$//')
+
+ucwd=$(cygpath -u "$cwd" 2>/dev/null || echo "$cwd")
+mkdir -p "$ucwd/.herdr/runs/$run"
+if git -C "$ucwd" rev-parse --git-dir >/dev/null 2>&1; then
+  ex="$(git -C "$ucwd" rev-parse --git-path info/exclude)"; case "$ex" in /*|?:*) ;; *) ex="$ucwd/$ex";; esac
+  mkdir -p "$(dirname "$ex")"; grep -qxF '.herdr/' "$ex" 2>/dev/null || echo '.herdr/' >> "$ex"
+fi
+
+report=".herdr/runs/$run/$role.md"
+# The full brief goes in a file: OpenCode leaves a long pasted prompt in its input unsent.
+brief=".herdr/runs/$run/$role.task.md"
+cat > "$ucwd/$brief" <<EOF
+$(body "$file")
+
+## Tarefa (orquestração "$run")
+$task
+
+## Entrega
+Escreva o relatório completo em \`$report\`: o que fez, arquivos alterados, evidências (comandos e saídas), pendências e perguntas. Relatórios dos outros papéis desta orquestração ficam em \`.herdr/runs/$run/\`. Ao terminar, mande ao pai só um resumo de 1 ou 2 linhas com o caminho do relatório.
+EOF
+
+# Tie this run to the CTO calling it: the Herdr canvas finds it by label, and by cto.json after it ends.
+if [ -n "$HC_TERMINAL_ID" ]; then
+  hc label "$HC_TERMINAL_ID" "herdr.run=$run" >/dev/null 2>&1
+  ctoname=$(hc get --json "$HC_TERMINAL_ID" 2>/dev/null | python -c "import json,sys; print(json.load(sys.stdin).get('name') or '')" 2>/dev/null)
+  printf '{"address":"%s","name":"%s"}
+' "$HC_TERMINAL_ID" "$ctoname" > "$ucwd/.herdr/runs/$run/cto.json"
+fi
+
+# One hidden watcher per machine toasts when a CTO stops and waits for the person (herdr-watch).
+if ! hc get --json herdr-watch 2>/dev/null | grep -q '"state": *"live"'; then
+  hc rm herdr-watch >/dev/null 2>&1
+  hc run --bg --no-parent --name herdr-watch sh -c herdr-watch >/dev/null 2>&1
+fi
+
+HERDR_AGENT_FILE="$ucwd/.herdr/runs/$run/$role.agent.json" CHAIN="${CHAIN:-$(front "$file" chain)}" herdr-delegate "$run-$role" "$cwd" \
+  "Você é o papel $role do time. Leia e siga as instruções completas em $brief (papel, tarefa e entrega)."
+code=$?
+if [ $code = 0 ] && ! [ "$ucwd/$report" -nt "$ucwd/$brief" ]; then   # no report written during this run
+  echo "[herdr-role] $run-$role: o agente parou sem escrever $report (tarefa não enviada ou abandonada). Veja hc read $run-$role-<agente>." >&2
+  exit 4
+fi
+exit $code

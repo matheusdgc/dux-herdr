@@ -1,0 +1,144 @@
+#!/usr/bin/env python
+"""herdr-preflight: before the agent team starts in a project, list what only a person can settle,
+so it is asked once at the start instead of stalling agents mid-run. Changes nothing.
+
+Usage: herdr-preflight <project folder> [--self-test]
+Exit: 0 nothing pending, 1 something needs the person, 64 bad usage.
+"""
+import json, os, subprocess, sys
+from pathlib import Path
+
+HOME = Path.home()
+
+
+def norm(p):
+    return os.path.normcase(os.path.abspath(str(p))).replace('\\', '/').rstrip('/')
+
+
+def ancestors(p):
+    p = Path(p)
+    return [p, *p.parents]
+
+
+def git(cwd, *args):
+    r = subprocess.run(['git', '-C', str(cwd), *args], capture_output=True, text=True, encoding='utf-8', errors='replace')
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def load(path):
+    try:
+        return json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+
+
+def claude_trusted(folder, main_root, projects):
+    # Claude Code accepts trust given to the folder, an ancestor, or (for a git worktree) the main checkout.
+    keys = {norm(k): v for k, v in projects.items()}
+    cands = ancestors(folder) + (ancestors(main_root) if main_root else [])
+    return any(keys.get(norm(c), {}).get('hasTrustDialogAccepted') for c in cands)
+
+
+def mcp_pending(folder, main_root, projects):
+    servers = list(load(Path(folder) / '.mcp.json').get('mcpServers', {}))
+    if not servers:
+        return []
+    decided = set()
+    for f in (Path(folder) / '.claude/settings.local.json', Path(folder) / '.claude/settings.json'):
+        s = load(f)
+        if s.get('enableAllProjectMcpServers') is not None:
+            return []
+        decided |= set(s.get('enabledMcpjsonServers', [])) | set(s.get('disabledMcpjsonServers', []))
+    keys = {norm(k): v for k, v in projects.items()}
+    for c in [folder] + ([main_root] if main_root else []):
+        v = keys.get(norm(c), {})
+        if v.get('enableAllProjectMcpServers') is not None:
+            return []
+        decided |= set(v.get('enabledMcpjsonServers') or []) | set(v.get('disabledMcpjsonServers') or [])
+    return [s for s in servers if s not in decided]
+
+
+def agy_trusted(folder):
+    trusted = load(HOME / '.gemini/antigravity-cli/settings.json').get('trustedWorkspaces', [])
+    return any(norm(t) in {norm(a) for a in ancestors(folder)} for t in trusted)
+
+
+def git_checks(folder):
+    out = []
+    if git(folder, 'rev-parse', '--git-dir') is None:
+        return out, None
+    common = git(folder, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    main_root = Path(common).parent if common else None
+    if git(folder, 'fetch', '--quiet', 'origin') is None:
+        out.append(('warn', 'git fetch falhou: não deu para conferir se a base está atualizada'))
+    else:
+        base = git(folder, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD') or 'origin/main'
+        behind = git(folder, 'rev-list', '--count', f'HEAD..{base}')
+        if behind and behind != '0':
+            out.append(('ask', f'o branch atual está {behind} commits atrás de {base}: atualize ou crie o worktree a partir de {base}'))
+        else:
+            out.append(('ok', f'base atualizada com {base}'))
+    dirty = git(folder, 'status', '--porcelain', '--untracked-files=no')
+    if dirty:
+        out.append(('warn', f'{len(dirty.splitlines())} arquivo(s) com mudanças não commitadas: os papéis vão trabalhar em cima delas'))
+    return out, main_root
+
+
+def services(folder):
+    out = []
+    f = Path(folder)
+    uses_supabase = (f / 'supabase/config.toml').exists()
+    uses_compose = any((f / n).exists() for n in ('docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml'))
+    if not (uses_supabase or uses_compose):
+        return out
+    r = subprocess.run(['docker', 'ps', '--format', '{{.Names}}'], capture_output=True, text=True)
+    if r.returncode != 0:
+        out.append(('ask', 'o Docker não está rodando: o QA não vai conseguir subir nem ver a tela'))
+        return out
+    names = r.stdout.split()
+    if uses_supabase and not any('kong' in n for n in names):
+        out.append(('ask', 'o Supabase local (Kong) está parado: rode "npx supabase start" para o QA ver a tela no navegador'))
+    elif uses_supabase:
+        out.append(('ok', 'Supabase local de pé'))
+    if uses_compose and not uses_supabase and not names:
+        out.append(('warn', 'nenhum container rodando: se o QA precisar dos serviços, suba o docker compose'))
+    return out
+
+
+def preflight(folder):
+    folder = Path(folder).resolve()
+    items, main_root = git_checks(folder)
+    projects = load(HOME / '.claude.json').get('projects', {})
+    items.append(('ok', 'Claude Code confia na pasta') if claude_trusted(folder, main_root, projects)
+                 else ('ask', 'o Claude Code ainda não confia nesta pasta: abra "claude" nela uma vez e confirme'))
+    pend = mcp_pending(folder, main_root, projects)
+    if pend:
+        items.append(('ask', f'MCP do projeto sem decisão ({", ".join(pend)}): os papéis no Claude vão parar nessa pergunta; '
+                             'decida uma vez em .claude/settings.local.json (enabledMcpjsonServers ou disabledMcpjsonServers)'))
+    items.append(('ok', 'Antigravity confia na pasta') if agy_trusted(folder)
+                 else ('ask', 'o Antigravity ainda não confia nesta pasta: rode "agy" nela uma vez e confirme'))
+    items += services(folder)
+    return items
+
+
+def self_test():
+    projects = {'C:/repo': {'hasTrustDialogAccepted': True}}
+    assert claude_trusted(Path('C:/repo/sub'), None, projects)
+    assert not claude_trusted(Path('C:/other'), None, projects)
+    assert claude_trusted(Path('C:/wt/x'), Path('C:/repo'), projects)
+    print('self-test ok')
+
+
+if __name__ == '__main__':
+    if '--self-test' in sys.argv:
+        self_test(); sys.exit(0)
+    if len(sys.argv) < 2 or not Path(sys.argv[1]).is_dir():
+        print(__doc__.strip()); sys.exit(64)
+    sys.stdout.reconfigure(encoding='utf-8')
+    items = preflight(sys.argv[1])
+    mark = {'ok': '✓', 'warn': '!', 'ask': '✗'}
+    for kind, text in items:
+        print(f'{mark[kind]} {text}')
+    pending = [t for k, t in items if k == 'ask']
+    print(f'\n{len(pending)} pendência(s) para a pessoa resolver antes de começar.' if pending else '\nTudo pronto para o time.')
+    sys.exit(1 if pending else 0)

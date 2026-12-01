@@ -1,0 +1,8 @@
+{
+  "place": "right",
+  "size": 340,
+  "title": "Orquestração",
+  "palette": [
+    { "title": "Painel da orquestração", "command": "tab.new", "args": { "mod": "orquestracao", "name": "Orquestração" }, "words": "time agentes cto papéis runs" }
+  ]
+}

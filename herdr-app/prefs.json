@@ -1,0 +1,23 @@
+{
+  "text": 1,
+  "card": 1,
+  "density": "compact",
+  "screen": true,
+  "lines": 9,
+  "model": true,
+  "rounds": true,
+  "verdict": true,
+  "note": true,
+  "grid": true,
+  "anim": true,
+  "activeOnly": false,
+  "runs": 8,
+  "fit": "fit",
+  "palette": "herdr",
+  "canvasOpen": "tab",
+  "splitDir": "right",
+  "zoomMin": 0.75,
+  "hideRoles": [],
+  "showCtos": true,
+  "runOrder": "recent"
+}

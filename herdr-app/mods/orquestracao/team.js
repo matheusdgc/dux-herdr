@@ -1,0 +1,69 @@
+// The team of a run, shared by the panel and the canvas (the copy in mods/orquestracao-canvas/team.js
+// must stay equal to this one). Roles are whatever the run delegated: the global team or roles the
+// project's CTO created; herdr-runs gives each one its label and phase.
+import { shared, setShared } from "herdr";
+
+export const PHASE_ORDER = ["Produto", "Design", "Construção", "Revisão", "Entrega"];
+export const ROLE = { po: "PO", uiux: "UI/UX", back: "Back", front: "Front", qa: "QA", security: "Segurança", devops: "DevOps" };
+const KNOWN = "orquestracao.roles";   // role -> label of every role seen, for the "Papéis" chips
+
+// Live role terminals of a run, by role: named <run>-<role>-<agent> (herdr-role + herdr-delegate).
+export function roleTerminals(all, runId, roles) {
+  const names = (roles ?? []).map((x) => x.role ?? x).filter((n) => /^[a-z][a-z0-9]{1,10}$/.test(n));
+  if (!names.length) return {};
+  const re = new RegExp(`^${runId.replace(/[^a-z0-9-]/g, "")}-(${names.join("|")})-([a-z]+)$`);
+  const out = {};
+  for (const t of all) {
+    const m = t.state === "live" && re.exec(t.name ?? "");
+    if (m) out[m[1]] = { address: t.address, agent: m[2], status: t.status };
+  }
+  return out;
+}
+
+// [phase, roles] in phase order, without the hidden roles. Unknown phases go after the known ones.
+export function phases(roles, hidden = []) {
+  const groups = new Map();
+  for (const x of roles) {
+    if (hidden.includes(x.role)) continue;
+    const ph = x.phase || "Outros";
+    if (!groups.has(ph)) groups.set(ph, []);
+    groups.get(ph).push(x);
+  }
+  const rank = (ph) => { const i = PHASE_ORDER.indexOf(ph); return i >= 0 ? i : ph === "Outros" ? 99 : 50; };
+  return [...groups.entries()].sort((a, b) => rank(a[0]) - rank(b[0]));
+}
+
+export const roleLabel = (x) => x.label || ROLE[x.role] || x.role;
+
+// Remember the roles seen in the runs (only when the set changes: setShared redraws every mod).
+export function rememberRoles(runs) {
+  const seen = { ...knownRoles() };
+  for (const r of runs) for (const x of r.roles) seen[x.role] = roleLabel(x);
+  if (JSON.stringify(seen) !== JSON.stringify(knownRoles())) setShared(KNOWN, seen);
+}
+
+export function knownRoles() {
+  const k = shared(KNOWN);
+  return { ...ROLE, ...(k && typeof k === "object" ? k : {}) };
+}
+
+// The CTO a run belongs to: its cto.json name; for older runs, the live CTO of its project, else
+// the project's name.
+export function ctoKey(r, all) {
+  const project = r.project || r.folder;
+  return ctoName(r, all) || ctoOfProject(all, project)?.name || project.split(/[\\/]/).filter(Boolean).pop();
+}
+
+// The run's CTO name: the live terminal's own name (cto.json may hold an old or wrong one).
+export function ctoName(r, all) {
+  const live = r.cto?.address && all.find((t) => t.address === r.cto.address && t.template === "cto");
+  return live?.name || r.cto?.name || null;
+}
+
+const norm = (p) => (p ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+// The live CTO of a project folder: by its herdr.project label, else by where it runs.
+export function ctoOfProject(all, folder) {
+  const f = norm(folder);
+  return all.find((t) => t.state === "live" && t.template === "cto"
+    && (norm(t.labels?.["herdr.project"]) === f || (!t.labels?.["herdr.project"] && (norm(t.cwd) === f || norm(t.cwd).startsWith(f + "/")))));
+}

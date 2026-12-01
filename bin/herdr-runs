@@ -1,0 +1,177 @@
+#!/usr/bin/env python
+"""herdr-runs: the agent team's orchestrations as JSON, for the Herdr "orquestracao" panel.
+Scans <folder>/.herdr/runs/<run>/ in the folders given and in every worktree under
+~/Documents/Repositories/worktrees. Read-only.
+Roles are whatever the run holds (<role>.task.md / <role>.md): the global team or the roles the
+project's CTO created in <project>/.herdr/roles/. Each role's label and phase come from that file.
+
+Usage: herdr-runs [folder ...]      herdr-runs --self-test
+"""
+import json, os, re, sys
+from pathlib import Path
+
+ROLES = ['po', 'uiux', 'back', 'front', 'qa', 'security', 'devops']   # display order of the global team
+GLOBAL_ROLES = Path(os.environ.get('APPDATA', Path.home() / 'AppData/Roaming')) / 'herdr-core/roles'
+ROLE_NAME = re.compile(r'^[a-z][a-z0-9]{1,10}$')
+WORKTREES = Path.home() / 'Documents/Repositories/worktrees'
+VERDICT = re.compile(r'^\s*\**\s*VEREDITO:\s*(.+?)\s*\**\s*$', re.M)
+
+
+def verdict(text):
+    # The role's own closing line, not the template line quoting both options.
+    found = [v for v in VERDICT.findall(text) if '`' not in v and ' ou ' not in v]
+    return found[-1].strip('*. ') if found else None
+
+
+def pretty(model):
+    # claude-opus-5-5[1m] -> Opus 5.5; opencode/deepseek-v4.1-flash-free -> DeepSeek V4.1 Flash Free
+    m = re.match(r'(?:claude-)?(opus|sonnet|haiku|fable)-(\d+)-(\d+)', model or '')
+    if m:
+        return f'{m.group(1).capitalize()} {m.group(2)}.{m.group(3)}'
+    m = re.search(r'deepseek-(v[\d.]+)(.*)', model or '')
+    if m:
+        rest = ' '.join(w.capitalize() for w in m.group(2).split('-') if w)
+        return f'DeepSeek {m.group(1).upper()} {rest}'.strip()
+    return model or None
+
+
+def default_models():
+    # What each agent runs when the screen did not say: the CLIs' own settings.
+    def setting(path, key):
+        try:
+            return json.loads((Path.home() / path).read_text(encoding='utf-8')).get(key)
+        except (OSError, ValueError):
+            return None
+    return {'claude': pretty(setting('.claude/settings.json', 'model')) or 'Claude',
+            'deepseek': pretty(setting('.config/opencode/opencode.json', 'model')) or 'DeepSeek',
+            'antigravity': 'Gemini'}
+
+
+def excerpt(text, n=8):
+    # The report's first lines of substance: no title, rules or blank lines.
+    lines = [l.rstrip() for l in text.splitlines() if l.strip() and not l.startswith('# ') and l.strip() != '---']
+    return lines[:n]
+
+
+def project_of(folder):
+    # A worktree's .git is a file "gitdir: <main>/.git/worktrees/<name>": its project is <main>.
+    g = Path(folder) / '.git'
+    if g.is_file():
+        m = re.match(r'gitdir:\s*(.+)', g.read_text(encoding='utf-8', errors='replace').strip())
+        gitdir = m.group(1).replace('\\', '/') if m else ''
+        if '/.git/worktrees/' in gitdir:
+            return str(Path(gitdir.split('/.git/worktrees/')[0]))
+    return str(folder)
+
+
+def role_names(d):
+    # Every role this run delegated: <role>.task.md or <role>.md (not rounds, decisions or the CTO).
+    names = set()
+    for f in d.glob('*.md'):
+        n = f.name[:-len('.task.md')] if f.name.endswith('.task.md') else f.stem
+        if ROLE_NAME.match(n) and n != 'decisoes':
+            names.add(n)
+    return sorted(names, key=lambda n: (ROLES.index(n) if n in ROLES else len(ROLES), n))
+
+
+def role_meta(role, project):
+    # label and phase from the role's file: the project's own, else the global one.
+    meta = {}
+    for f in (Path(project) / '.herdr/roles' / f'{role}.md', GLOBAL_ROLES / f'{role}.md'):
+        try:
+            head = f.read_text(encoding='utf-8').split('\n---', 1)[0]
+        except OSError:
+            continue
+        meta = dict(re.findall(r'^(label|phase):\s*(.+?)\s*$', head, re.M))
+        break
+    return {'label': meta.get('label') or role.capitalize(), 'phase': meta.get('phase') or 'Outros'}
+
+
+def role_info(d, role):
+    task, rep = d / f'{role}.task.md', d / f'{role}.md'
+    if not task.exists() and not rep.exists():
+        return None
+    info = {'role': role, 'task': str(task) if task.exists() else None,
+            'report': str(rep) if rep.exists() else None,
+            'rounds': len(list(d.glob(f'{role}-v*.md'))), 'verdict': None, 'fresh': False}
+    try:
+        a = json.loads((d / f'{role}.agent.json').read_text(encoding='utf-8'))
+        info['agent'] = a.get('agent', '').replace('-pro', '') or None
+        info['model'] = a.get('model') or None
+    except (OSError, ValueError):
+        pass
+    if rep.exists():
+        info['fresh'] = not task.exists() or rep.stat().st_mtime >= task.stat().st_mtime
+        info['verdict'] = verdict(rep.read_text(encoding='utf-8', errors='replace'))
+        info['excerpt'] = excerpt(rep.read_text(encoding='utf-8', errors='replace'))
+    return info
+
+
+def scan(folders, limit=8):
+    seen, runs, models = set(), [], default_models()
+    cands = [Path(f) for f in folders if f]
+    if WORKTREES.is_dir():
+        cands += [p for p in WORKTREES.iterdir() if p.is_dir()]
+    for f in cands:
+        base = f / '.herdr/runs'
+        if not base.is_dir():
+            continue
+        for d in base.iterdir():
+            key = str(d.resolve()).lower()
+            if not d.is_dir() or key in seen:
+                continue
+            seen.add(key)
+            files = list(d.iterdir())
+            mtime = max([p.stat().st_mtime for p in files] or [d.stat().st_mtime])
+            project = project_of(f)
+            roles = [{**r, **role_meta(r['role'], project)} for r in (role_info(d, n) for n in role_names(d)) if r]
+            if not roles:
+                continue
+            team = Path(project) / '.herdr/team.md' 
+            dec = d / 'decisoes.md'
+            cto = {}
+            try:
+                cto = json.loads((d / 'cto.json').read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                pass
+            dec_text = dec.read_text(encoding='utf-8', errors='replace') if dec.exists() else ''
+            runs.append({'run': d.name, 'folder': str(f), 'dir': str(d), 'mtime': mtime, 'roles': roles,
+                         'project': project, 'team': str(team) if team.exists() else None,
+                         'decisions': str(dec) if dec.exists() else None, 'cto': cto, 'models': models,
+                         'decisions_tail': [l for l in dec_text.splitlines() if l.strip()][-6:]})
+    runs.sort(key=lambda r: -r['mtime'])
+    return runs[:limit]
+
+
+def self_test():
+    assert verdict('x\n**VEREDITO: APROVADO, com ressalvas.**\ny\nVEREDITO: APROVADO\n') == 'APROVADO'
+    assert verdict('Termine com uma linha: `VEREDITO: APROVADO` ou `VEREDITO: REPROVADO`.') is None
+    assert verdict('VEREDITO: BLOQUEIA (1 achado crítico/alto)') == 'BLOQUEIA (1 achado crítico/alto)'
+    assert excerpt('# Papel po\n\n## O que fiz\n- li\n---\n') == ['## O que fiz', '- li']
+    assert pretty('claude-opus-5-5[1m]') == 'Opus 5.5'
+    assert pretty('opencode/deepseek-v4.1-flash-free') == 'DeepSeek V4.1 Flash Free'
+    assert pretty('opencode/deepseek-v4-pro') == 'DeepSeek V4 Pro'
+    import tempfile
+    with tempfile.TemporaryDirectory() as t:
+        d = Path(t) / 'run'
+        d.mkdir()
+        for n in ('po.task.md', 'po.md', 'po-v1.md', 'dados.task.md', 'decisoes.md', 'Bad.md', 'cto.json'):
+            (d / n).write_text('x', encoding='utf-8')
+        assert role_names(d) == ['po', 'dados'], role_names(d)
+        wt = Path(t) / 'wt'
+        wt.mkdir()
+        (wt / '.git').write_text('gitdir: C:/r/proj/.git/worktrees/wt\n', encoding='utf-8')
+        assert project_of(wt).replace('\\', '/') == 'C:/r/proj', project_of(wt)
+        (Path(t) / '.herdr/roles').mkdir(parents=True)
+        (Path(t) / '.herdr/roles/dados.md').write_text('---\nname: dados\nlabel: Dados\nphase: Construção\n---\nx', encoding='utf-8')
+        assert role_meta('dados', t) == {'label': 'Dados', 'phase': 'Construção'}
+        assert role_meta('zzz', t) == {'label': 'Zzz', 'phase': 'Outros'}
+    print('self-test ok')
+
+
+if __name__ == '__main__':
+    if '--self-test' in sys.argv:
+        self_test()
+    else:
+        sys.stdout.reconfigure(encoding='utf-8')
+        print(json.dumps(scan(sys.argv[1:]), ensure_ascii=False))

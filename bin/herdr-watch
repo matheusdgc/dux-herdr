@@ -1,0 +1,109 @@
+#!/usr/bin/env python
+"""herdr-watch: Windows toast when a CTO (hc template "cto") stops and waits for the person:
+it blocked on a question, or its turn ended with no role still working (finished or asking).
+Woken by `hc events`, with a 15 s re-check as fallback. One toast per CTO turn.
+
+Usage: herdr-watch            run in the foreground (herdr-role starts it hidden: hc name herdr-watch)
+       herdr-watch --self-test
+"""
+import json, queue, subprocess, sys, threading, time
+from pathlib import Path
+
+SETTLE = 40          # seconds a CTO must stay stopped (no working role) before the toast
+NOTIFY = str(Path(__file__).with_name('herdr-notify.ps1'))
+
+
+def state(t):
+    s = t.get('status')
+    return s.get('state') if isinstance(s, dict) else s
+
+
+def terminals():
+    r = subprocess.run(['hc', 'ls', '--all', '--json'], capture_output=True, text=True, encoding='utf-8', timeout=15)
+    return json.loads(r.stdout)['terminals'] if r.returncode == 0 else []
+
+
+def toast(title, body):
+    subprocess.Popen(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', NOTIFY, title, body],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def decide(ctos, children, stopped_since, now):
+    """Pure decision: which CTOs to toast now. Returns [(addr, key, title, body)]; key dedupes per turn."""
+    out = []
+    for c in ctos:
+        a, st, turn = c['address'], state(c), c.get('turn')
+        name = c.get('name') or a
+        where = (c.get('labels') or {}).get('where') or f'hc read {name}'
+        if st == 'blocked':
+            out.append((a, f'{turn}:blocked', f'Herdr: {name} precisa de você', f'Uma pergunta na tela do CTO. Onde: {where}.'))
+        elif st in ('done', 'idle') and not any(state(k) == 'working' for k in children.get(a, [])):
+            since = stopped_since.get(a)
+            if since is not None and now - since >= SETTLE:
+                out.append((a, f'{turn}:stopped', f'Herdr: {name} parou',
+                            f'Terminou ou espera uma decisão sua. Onde: {where}.'))
+    return out
+
+
+def self_test():
+    cto = {'address': 't9', 'name': 'cto-x', 'turn': 3, 'status': 'done', 'labels': {'where': 'P / cto-x'}}
+    working_kid = {'address': 't10', 'parent': 't9', 'status': {'state': 'working'}}
+    assert decide([cto], {'t9': [working_kid]}, {'t9': 0}, 100) == []          # a role still works
+    assert decide([cto], {}, {'t9': 90}, 100) == []                             # not settled yet
+    assert decide([cto], {}, {'t9': 0}, 100)[0][1] == '3:stopped'
+    assert decide([dict(cto, status='blocked')], {}, {}, 0)[0][1] == '3:blocked'
+    assert decide([dict(cto, status='working')], {}, {'t9': 0}, 100) == []
+    print('self-test ok')
+
+
+def main():
+    sys.stdout.reconfigure(encoding='utf-8')
+    wake = queue.Queue()
+
+    def follow():
+        while True:
+            p = subprocess.Popen(['hc', 'events'], stdout=subprocess.PIPE, text=True, encoding='utf-8', errors='replace')
+            for _ in p.stdout:
+                wake.put(1)
+            time.sleep(5)   # stream ended (core restart): reconnect
+
+    threading.Thread(target=follow, daemon=True).start()
+    told, stopped_since = {}, {}
+    # CTOs already stopped when the watch starts were seen by the person: toast only their next stop.
+    for c in (t for t in terminals() if t.get('template') == 'cto' and t.get('state') == 'live'):
+        told[c['address']] = f"{c.get('turn')}:{'blocked' if state(c) == 'blocked' else 'stopped'}"
+    while True:
+        try:
+            wake.get(timeout=15)
+            while not wake.empty():
+                wake.get_nowait()
+        except queue.Empty:
+            pass
+        try:
+            ts = terminals()
+        except Exception:
+            continue
+        now = time.time()
+        ctos = [t for t in ts if t.get('template') == 'cto' and t.get('state') == 'live']
+        children = {}
+        for t in ts:
+            if t.get('parent') and t.get('state') == 'live':
+                children.setdefault(t['parent'], []).append(t)
+        for c in ctos:
+            busy = state(c) == 'working' or any(state(k) == 'working' for k in children.get(c['address'], []))
+            if busy:
+                stopped_since.pop(c['address'], None)
+            else:
+                stopped_since.setdefault(c['address'], now)
+        for a, key, title, body in decide(ctos, children, stopped_since, now):
+            if told.get(a) != key:
+                told[a] = key
+                toast(title, body)
+                print(time.strftime('%H:%M:%S'), title, '|', body, flush=True)
+
+
+if __name__ == '__main__':
+    if '--self-test' in sys.argv:
+        self_test()
+    else:
+        main()

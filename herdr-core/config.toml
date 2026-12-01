@@ -1,0 +1,2 @@
+# Git Bash as the shell for new Herdr terminals and kept-terminal recovery.
+shell = ["C:\\Program Files\\Git\\bin\\bash.exe", "--login", "-i"]

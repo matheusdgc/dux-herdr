@@ -1,0 +1,109 @@
+#!/usr/bin/env python
+"""herdr-ctos: what every live CTO is working on, for another CTO to read. Read-only.
+For each CTO: its project, status, the team it set up (<project>/.herdr/team.md) and its
+latest orchestrations (roles, states, verdicts, last decisions), with the paths to read more.
+
+Usage: herdr-ctos            herdr-ctos --self-test
+"""
+import importlib.machinery, importlib.util, json, os, subprocess, sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def load_runs():
+    # herdr-runs has no .py extension: load it by path.
+    loader = importlib.machinery.SourceFileLoader('herdr_runs', str(HERE / 'herdr-runs'))
+    spec = importlib.util.spec_from_loader('herdr_runs', loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def hc_json(*args):
+    out = subprocess.run(['hc', *args, '--json'], capture_output=True, text=True, encoding='utf-8', errors='replace')
+    return json.loads(out.stdout or 'null')
+
+
+def summary(path, n=8):
+    # The team file's first lines of substance.
+    try:
+        lines = Path(path).read_text(encoding='utf-8', errors='replace').splitlines()
+    except OSError:
+        return []
+    return [l.rstrip() for l in lines if l.strip() and not l.startswith('# ')][:n]
+
+
+def role_state(r):
+    if r.get('verdict'):
+        return r['verdict']
+    if r.get('report') and r.get('fresh'):
+        return 'entregou'
+    return 'sem relatório' if not r.get('report') else 'relatório antigo'
+
+
+def describe(cto, runs, me):
+    labels = cto.get('labels') or {}
+    every = runs.scan([labels.get('herdr.project', ''), cto.get('cwd', '')], limit=None)
+    # Without the project label, the CTO's current run (tied to it by cto.json) says which project it is.
+    current = next((r for r in every if r['run'] == labels.get('herdr.run')
+                    and (r.get('cto') or {}).get('address') == cto['address']), None)
+    project = labels.get('herdr.project') or (current or {}).get('project') or runs.project_of(cto.get('cwd', ''))
+    state = (cto.get('status') or {}).get('state', '?') if isinstance(cto.get('status'), dict) else cto.get('status', '?')
+    out = [f"## {cto.get('name') or cto['address']} ({cto['address']}){' — você' if cto['address'] == me else ''}",
+           f"- Projeto: {project}",
+           f"- Pasta de trabalho agora: {cto.get('cwd')}",
+           f"- Estado: {state}" + (f"; orquestração atual: {labels['herdr.run']}" if labels.get('herdr.run') else '')]
+    team = Path(project) / '.herdr/team.md'
+    if team.exists():
+        out.append(f"- Time e contexto do projeto: {team}")
+        out += [f"  > {l}" for l in summary(team)]
+    else:
+        out.append('- Ainda sem .herdr/team.md (entrevista não feita).')
+    found = [r for r in every if r['project'].lower() == str(project).lower()][:3]
+    for r in found:
+        roles = ', '.join(f"{x['label']}: {role_state(x)}" for x in r['roles'])
+        out.append(f"- Run {r['run']} ({r['folder']}): {roles}")
+        if r.get('decisions'):
+            out.append(f"  decisões: {r['decisions']}")
+            out += [f"  > {l}" for l in r['decisions_tail'][-3:]]
+    return '\n'.join(out)
+
+
+def main():
+    runs = load_runs()
+    me = os.environ.get('HC_TERMINAL_ID', '')
+    listing = hc_json('ls') or {}
+    ctos = [t for t in listing.get('terminals', []) if t.get('template') == 'cto' and t.get('state') == 'live']
+    if not ctos:
+        print('Nenhum CTO vivo agora.')
+        return
+    print(f'# CTOs vivos ({len(ctos)})\n')
+    print('Leia, não edite: cada projeto é do seu CTO. Para combinar algo entre projetos, fale com a pessoa.\n')
+    for t in ctos:
+        full = hc_json('get', t['address']) or t
+        print(describe(full, runs, me) + '\n')
+
+
+def self_test():
+    class FakeRuns:
+        @staticmethod
+        def project_of(f):
+            return f
+
+        @staticmethod
+        def scan(folders, limit=8):
+            return [{'run': 'login', 'folder': folders[0], 'project': folders[0], 'decisions': None, 'decisions_tail': [],
+                     'roles': [{'label': 'QA', 'verdict': 'APROVADO'}, {'label': 'Dados', 'report': None}]}]
+    cto = {'address': 't9', 'name': 'cto-x', 'cwd': 'C:/p', 'labels': {'herdr.project': 'C:/p', 'herdr.run': 'login'},
+           'status': {'state': 'working'}}
+    text = describe(cto, FakeRuns, 't9')
+    assert '— você' in text and 'Projeto: C:/p' in text and 'QA: APROVADO, Dados: sem relatório' in text, text
+    assert 'entrevista não feita' in text
+    assert role_state({'report': 'x', 'fresh': True}) == 'entregou'
+    print('self-test ok')
+
+
+if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
+    self_test() if '--self-test' in sys.argv else main()
