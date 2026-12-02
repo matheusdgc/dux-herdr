@@ -531,6 +531,16 @@ def self_test():
             assert (h / '.local/bin/herdr-x').read_text(encoding='utf-8') == 'x2'
             assert ler_manifesto(a)['commit'] == head(c)
 
+        def t_resumo_desde_o_instalado():
+            src, origin, c, h, a = repo('resumo')
+            publicar(src, origin, 'bin/herdr-x', 'x2', 'Primeira mudança')
+            git(c, 'pull', '-q', '--ff-only')   # git pull à mão, sem instalar
+            publicar(src, origin, 'bin/herdr-x', 'x3', 'Segunda mudança')
+            saida = io.StringIO()
+            with contextlib.redirect_stdout(saida):
+                assert atualizar(True, h, a) == 0
+            assert 'Primeira mudança' in saida.getvalue() and 'Segunda mudança' in saida.getvalue(), saida.getvalue()
+
         def t_clone_sujo_para():
             src, origin, c, h, a = repo('sujo')
             publicar(src, origin, 'bin/herdr-x', 'x2', 'Melhora o x')
@@ -559,7 +569,7 @@ def self_test():
 
         try:
             for nome, fn in [('verificar_em_dia', t_verificar_em_dia), ('verificar_com_nova', t_verificar_com_nova),
-                             ('verificar_sem_rede', t_verificar_sem_rede), ('atualiza', t_atualiza),
+                             ('verificar_sem_rede', t_verificar_sem_rede), ('atualiza', t_atualiza), ('resumo_desde_o_instalado', t_resumo_desde_o_instalado),
                              ('clone_sujo_para', t_clone_sujo_para), ('selftest_falha_volta', t_selftest_falha_volta),
                              ('agente_trabalhando_pergunta', t_agente_trabalhando_pergunta)]:
                 with contextlib.redirect_stdout(io.StringIO()):   # só o código de saída importa aqui
@@ -755,8 +765,9 @@ def atualizar(sim, home=HOME, appdata=APPDATA, entrada=input):
         print(f'Para ver o erro: {falhou} --self-test')
         return 4
     _recarregar_layout()
-    titulos = git(clone, 'log', '--format=%s', f'{anterior}..HEAD').stdout.decode('utf-8', 'replace').splitlines()
-    print(f'Goat Herdr atualizado: {anterior[:7]} → {nova[:7]}')
+    instalado = man.get('commit') if man.get('commit') and git(clone, 'cat-file', '-e', man['commit'], check=False).returncode == 0 else anterior
+    titulos = git(clone, 'log', '--format=%s', f'{instalado}..HEAD').stdout.decode('utf-8', 'replace').splitlines()
+    print(f'Goat Herdr atualizado: {instalado[:7]} → {nova[:7]}')
     for t in titulos:
         print(f'   · {t}')
     mostrar(r)
@@ -765,10 +776,10 @@ def atualizar(sim, home=HOME, appdata=APPDATA, entrada=input):
 
 
 def main(argv):
-    if argv[:1] == ['--self-test']:
-        return self_test()
     for s in (sys.stdout, sys.stderr):
         s.reconfigure(encoding='utf-8', errors='replace')
+    if argv[:1] == ['--self-test']:
+        return self_test()
     if argv[:1] == ['--instalar'] and len(argv) == 2:
         return cli_instalar(argv[1])
     if argv == ['--verificar']:

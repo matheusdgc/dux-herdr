@@ -103,11 +103,21 @@ export function openNewCto() {
 // { em, codigo: 0 versão nova | 1 em dia | 2 erro, atual, nova, mudancas, resumo, erro? }
 const UPDATE = "goat-herdr.update";
 const UPDATE_EVERY = 6 * 3600 * 1000;
+const MANIFEST = () => `${home()}/AppData/Roaming/herdr-core/goat-herdr-instalacao.json`;
 // Due when the last check is older than 6 h; a check in progress (busy) counts for 5 min at most.
-function updateDue() {
+// With a new version waiting, an update (button, terminal or exportar.sh) changes the installed
+// commit in the manifest: check again then, so the strip goes away.
+async function updateDue() {
   const u = shared(UPDATE), age = Date.now() - (u?.em ?? 0);
-  return u?.busy ? age > 300000 : age > UPDATE_EVERY;
+  if (u?.busy) return age > 300000;
+  if (age > UPDATE_EVERY) return true;
+  if (u?.codigo !== 0) return false;
+  try {
+    const m = JSON.parse((await readTextFile(MANIFEST())) ?? "null");
+    return !!m?.commit && m.commit.slice(0, 7) !== u.atual;
+  } catch { return false; }
 }
+const checkIfDue = async () => { if (await updateDue()) await checkUpdate(); };
 async function checkUpdate() {
   setShared(UPDATE, { ...(shared(UPDATE) ?? {}), em: Date.now(), busy: true });   // the other window skips
   let info;
@@ -121,8 +131,7 @@ async function checkUpdate() {
   setShared(UPDATE, { ...info, codigo, em: Date.now() });
 }
 function startUpdate() {
-  // Hide the strip now; check again in 3 min, when the update tab has finished.
-  setShared(UPDATE, { ...(shared(UPDATE) ?? {}), codigo: 1, busy: false, em: Date.now() - UPDATE_EVERY + 180000 });
+  // The strip stays until the manifest changes (updateDue): if the update fails, it is still there.
   run("tab.new", { name: "Atualizando Goat Herdr", argv: ["C:\\Program Files\\Git\\bin\\bash.exe", "-lc", "herdr-atualizar; exec bash"], focus: true });
 }
 const changes = (n) => `${n} ${n === 1 ? "mudança" : "mudanças"}`;
@@ -165,8 +174,8 @@ export default class Orquestracao extends View {
     this.readUsage(cx);
     cx.timer.every(300000, (cx) => { if (window()?.visible !== false) this.readUsage(cx); });
     if (!props()?.view) {   // one check per panel, not per block of the layout
-      if (updateDue()) cx.spawn(checkUpdate);
-      cx.timer.every(60000, (cx) => { if (updateDue()) cx.spawn(checkUpdate); });
+      cx.spawn(checkIfDue);
+      cx.timer.every(60000, (cx) => cx.spawn(checkIfDue));
     }
   }
 
