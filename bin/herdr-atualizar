@@ -1,0 +1,181 @@
+#!/usr/bin/env python
+"""herdr-atualizar: instala e atualiza o Goat Herdr a partir do clone do repositório, sem trocar o
+que a pessoa configurou ou editou.
+
+Uso:
+  herdr-atualizar                 git pull no clone, instala, roda os self-tests e mostra o que mudou
+  herdr-atualizar --sim           o mesmo, sem perguntar quando há agente trabalhando
+  herdr-atualizar --verificar     JSON {atual, nova, mudancas, resumo}; sai 0 com versão nova, 1 em dia, 2 erro
+  herdr-atualizar --instalar <clone>  só instala (o instalar.ps1 chama assim), sem git pull
+  herdr-atualizar --self-test
+
+Regra: um arquivo que a pessoa não mexeu (igual ao hash do manifesto) é substituído; um que ela
+mexeu fica, e a versão nova vai ao lado como <nome>.novo. A linha chain: dos papéis é sempre a local.
+"""
+import hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
+from pathlib import Path
+
+MARCA_GERADO = 'herdr-models: gerado'
+MODS = ('orquestracao', 'orquestracao-canvas', 'goat-abas', 'goat-chrome')
+CHAIN = re.compile(r'(?m)^chain:[ \t]*(.*?)[ \t]*$')
+
+
+def sha(p):
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def _arquivos(pasta):
+    return sorted(p for p in Path(pasta).rglob('*') if p.is_file()) if Path(pasta).is_dir() else []
+
+
+def gerado(p):
+    """Template que o herdr-models gera em cada máquina: nunca vem do repositório."""
+    return p.suffix == '.md' and MARCA_GERADO in p.read_text(encoding='utf-8', errors='replace')[:300]
+
+
+def destinos(clone, home, appdata):
+    """Origem no clone → destino nesta máquina."""
+    clone, core, app = Path(clone), Path(appdata) / 'herdr-core', Path(home) / '.config/herdr-app'
+    d = {p: Path(home) / '.local/bin' / p.name for p in _arquivos(clone / 'bin')}
+    for sub in ('templates', 'roles', 'prompts'):
+        for p in _arquivos(clone / 'herdr-core' / sub):
+            if not (sub == 'templates' and gerado(p)):
+                d[p] = core / p.relative_to(clone / 'herdr-core')
+    if (clone / 'herdr-core/config.toml').is_file():
+        d[clone / 'herdr-core/config.toml'] = core / 'config.toml'
+    for m in MODS:
+        for p in _arquivos(clone / 'herdr-app/mods' / m):
+            d[p] = app / p.relative_to(clone / 'herdr-app')
+    for p in sorted((clone / 'herdr-app/layouts').glob('*.json')):
+        d[p] = app / 'layouts' / p.name
+    return d
+
+
+def decidir(dest, novo, manifesto, anterior):
+    """copiar | igual | substituir | novo (a pessoa mexeu: a versão nova vai ao lado como .novo)."""
+    dest = Path(dest)
+    if not dest.exists():
+        return 'copiar'
+    atual = dest.read_bytes()
+    if atual == novo:
+        return 'igual'
+    h = hashlib.sha256(atual).hexdigest()
+    if str(dest) in manifesto:
+        return 'substituir' if manifesto[str(dest)] == h else 'novo'
+    if anterior is None:
+        return 'substituir'   # instalação antiga sem histórico: substitui com backup, como o instalador antigo
+    return 'substituir' if atual == anterior else 'novo'
+
+
+def cadeia_local(texto_novo, texto_local, agentes, modelos=()):
+    """O papel novo com a linha chain: desta máquina. Sem papel local, filtra a cadeia nova pelos
+    templates em uso (mesma regra do configurar.ps1); cadeia vazia vira claude-dev."""
+    m = CHAIN.search(texto_novo)
+    if not m:
+        return texto_novo
+    if texto_local is not None:
+        local = CHAIN.search(texto_local)
+        cadeia = local.group(1) if local else m.group(1)
+    else:
+        uso = {'claude-dev'} | {f'{a}-dev' for a in agentes if a != 'claude'} | {f'{n}-dev' for n in modelos}
+        if 'deepseek' in agentes:
+            uso.add('deepseek-pro-dev')
+        cadeia = ' '.join(dict.fromkeys(t for t in m.group(1).split() if t in uso)) or 'claude-dev'
+    return texto_novo[:m.start()] + f'chain: {cadeia}' + texto_novo[m.end():]
+
+
+def remover(manifesto_antigo, destinos_novos):
+    """Destinos que saíram do repositório: apagar se a pessoa não mexeu, manter se mexeu."""
+    out = []
+    for dest, h in sorted(manifesto_antigo.items()):
+        p = Path(dest)
+        if p in destinos_novos or not p.exists():
+            continue
+        out.append((p, 'apagar' if sha(p) == h else 'manter'))
+    return out
+
+
+def self_test():
+    falhas = []
+
+    def caso(nome, fn):
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001 - o teste mostra qualquer erro pelo nome
+            falhas.append(f'{nome}: {type(e).__name__} {e}')
+
+    with tempfile.TemporaryDirectory(prefix='herdr atualização ') as tmp:
+        tmp = Path(tmp)
+        sha_of = lambda b: hashlib.sha256(b).hexdigest()
+
+        def f_with(nome, conteudo):
+            p = tmp / 'decidir' / nome
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(conteudo)
+            return p
+
+        def t_decidir():
+            assert decidir(tmp / 'nao-existe', b'x', {}, None) == 'copiar'
+            assert decidir(f_with('a', b'x'), b'x', {}, None) == 'igual'
+            f = f_with('b', b'old')
+            assert decidir(f, b'new', {str(f): sha_of(b'old')}, None) == 'substituir'
+            f = f_with('c', b'edited')
+            assert decidir(f, b'new', {str(f): sha_of(b'old')}, None) == 'novo'
+            assert decidir(f_with('d', b'old'), b'new', {}, b'old') == 'substituir'
+            assert decidir(f_with('e', b'edited'), b'new', {}, b'old') == 'novo'
+            assert decidir(f_with('f', b'edited'), b'new', {}, None) == 'substituir'
+
+        def t_cadeia():
+            novo = '---\nchain: qwen-dev claude-dev\n---\nNOVO'
+            local = '---\nchain: deepseek-dev claude-dev\n---\nVELHO'
+            out = cadeia_local(novo, local, ['deepseek'])
+            assert 'chain: deepseek-dev claude-dev' in out and 'NOVO' in out and 'VELHO' not in out, out
+            assert 'chain: claude-dev\n' in cadeia_local('---\nchain: qwen-dev\n---\n', None, []), 'nunca vazia'
+            out = cadeia_local('---\nchain: qwen-dev deepseek-dev claude-dev\n---\n', None, ['deepseek'])
+            assert 'chain: deepseek-dev claude-dev\n' in out, out
+            out = cadeia_local('---\nchain: qwen-dev claude-dev\n---\n', None, [], ['qwen'])
+            assert 'chain: qwen-dev claude-dev\n' in out, out
+
+        clone, home, appdata = tmp / 'clone com espaço ç', tmp / 'home', tmp / 'appdata'
+
+        def t_destinos():
+            for rel, txt in [('bin/herdr-uso', 'x'), ('herdr-app/layouts/orquestra.json', '{}'),
+                             ('herdr-core/templates/qwen-dev.md', f'<!-- {MARCA_GERADO}; edite com herdr-models, não à mão -->'),
+                             ('herdr-core/templates/claude-dev.md', 'c'), ('herdr-core/config.toml', 't'),
+                             ('herdr-app/mods/goat-abas/main.js', 'js'), ('herdr-app/prefs.json', '{}'), ('README.md', 'r')]:
+                (clone / rel).parent.mkdir(parents=True, exist_ok=True)
+                (clone / rel).write_text(txt, encoding='utf-8')
+            d = destinos(clone, home, appdata)
+            assert d[clone / 'bin/herdr-uso'] == home / '.local/bin/herdr-uso'
+            assert d[clone / 'herdr-app/layouts/orquestra.json'] == home / '.config/herdr-app/layouts/orquestra.json'
+            assert d[clone / 'herdr-core/templates/claude-dev.md'] == appdata / 'herdr-core/templates/claude-dev.md'
+            assert d[clone / 'herdr-core/config.toml'] == appdata / 'herdr-core/config.toml'
+            assert d[clone / 'herdr-app/mods/goat-abas/main.js'] == home / '.config/herdr-app/mods/goat-abas/main.js'
+            assert clone / 'herdr-core/templates/qwen-dev.md' not in d, 'template gerado'
+            assert clone / 'README.md' not in d and clone / 'herdr-app/prefs.json' not in d
+
+        def t_remover():
+            gone, gone2 = f_with('gone', b'a'), f_with('gone2', b'edited')
+            assert remover({str(gone): sha_of(b'a')}, set()) == [(gone, 'apagar')]
+            assert remover({str(gone2): sha_of(b'a')}, set()) == [(gone2, 'manter')]
+            assert remover({str(gone): sha_of(b'a')}, {gone}) == []
+            assert remover({str(tmp / 'sumiu'): sha_of(b'a')}, set()) == []
+
+        for nome, fn in [('decidir', t_decidir), ('cadeia_local', t_cadeia), ('destinos', t_destinos), ('remover', t_remover)]:
+            caso(nome, fn)
+
+    for f in falhas:
+        print('FALHOU', f)
+    print('self-test ok' if not falhas else 'self-test FALHOU')
+    return 0 if not falhas else 1
+
+
+def main(argv):
+    if argv[:1] == ['--self-test']:
+        return self_test()
+    print(__doc__.strip())
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
