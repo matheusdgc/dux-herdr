@@ -107,8 +107,8 @@ A seção **Modelos** do painel lê o `herdr-uso`, que junta o que cada agente j
 |---|---|---|---|
 | Claude | o da conta (Pro, Max 5x, Max 20x) | **% do limite** da janela de 5 horas e da semana, com a hora em que zera; e tokens por dia, dos registros do Claude Code | não tem saldo: o plano é por limite |
 | DeepSeek (OpenCode grátis) | grátis | tokens de hoje e da semana (`opencode stats`); o limite grátis aparece como **esgotado, volta às HH:MM** quando acaba (o OpenCode não diz o % antes disso) | não tem |
-| Modelos do `herdr-models` pelo OpenCode | o provedor | tokens e custo (`opencode stats`) | OpenRouter e DeepSeek API: o saldo e uma barra do quanto já foi gasto |
-| Antigravity | o da conta (ex.: Antigravity Starter Quota) | **% da cota da semana**, com o dia em que volta; e pedidos por dia (ele não grava tokens) | não informa |
+| Modelos do `herdr-models` pelo OpenCode | o provedor | tokens e custo (`opencode stats`); no OpenRouter, **% do limite de gasto da chave** (com o dia em que zera) e, em modelos `:free`, os pedidos grátis do dia | OpenRouter e DeepSeek API: o saldo e uma barra do quanto já foi gasto |
+| Antigravity | o da conta em que o `agy` está logado (ex.: Antigravity Starter Quota; se você tem o Pro e aparece Starter, rode `/logout` e `/login` no `agy` com a conta do Pro) | **% da cota da semana**, com o dia em que volta; e pedidos por dia (ele não grava tokens) | não informa |
 
 - O % do limite do Claude vem da linha de status do Claude Code: a cada resposta, o Claude Code informa quanto do plano já foi usado, e o `herdr-statusline` mostra isso na linha (`Opus 5.5 · 5h 42% · 7d 21%`) e guarda para o painel. O Antigravity faz o mesmo com a cota da semana, pela linha de status dele. O instalador liga as duas linhas de status, a menos que você já tenha uma; nesse caso, chame o `herdr-statusline` dentro da sua. O número é o da última vez que o Claude Code ou o Antigravity abriu.
 - Tokens contam entrada, saída e escrita de cache. A leitura de cache fica de fora, porque é barata e passa de milhões por dia.

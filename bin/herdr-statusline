@@ -80,7 +80,13 @@ def agy(data):
         windows.append({'nome': window_name(key), 'usado': used, 'volta': volta})
         parts.append(f"{window_name(key)} {used}%")
     if windows:
-        save('agy-limites.json', {'em': int(time.time()), 'plano': data.get('plan_tier'), 'janelas': windows})
+        plano = data.get('plan_tier')
+        if not plano:   # nem toda atualização traz o plano: mantém o último
+            try:
+                plano = json.loads((CORE / 'agy-limites.json').read_text(encoding='utf-8')).get('plano')
+            except (OSError, ValueError):
+                pass
+        save('agy-limites.json', {'em': int(time.time()), 'plano': plano, 'janelas': windows})
     print(' · '.join(parts))
 
 

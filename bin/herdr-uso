@@ -136,7 +136,10 @@ def agy_limits():
     for w in d['janelas']:
         zerou = bool(w.get('volta')) and w['volta'] < now
         out.append({'nome': w['nome'], 'usado': 0 if zerou else w['usado'], 'volta': None if zerou else w.get('volta')})
-    return {'em': d.get('em'), 'janelas': out, 'plano': d.get('plano')}
+    lim = {'em': d.get('em'), 'janelas': out, 'plano': d.get('plano')}
+    if 'starter' in (d.get('plano') or '').lower():
+        lim['nota'] = 'o agy está numa conta com cota Starter; se o seu plano é Pro, rode /logout e /login no agy com a conta do Pro'
+    return lim
 
 
 def opencode_free_limit(db=None):
@@ -269,6 +272,52 @@ def balance(provider, cache):
     return val
 
 
+INTERVAL = {'daily': 'dia', 'day': 'dia', 'weekly': 'semana', 'week': 'semana', 'monthly': 'mês', 'month': 'mês'}
+
+
+def iso_epoch(ts):
+    try:
+        return int(datetime.fromisoformat(ts.replace('Z', '+00:00')).timestamp()) if ts else None
+    except ValueError:
+        return None
+
+
+def openrouter_limits(model, cache):
+    """Limite da chave do OpenRouter (/api/v1/key): o orçamento de gasto da chave, em %, e, para
+    modelos :free, os pedidos grátis do dia. Sem chave, só a nota de como fazer o login."""
+    key = api_key('openrouter')
+    if not key:
+        return {'em': None, 'janelas': [], 'nota': 'o limite da chave aparece depois do login no OpenRouter (opencode auth login)'}
+    net = cache.setdefault('saldo', {})
+    hit = net.get('openrouter-key')
+    if hit and time.time() - hit['em'] < NET_TTL:
+        d = hit['valor']
+    else:
+        try:
+            d = fetch('https://openrouter.ai/api/v1/key', key).get('data') or {}
+        except Exception as e:
+            return {'em': None, 'janelas': [], 'nota': f'limite da chave indisponível ({type(e).__name__})'}
+        net['openrouter-key'] = {'em': time.time(), 'valor': d}
+    janelas, notas = [], []
+    b = d.get('effective_budget') or {}
+    if b.get('limit_usd'):
+        per = INTERVAL.get((b.get('reset_interval') or '').lower())
+        janelas.append({'nome': f'chave/{per}' if per else 'chave', 'titulo': f'Limite da chave{f" por {per}" if per else ""}',
+                        'usado': round(100 * (b.get('spend_usd') or 0) / b['limit_usd']), 'volta': iso_epoch(b.get('resets_at'))})
+        notas.append(f"US$ {brl(b.get('spend_usd') or 0)} de {brl(b['limit_usd'])}")
+    elif d.get('limit'):
+        rest = d.get('limit_remaining') or 0
+        janelas.append({'nome': 'chave', 'titulo': 'Limite da chave', 'usado': round(100 * (d['limit'] - rest) / d['limit']), 'volta': None})
+        notas.append(f"US$ {brl(rest)} restantes de {brl(d['limit'])}")
+    else:
+        notas.append('a chave não tem limite de gasto: o limite é o saldo')
+    free = d.get('free_model_daily_requests') or {}
+    if model.endswith(':free') and free.get('limit'):
+        janelas.append({'nome': 'grátis hoje', 'titulo': 'Pedidos grátis de hoje', 'usado': round(100 * (free.get('used') or 0) / free['limit']), 'volta': None})
+        notas.append(f"{free.get('used') or 0} de {free['limit']} pedidos grátis hoje")
+    return {'em': int(time.time()), 'janelas': janelas, 'nota': ' · '.join(notas)}
+
+
 def brl(x):
     return f'{x:,.2f}'.replace(',', 'X').replace('.', ',').replace('X', '.')
 
@@ -344,7 +393,8 @@ def entries():
             prov = want.split('/', 1)[0]
             name = PROV.get(prov, prov.capitalize())
             add(nome, m.get('label') or nome, nome, f'{name}, pré-pago' if prov in ('openrouter', 'deepseek') else name,
-                d, custo=c or None, saldo=balance(prov, cache), serie=False)
+                d, custo=c or None, saldo=balance(prov, cache), serie=False,
+                limites=openrouter_limits(want, cache) if prov == 'openrouter' else None)
 
     if shutil.which('agy'):
         lim = agy_limits()
@@ -414,6 +464,18 @@ def self_test():
         (CORE / 'agy-limites.json').write_text(json.dumps({'em': t, 'plano': 'Starter', 'janelas': [{'nome': 'semana', 'usado': 100, 'volta': t + 99}]}), encoding='utf-8')
         if (agy_limits() or {}).get('janelas', [{}])[0].get('usado') != 100:
             print('agy limites'); ok = False
+        os.environ['OPENROUTER_API_KEY'] = 'sk-test'
+        global fetch
+        real_fetch = fetch
+        fetch = lambda url, key: {'data': {'effective_budget': {'limit_usd': 50, 'spend_usd': 32.5, 'reset_interval': 'weekly', 'resets_at': '2026-10-12T00:00:00.000Z'},
+                                           'free_model_daily_requests': {'limit': 50, 'used': 12}}}
+        lim = openrouter_limits('openrouter/qwen/qwen3-coder:free', {})
+        if [(w['nome'], w['usado']) for w in lim['janelas']] != [('chave/semana', 65), ('grátis hoje', 24)] or 'US$ 32,50 de 50,00' not in lim['nota']:
+            print('openrouter limites:', lim); ok = False
+        fetch = lambda url, key: {'data': {'limit': None}}
+        if openrouter_limits('openrouter/qwen/qwen3-coder', {})['janelas']:
+            print('openrouter sem limite'); ok = False
+        fetch = real_fetch
         os.environ.pop('OPENROUTER_API_KEY', None)
         for v in ('XDG_DATA_HOME', 'LOCALAPPDATA', 'APPDATA'):
             os.environ[v] = tmp
