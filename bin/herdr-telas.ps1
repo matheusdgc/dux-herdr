@@ -42,7 +42,8 @@ function Write-Json($object, [string]$path) {
   [IO.File]::WriteAllText($path, ($object | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
 }
 
-Invoke-Herdr $main @("do", "layout.switch", "{`"name`":`"$($preset.main)`"}") | Out-Null
+# Flags, not JSON: Windows PowerShell 5.1 drops the inner quotes ({name:x}) and herdr-app refuses it.
+Invoke-Herdr $main @("do", "layout.switch", "--name", $preset.main) | Out-Null
 
 if (-not $preset.tela2) {
   if (Test-Path $tela2) { Invoke-Herdr $tela2 @("do", "window.close") | Out-Null }
@@ -100,7 +101,7 @@ python -c "import json,os,sys; m,t,l=sys.argv[1:]; d=json.load(open(m,encoding='
   (Join-Path $main "shared.json") (Join-Path $tela2 "shared.json") $preset.tela2
 
 if (Test-Running $tela2) {
-  Invoke-Herdr $tela2 @("do", "layout.switch", "{`"name`":`"$($preset.tela2)`"}") | Out-Null
+  Invoke-Herdr $tela2 @("do", "layout.switch", "--name", $preset.tela2) | Out-Null
 } else {
   # Opens maximized on the target screen.
   $b = $target.WorkingArea
