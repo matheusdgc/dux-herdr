@@ -1,4 +1,4 @@
-<h1 align="center"><img src="assets/goat-herdr-logo.svg" alt="Goat Herdr" width="560"></h1>
+<h1 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/goat-herdr-logo.svg"><img src="assets/goat-herdr-logo-laranja.svg" alt="Goat Herdr" width="560"></picture></h1>
 
 **Goat Herdr** é um conjunto de mods, scripts e templates para o [Herdr](https://herdr.dev) que coloca um time de agentes de IA em cada projeto.
 
