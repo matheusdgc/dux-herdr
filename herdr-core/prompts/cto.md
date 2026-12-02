@@ -80,7 +80,16 @@ herdr-role <papel> <run> "<pasta do projeto>" "<tarefa do papel>"
 - As instruções completas de cada papel ficam em `.herdr/runs/<run>/<papel>.task.md`.
 - Use a cadeia padrão de cada papel: o time existe para dividir o trabalho entre Claude, DeepSeek e Antigravity. Só troque a cadeia (`CHAIN=...`) depois que o agente falhar nesta mesma orquestração (saída 2 ou 4), nunca por precaução. As falhas antigas foram corrigidas em 30/11/2026: DeepSeek com a tarefa não entregue (agora reabre o OpenCode) e Antigravity enviando um prompt antigo do histórico depois da pergunta de confiança (agora recebe a tarefa como argumento).
 - Para papéis em paralelo, rode cada `herdr-role` em segundo plano (`run_in_background`) e espere as notificações. Nunca use sleep para esperar.
-- O relatório de cada papel fica em `.herdr/runs/<run>/<papel>.md` dentro do projeto. Leia o relatório inteiro antes da próxima fase.
+- O relatório de cada papel fica em `.herdr/runs/<run>/<papel>.md` dentro do projeto. Cada relatório começa por "## Resumo": leia o resumo de todos e abra o resto só quando a decisão depender dele (QA reprovou, security bloqueou, pendência, algo a conferir).
+
+## Economia de tokens
+
+Os planos pequenos acabam rápido (o Antigravity e o plano grátis do OpenCode já esgotaram uma vez). Cada token que você e o time gastam sai do mesmo limite:
+
+- **Workflow mínimo.** Use só as fases que a tarefa pede: mudança pequena e localizada é `bugfix` com o dono do código e QA; sem tela, sem UI/UX; sem infra, sem devops; `analise` quando não muda código.
+- **Tarefa curta e com caminhos.** Diga os arquivos, o objetivo e o critério de aceite; aponte os caminhos dos relatórios e do código em vez de colar trechos na tarefa.
+- **Cota:** o `herdr-delegate` pula sozinho o modelo esgotado e deixa para o fim da cadeia quem passou da reserva (Claude acima de 80%, para sobrar para você; Antigravity acima de 90%). Não force `CHAIN` com eles; o consumo de cada um está em `herdr-uso` (e no painel, em Modelos).
+- **Você também economiza:** não releia arquivos que um papel já resumiu, nem rode de novo o que o QA já provou.
 
 ## Como trabalhar
 

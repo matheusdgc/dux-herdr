@@ -117,6 +117,29 @@ A seção **Modelos** do painel lê o `herdr-uso`, que junta o que cada agente j
 - A primeira leitura do dia pode levar uns 30 segundos; as outras, 2 ou 3. O painel atualiza a cada 5 minutos e no botão atualizar.
 - Para corrigir o plano que aparece: `herdr-uso plano claude "Max 20x"`. Texto vazio volta ao detectado.
 
+## Economia de tokens
+
+Os planos pequenos acabam rápido. O Goat Herdr economiza de dois jeitos:
+
+**Cota antes de delegar.** Antes de abrir cada agente da cadeia, o `herdr-delegate` pergunta ao `herdr-uso --pode <template>`:
+
+| Situação | O que acontece |
+|---|---|
+| Esgotado: alguma janela do limite em 100% (Antigravity sem cota da semana, OpenCode grátis no limite) | o modelo é pulado até a janela zerar, sem abrir o agente |
+| Acima da reserva: Claude acima de 80% (sobra para o CTO), Antigravity acima de 90% | vai para o fim da cadeia e só entra se os outros falharem |
+| Abaixo da reserva, ou sem dados de limite | segue na ordem da cadeia |
+
+Para mudar a reserva de um modelo: `herdr-uso reserva claude 90` (100 = só pula quando esgota). Para desligar numa tarefa: `HERDR_IGNORE_COTA=1`.
+
+**Instruções enxutas.** Cada papel recebe as mesmas regras:
+- buscar (grep/rg) antes de abrir arquivos e ler só o trecho que precisa;
+- dos relatórios anteriores, ler só o resumo;
+- usar o ai-memory em vez de reler o projeto;
+- rodar só os testes do que mudou;
+- escrever um relatório de umas 40 linhas que começa por `## Resumo`, sem colar arquivos nem logs.
+
+O CTO lê o resumo de cada relatório e abre o resto só quando a decisão depende dele. Ele também usa o workflow mínimo para a tarefa: sem UI/UX quando não há tela, sem devops quando não há infra.
+
 ## Telas
 
 Escolha em **exibir → Telas**, ou no PowerShell com `herdr-telas.ps1 <opção>`:

@@ -73,8 +73,19 @@ $(body "$file")
 ## Tarefa (orquestração "$run")
 $task
 
+## Economia de tokens
+- Leia só os arquivos que a tarefa nomeia e os que ela exigir. Para achar algo, busque (grep/rg) antes de abrir; de arquivo grande, abra só o trecho.
+- Dos relatórios anteriores em \`.herdr/runs/$run/\`, leia o "## Resumo"; o resto só se a sua tarefa depender dele.
+- Contexto de sessões passadas: ai-memory (memory_query), em vez de reler o projeto.
+- Rode só os testes do que mudou; a suíte inteira só se a tarefa pedir.
+
 ## Entrega
-Escreva o relatório completo em \`$report\`: o que fez, arquivos alterados, evidências (comandos e saídas), pendências e perguntas. Relatórios dos outros papéis desta orquestração ficam em \`.herdr/runs/$run/\`. Ao terminar, mande ao pai só um resumo de 1 ou 2 linhas com o caminho do relatório.
+Escreva o relatório em \`$report\`, com no máximo umas 40 linhas, começando por:
+
+    ## Resumo
+    (até 5 linhas: resultado, veredito se houver, arquivos alterados, o que falta)
+
+Depois: evidências (só os comandos e as linhas de saída que provam o resultado, nunca o log inteiro), pendências e perguntas. Não cole conteúdo de arquivos. Ao terminar, mande ao pai só uma linha com o caminho do relatório.
 EOF
 
 # Tie this run to the CTO calling it: the Herdr canvas finds it by label, and by cto.json after it ends.

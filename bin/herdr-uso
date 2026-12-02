@@ -11,8 +11,15 @@ Fontes, todas desta máquina (nada sai daqui, exceto a consulta de saldo ao pró
 
 Tokens = entrada + saída + escrita de cache (a leitura de cache fica de fora: é barata e enorme).
 
+Cota e reserva (usado pelo herdr-delegate antes de abrir cada agente da cadeia):
+- esgotado: alguma janela do limite está em 100%: o modelo é pulado até ela zerar;
+- reserva: passou da reserva do modelo (padrão: Claude 80%, que guarda espaço para o CTO; Antigravity
+  90%; os outros só quando esgotam): o modelo vai para o fim da cadeia e só entra se os outros falharem.
+
 Uso:
   herdr-uso                       JSON para o painel
+  herdr-uso --pode <template>     ok (saída 0), reserva (3) ou esgotado (4), com o motivo
+  herdr-uso reserva <nome> <0-100>  muda a reserva de um modelo (100 = só pula quando esgota)
   herdr-uso plano <nome> "<texto>"  o plano que aparece (ex.: claude "Max 5x"); texto vazio apaga
   herdr-uso --self-test
 """
@@ -344,9 +351,51 @@ def state_of(tpl, events):
     if e['tipo'] == 'limite':
         reset = re.search(r'resets?\s+(?:at\s+)?([0-9:apm ]+)', e['texto'], re.I)
         return {'tipo': 'limite', 'texto': f'sem limite desde {hora}' + (f'; volta {reset.group(1).strip()}' if reset else ''), 'em': e['em']}
+    if e['tipo'] == 'sem-cota':
+        return {'tipo': 'limite', 'texto': f'pulado às {hora}: sem cota', 'em': e['em']}
     if e['tipo'] == 'sem-login':
         return {'tipo': 'sem-login', 'texto': 'pulado: sem login do provedor', 'em': e['em']}
     return {'tipo': 'ok', 'texto': f'última tarefa às {hora}', 'em': e['em']}
+
+
+# ---- Cota e reserva, para o herdr-delegate escolher quem abre
+
+RESERVA = {'claude': 80, 'antigravity': 90}
+
+
+def limits_of(nome, cache):
+    if nome == 'claude':
+        return claude_limits()
+    if nome == 'antigravity':
+        return agy_limits()
+    if nome == 'deepseek':
+        return opencode_free_limit()
+    m = jload(CORE / 'models.json', {}).get('models', {}).get(nome) or {}
+    if (m.get('model') or '').startswith('openrouter/'):
+        return openrouter_limits(m['model'], cache)
+    return None
+
+
+def can_use(tpl):
+    """(código, motivo): 0 ok, 3 passou da reserva, 4 esgotado."""
+    nome = tpl[:-4] if tpl.endswith('-dev') else tpl
+    cache = jload(CACHE, {})
+    lim = limits_of(nome, cache)
+    jsave(CACHE, cache)
+    reserva = jload(CORE / 'reservas.json', {}).get(nome, RESERVA.get(nome, 100))
+    worst = None
+    for w in (lim or {}).get('janelas') or []:
+        if worst is None or w['usado'] > worst['usado']:
+            worst = w
+    if not worst:
+        return 0, 'ok'
+    quando = f", zera {datetime.fromtimestamp(worst['volta']).strftime('%d/%m %H:%M')}" if worst.get('volta') else ''
+    nome_janela = worst.get('titulo') or f"limite de {worst['nome']}"
+    if worst['usado'] >= 100:
+        return 4, f'esgotado ({nome_janela}{quando})'
+    if worst['usado'] >= reserva:
+        return 3, f"{worst['usado']}% do {nome_janela}, acima da reserva de {reserva}%{quando}"
+    return 0, f"ok ({worst['usado']}% do {nome_janela})"
 
 
 # ---- Junta tudo
@@ -477,6 +526,20 @@ def self_test():
             print('openrouter sem limite'); ok = False
         fetch = real_fetch
         os.environ.pop('OPENROUTER_API_KEY', None)
+        lim_file = CORE / 'claude-limites.json'
+        lim_file.write_text(json.dumps({'em': t, 'five_hour': {'usado': 42, 'volta': t + 99}}), encoding='utf-8')
+        if can_use('claude-dev')[0] != 0:
+            print('claude 42% devia passar'); ok = False
+        lim_file.write_text(json.dumps({'em': t, 'five_hour': {'usado': 85, 'volta': t + 99}}), encoding='utf-8')
+        if can_use('claude-dev')[0] != 3:
+            print('claude 85% devia ir para a reserva', can_use('claude-dev')); ok = False
+        (CORE / 'reservas.json').write_text(json.dumps({'claude': 90}), encoding='utf-8')
+        if can_use('claude-dev')[0] != 0:
+            print('reserva de 90% não foi respeitada'); ok = False
+        if can_use('antigravity-dev')[0] != 4:
+            print('antigravity 100% devia ser pulado', can_use('antigravity-dev')); ok = False
+        if can_use('qwen-dev')[0] != 0:
+            print('modelo sem dados de limite devia passar'); ok = False
         for v in ('XDG_DATA_HOME', 'LOCALAPPDATA', 'APPDATA'):
             os.environ[v] = tmp
         if (balance('openrouter', {}) or {}).get('texto') != 'sem login no provedor':
@@ -492,6 +555,15 @@ def self_test():
 def main(argv):
     if argv[:1] == ['--self-test']:
         return self_test()
+    if argv[:1] == ['--pode'] and len(argv) == 2:
+        code, why = can_use(argv[1])
+        print(why)
+        return code
+    if argv[:1] == ['reserva'] and len(argv) == 3 and argv[2].isdigit():
+        res = jload(CORE / 'reservas.json', {})
+        res[argv[1]] = max(0, min(100, int(argv[2])))
+        jsave(CORE / 'reservas.json', res)
+        return 0
     if argv[:1] == ['plano'] and len(argv) == 3:
         plans = jload(CORE / 'planos.json', {})
         if argv[2].strip():

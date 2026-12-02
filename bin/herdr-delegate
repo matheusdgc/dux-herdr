@@ -86,6 +86,21 @@ USO_LOG="$(dirname "$TPL_DIR")/uso.log"
 log_uso() { printf '%s	%s	%s	%s
 ' "$(date +%s)" "$1" "$2" "$(printf '%s' "$3" | tr '	
 ' '   ' | cut -c1-160)" >> "$USO_LOG" 2>/dev/null; }
+# Quota first (herdr-uso --pode): a model out of quota is skipped until its window resets, and one
+# past its reserve (small plans: Claude keeps room for the CTO) goes to the end of the chain, used
+# only if the others fail. HERDR_IGNORE_COTA=1 turns this off.
+if [ -z "$HERDR_IGNORE_COTA" ]; then
+  first=(); last=()
+  for tpl in "${chain[@]}"; do
+    why=$(python "$(dirname "$0")/herdr-uso" --pode "$tpl" 2>/dev/null); rc=$?
+    case $rc in
+      3) last+=("$tpl"); echo "[herdr-delegate] $tpl: $why; fica para o fim da cadeia" >&2 ;;
+      4) echo "[herdr-delegate] $tpl: $why; pulado" >&2; log_uso "$tpl" sem-cota "$why" ;;
+      *) first+=("$tpl") ;;   # ok, or herdr-uso missing/failed: don't block the chain on a meter
+    esac
+  done
+  chain=("${first[@]}" "${last[@]}")
+fi
 NOTIFY=$(cygpath -w "$(dirname "$0")/herdr-notify.ps1" 2>/dev/null)
 
 # The window shows a terminal labelled herdr.space=<id> as a tab in that space: use the caller's.
