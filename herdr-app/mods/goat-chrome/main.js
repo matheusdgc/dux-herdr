@@ -1,5 +1,5 @@
 // goat-chrome: a copy of Herdr's "workspace-chrome" mod (Apache-2.0, mod.clone) with the Goat Herdr logo
-// in the sidebar's brand row instead of Herdr's. Everything else is unchanged.
+// in the sidebar's brand row instead of Herdr's (the goat alone on the rail). Everything else is unchanged.
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, run, props, window, shared, setShared, updates, layout } from "herdr";
@@ -52,6 +52,9 @@ export default class WorkspaceChrome extends View {
       .when(!collapsed, el => el.child(h_flex().flex_1().items_center().child(svg("mods/goat-chrome/goat-herdr-logo.svg").h(30).w(119).text_color(t.foreground).accessibility_label("Goat Herdr"))))
       .when(!collapsed, el => el.child(this.button("search", svg("mods/goat-chrome/search.svg").size(15), () => run("mod.open", { name: "picker" }))))
       // On the macOS rail the traffic lights fill the row; the agents list's » unfolds it.
-      .when(!(collapsed && window()?.platform === "macos"), el => el.child(this.button("sidebar-toggle", svg("mods/goat-chrome/sidebar.svg").size(15), toggleSidebar)));
+      .when(!(collapsed && window()?.platform === "macos"), el => el.child(collapsed
+        // On the rail the goat stands in for the logo, and still opens the sidebar.
+        ? this.button("sidebar-toggle", svg("mods/goat-chrome/goat.svg").size(20).text_color(t.foreground), toggleSidebar).tooltip("Goat Herdr: abrir a barra lateral").accessibility_label("Goat Herdr: abrir a barra lateral")
+        : this.button("sidebar-toggle", svg("mods/goat-chrome/sidebar.svg").size(15), toggleSidebar)));
   }
 }
