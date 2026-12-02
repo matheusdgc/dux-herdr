@@ -17,7 +17,7 @@ from pathlib import Path
 
 MARCA_GERADO = 'herdr-models: gerado'
 MODS = ('orquestracao', 'orquestracao-canvas', 'goat-abas', 'goat-chrome')
-CHAIN = re.compile(r'(?m)^chain:[ \t]*(.*?)[ \t]*$')
+CHAIN = re.compile(r'(?m)^chain:[ \t]*(.*?)[ \t]*(?=\r?$)')
 
 
 def sha(p):
@@ -95,6 +95,183 @@ def remover(manifesto_antigo, destinos_novos):
     return out
 
 
+# ---------- instalar ----------
+
+class FalhaTroca(Exception):
+    def __init__(self, arquivo, backup):
+        super().__init__(f'não consegui trocar {arquivo}; o que já tinha trocado voltou do backup {backup}')
+        self.arquivo, self.backup = str(arquivo), str(backup)
+
+
+def manifesto_em(appdata):
+    return Path(appdata) / 'herdr-core/goat-herdr-instalacao.json'
+
+
+def ler_manifesto(appdata):
+    try:
+        return json.loads(manifesto_em(appdata).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+
+
+def git(clone, *args, check=True):
+    r = subprocess.run(['git', '-C', str(clone), *args], capture_output=True)
+    if check and r.returncode:
+        raise RuntimeError(r.stderr.decode('utf-8', 'replace').strip() or f'git {args[0]} falhou')
+    return r
+
+
+def _anterior(clone, commit, origem):
+    if not commit:
+        return None
+    r = git(clone, 'show', f'{commit}:{Path(origem).relative_to(clone).as_posix()}', check=False)
+    return r.stdout if r.returncode == 0 else None
+
+
+def _uso(appdata):
+    """Agentes e modelos em uso nesta máquina, para filtrar a cadeia de um papel novo."""
+    core = Path(appdata) / 'herdr-core'
+    try:
+        agentes = json.loads((core / 'goat-herdr.json').read_text(encoding='utf-8')).get('agentes') or []
+    except (OSError, ValueError):   # instalado antes do configurar.ps1: vale o que tem template aqui
+        agentes = [p.stem[:-4] for p in (core / 'templates').glob('*-dev.md')]
+    try:
+        modelos = list(json.loads((core / 'models.json').read_text(encoding='utf-8')).get('models') or {})
+    except (OSError, ValueError):
+        modelos = []
+    return agentes, modelos
+
+
+def _sem_cadeia(b):
+    """O papel sem a linha chain:, para a cadeia local não contar como edição."""
+    return CHAIN.sub('chain:', b.decode('utf-8', 'replace')).encode('utf-8') if b is not None else None
+
+
+def _rel_backup(dest, home, appdata):
+    dest = Path(dest)
+    for raiz, nome in ((Path(appdata), 'appdata'), (Path(home), 'home')):
+        try:
+            return Path(nome) / dest.relative_to(raiz)
+        except ValueError:
+            pass
+    raise ValueError(f'{dest} fora de home e appdata')
+
+
+def podar_backups(home, manter=5):
+    for p in sorted(Path(home).glob('herdr-backup-*'))[:-manter or None]:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def restaurar(backup, home, appdata):
+    """Devolve o que está no backup e apaga o que a instalação tinha criado."""
+    backup = Path(backup)
+    for nome, raiz in (('home', Path(home)), ('appdata', Path(appdata))):
+        for p in _arquivos(backup / nome):
+            dest = raiz / p.relative_to(backup / nome)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, dest)
+    criados = backup / 'criados.json'
+    if criados.exists():
+        for d in json.loads(criados.read_text(encoding='utf-8')):
+            Path(d).unlink(missing_ok=True)
+
+
+def instalar(clone, home, appdata, anterior_commit=None, primeira=False):
+    clone, home, appdata = Path(clone), Path(home), Path(appdata)
+    man = (ler_manifesto(appdata) or {}).get('arquivos', {})
+    roles = appdata / 'herdr-core/roles'
+    agentes, modelos = _uso(appdata)
+    novo_man, trocas, novos, mantidos, apagados = {}, [], [], [], []   # trocas: (destino, conteúdo)
+    mapa = destinos(clone, home, appdata)
+    for origem, dest in mapa.items():
+        novo, anterior = origem.read_bytes(), _anterior(clone, anterior_commit, origem)
+        papel = dest.parent == roles and dest.suffix == '.md'
+        if papel:
+            local = dest.read_text(encoding='utf-8', errors='replace') if dest.exists() else None
+            novo = cadeia_local(novo.decode('utf-8'), local, agentes, modelos).encode('utf-8')
+        cmp = lambda b: _sem_cadeia(b) if papel else b
+        if papel and dest.exists():
+            atual = cmp(dest.read_bytes())
+            h = hashlib.sha256(atual).hexdigest()
+            if atual == cmp(novo):
+                decisao = 'igual' if dest.read_bytes() == novo else 'substituir'
+            elif str(dest) in man:
+                decisao = 'substituir' if man[str(dest)] == h else 'novo'
+            else:
+                decisao = 'substituir' if anterior is None or atual == cmp(anterior) else 'novo'
+        else:
+            decisao = decidir(dest, novo, man, anterior)
+        novo_man[str(dest)] = hashlib.sha256(cmp(novo)).hexdigest()
+        if decisao in ('copiar', 'substituir'):
+            trocas.append((dest, novo))
+        elif decisao == 'novo':
+            trocas.append((dest.with_name(dest.name + '.novo'), novo))
+            novos.append(str(dest.with_name(dest.name + '.novo')))
+    for dest, acao in remover(man, set(mapa.values())):
+        (apagados if acao == 'apagar' else mantidos).append(str(dest))
+    shared = home / '.config/herdr-app/shared.json'
+    if primeira and (clone / 'herdr-app/prefs.json').exists():
+        try:
+            dados = json.loads(shared.read_text(encoding='utf-8')) if shared.exists() else {}
+        except ValueError:
+            dados = None   # shared.json estragado: não mexe
+        if dados is not None and 'orquestracao.prefs' not in dados:
+            dados['orquestracao.prefs'] = json.loads((clone / 'herdr-app/prefs.json').read_text(encoding='utf-8'))
+            trocas.append((shared, json.dumps(dados, ensure_ascii=False, indent=2).encode('utf-8')))
+
+    r = {'trocados': [str(d) for d, _ in trocas if not d.name.endswith('.novo') and d != shared],
+         'novos': novos, 'apagados': apagados, 'mantidos': mantidos, 'backup': None}
+    commit = git(clone, 'rev-parse', 'HEAD', check=False)
+    manifesto = {'clone': str(clone), 'commit': commit.stdout.decode().strip() if commit.returncode == 0 else None,
+                 'arquivos': novo_man}
+    mudou = trocas or apagados or ler_manifesto(appdata) != manifesto
+    if not mudou:
+        return r
+    trocas.append((manifesto_em(appdata), json.dumps(manifesto, ensure_ascii=False, indent=2).encode('utf-8')))
+
+    # Backup: só o que vai ser substituído ou apagado, mais a lista do que vai ser criado.
+    nome = 'herdr-backup-' + time.strftime('%Y%m%d-%H%M')
+    backup, i = home / nome, 2
+    while backup.exists():
+        backup, i = home / f'{nome}-{i}', i + 1
+    criados = []
+    for dest in [d for d, _ in trocas] + [Path(p) for p in apagados]:
+        if dest.exists():
+            b = backup / _rel_backup(dest, home, appdata)
+            b.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(dest, b)
+        else:
+            criados.append(str(dest))
+    backup.mkdir(parents=True, exist_ok=True)
+    (backup / 'criados.json').write_text(json.dumps(criados, ensure_ascii=False, indent=2), encoding='utf-8')
+    r['backup'] = str(backup)
+
+    # Tudo pronto numa pasta temporária; só então troca, arquivo por arquivo.
+    stage = Path(tempfile.mkdtemp(prefix='.herdr-atualizar-', dir=home))
+    try:
+        prontos = []
+        for n, (dest, conteudo) in enumerate(trocas):
+            p = stage / str(n)
+            p.write_bytes(conteudo)
+            prontos.append((dest, p))
+        atual = None
+        try:
+            for dest, p in prontos:
+                atual = dest
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(p, dest)
+            for d in apagados:
+                atual = d
+                Path(d).unlink()
+        except OSError:
+            restaurar(backup, home, appdata)
+            raise FalhaTroca(atual, backup)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    podar_backups(home)
+    return r
+
+
 def self_test():
     falhas = []
 
@@ -135,6 +312,8 @@ def self_test():
             assert 'chain: deepseek-dev claude-dev\n' in out, out
             out = cadeia_local('---\nchain: qwen-dev claude-dev\n---\n', None, [], ['qwen'])
             assert 'chain: qwen-dev claude-dev\n' in out, out
+            out = cadeia_local('---\r\nchain: qwen-dev claude-dev\r\n---\r\n', '---\nchain: claude-dev\n---\n', [])
+            assert out == '---\r\nchain: claude-dev\r\n---\r\n', repr(out)
 
         clone, home, appdata = tmp / 'clone com espaço ç', tmp / 'home', tmp / 'appdata'
 
@@ -164,15 +343,179 @@ def self_test():
         for nome, fn in [('decidir', t_decidir), ('cadeia_local', t_cadeia), ('destinos', t_destinos), ('remover', t_remover)]:
             caso(nome, fn)
 
+        # ---- instalar: cada caso com clone, home e appdata próprios
+        def cenario(nome):
+            base = tmp / nome
+            c, h, a = base / 'clone ç', base / 'home', base / 'appdata'
+            arquivos = {'bin/herdr-x': 'x1', 'bin/herdr-y': 'y1', 'herdr-app/layouts/orquestra.json': '{}',
+                        'herdr-core/roles/front.md': '---\nchain: qwen-dev claude-dev\nlabel: Front\n---\nv1\n',
+                        'herdr-app/prefs.json': '{"text": 1}'}
+            for rel, txt in arquivos.items():
+                (c / rel).parent.mkdir(parents=True, exist_ok=True)
+                (c / rel).write_text(txt, encoding='utf-8')
+            return c, h, a
+
+        man_de = lambda a: json.loads((a / 'herdr-core/goat-herdr-instalacao.json').read_text(encoding='utf-8'))
+        bin_ = lambda h, n: h / '.local/bin' / n
+
+        def t_instala_e_grava_manifesto():
+            c, h, a = cenario('manifesto')
+            r = instalar(c, h, a, None, True)
+            m = man_de(a)
+            assert m['clone'] == str(c), m
+            for dest in destinos(c, h, a).values():
+                assert dest.exists(), dest
+                assert str(dest) in m['arquivos'], dest
+            assert m['arquivos'][str(bin_(h, 'herdr-x'))] == sha(bin_(h, 'herdr-x'))
+            assert len(r['trocados']) == 4 and not r['novos'] and not r['apagados'], r
+            r = instalar(c, h, a, None, False)
+            assert not r['trocados'] and r['backup'] is None, 'sem mudança, sem backup'
+
+        def t_atualiza_respeitando_edicao():
+            c, h, a = cenario('edicao')
+            instalar(c, h, a, None, True)
+            bin_(h, 'herdr-x').write_text('editado', encoding='utf-8')
+            (c / 'bin/herdr-x').write_text('x2', encoding='utf-8')
+            (c / 'bin/herdr-y').write_text('y2', encoding='utf-8')
+            r = instalar(c, h, a, None, False)
+            assert bin_(h, 'herdr-x').read_text(encoding='utf-8') == 'editado'
+            assert bin_(h, 'herdr-x.novo').read_text(encoding='utf-8') == 'x2'
+            assert str(bin_(h, 'herdr-x.novo')) in r['novos'], r
+            assert bin_(h, 'herdr-y').read_text(encoding='utf-8') == 'y2', 'não editado é substituído'
+            assert Path(r['backup'], 'home/.local/bin/herdr-y').read_text(encoding='utf-8') == 'y1'
+
+        def t_papel_mantem_cadeia():
+            c, h, a = cenario('papel')
+            (a / 'herdr-core').mkdir(parents=True)
+            (a / 'herdr-core/goat-herdr.json').write_text('{"agentes": ["claude", "deepseek"]}', encoding='utf-8')
+            instalar(c, h, a, None, True)
+            papel = a / 'herdr-core/roles/front.md'
+            assert 'chain: claude-dev\n' in papel.read_text(encoding='utf-8'), 'papel novo filtrado'
+            papel.write_text(papel.read_text(encoding='utf-8').replace('chain: claude-dev', 'chain: deepseek-dev claude-dev'), encoding='utf-8')
+            (c / 'herdr-core/roles/front.md').write_text('---\nchain: qwen-dev claude-dev\nlabel: Front\n---\nv2\n', encoding='utf-8')
+            r = instalar(c, h, a, None, False)
+            txt = papel.read_text(encoding='utf-8')
+            assert 'v2' in txt and 'chain: deepseek-dev claude-dev\n' in txt, txt
+            assert not r['novos'], 'mudar a cadeia não conta como edição'
+
+        def t_apaga_o_que_saiu():
+            c, h, a = cenario('apaga')
+            instalar(c, h, a, None, True)
+            (c / 'bin/herdr-y').unlink()
+            r = instalar(c, h, a, None, False)
+            assert not bin_(h, 'herdr-y').exists()
+            assert str(bin_(h, 'herdr-y')) in r['apagados'], r
+            assert Path(r['backup'], 'home/.local/bin/herdr-y').read_text(encoding='utf-8') == 'y1'
+            assert str(bin_(h, 'herdr-y')) not in man_de(a)['arquivos']
+
+        def t_falha_no_meio_restaura():
+            c, h, a = cenario('falha')
+            instalar(c, h, a, None, True)
+            antes = man_de(a)
+            (c / 'bin/herdr-x').write_text('x2', encoding='utf-8')
+            (c / 'bin/herdr-y').write_text('y2', encoding='utf-8')
+            (c / 'bin/herdr-z').write_text('z', encoding='utf-8')
+            real, n = os.replace, [0]
+
+            def replace_falha(s, d):
+                n[0] += 1
+                if n[0] == 2:
+                    raise PermissionError('arquivo em uso')
+                return real(s, d)
+            os.replace = replace_falha
+            try:
+                instalar(c, h, a, None, False)
+                raise AssertionError('devia lançar FalhaTroca')
+            except FalhaTroca as e:
+                assert e.arquivo and e.backup, vars(e)
+            finally:
+                os.replace = real
+            assert bin_(h, 'herdr-x').read_text(encoding='utf-8') == 'x1'
+            assert bin_(h, 'herdr-y').read_text(encoding='utf-8') == 'y1'
+            assert not bin_(h, 'herdr-z').exists()
+            assert man_de(a) == antes
+
+        def t_shared_so_na_primeira():
+            c, h, a = cenario('shared')
+            s = h / '.config/herdr-app/shared.json'
+            s.parent.mkdir(parents=True)
+            s.write_text('{"orquestracao.prefs": {"text": 2}}', encoding='utf-8')
+            instalar(c, h, a, None, True)
+            assert json.loads(s.read_text(encoding='utf-8'))['orquestracao.prefs'] == {'text': 2}
+            s.write_text('{}', encoding='utf-8')
+            instalar(c, h, a, None, False)
+            assert json.loads(s.read_text(encoding='utf-8')) == {}, 'atualização não toca'
+            c2, h2, a2 = cenario('shared-vazio')
+            instalar(c2, h2, a2, None, True)
+            s2 = h2 / '.config/herdr-app/shared.json'
+            assert json.loads(s2.read_text(encoding='utf-8'))['orquestracao.prefs'] == {'text': 1}
+
+        def t_mantem_5_backups():
+            h = tmp / 'backups'
+            for i in range(1, 8):
+                (h / f'herdr-backup-2026010{i}-0000').mkdir(parents=True)
+            podar_backups(h)
+            assert sorted(p.name for p in h.iterdir()) == [f'herdr-backup-2026010{i}-0000' for i in range(3, 8)]
+
+        for nome, fn in [('instala_e_grava_manifesto', t_instala_e_grava_manifesto),
+                         ('atualiza_respeitando_edicao', t_atualiza_respeitando_edicao),
+                         ('papel_mantem_cadeia', t_papel_mantem_cadeia), ('apaga_o_que_saiu', t_apaga_o_que_saiu),
+                         ('falha_no_meio_restaura', t_falha_no_meio_restaura),
+                         ('shared_so_na_primeira', t_shared_so_na_primeira), ('mantem_5_backups', t_mantem_5_backups)]:
+            caso(nome, fn)
+
     for f in falhas:
         print('FALHOU', f)
     print('self-test ok' if not falhas else 'self-test FALHOU')
     return 0 if not falhas else 1
 
 
+HOME = Path.home()
+APPDATA = Path(os.environ.get('APPDATA') or HOME / 'AppData/Roaming')
+
+
+def mostrar(r):
+    print(f"   {len(r['trocados'])} arquivo(s) atualizado(s), {len(r['apagados'])} removido(s).")
+    if r['novos']:
+        print('   Você tinha mudado estes arquivos, então ficaram como estavam. A versão nova está ao lado:')
+        for n in r['novos']:
+            print(f'     {n}')
+    if r['mantidos']:
+        print('   Saíram do Goat Herdr, mas ficaram porque você tinha mudado:')
+        for n in r['mantidos']:
+            print(f'     {n}')
+    if r['backup']:
+        print(f"   Backup do que mudou: {r['backup']}")
+
+
+def sync_modelos(home=HOME):
+    """Os templates gerados acompanham o modelo base (herdr-models sync)."""
+    script = Path(home) / '.local/bin/herdr-models'
+    if script.exists():
+        subprocess.run([sys.executable, str(script), 'sync'], capture_output=True)
+
+
+def cli_instalar(clone):
+    clone = Path(clone).resolve()
+    if not (clone / 'bin/herdr-atualizar').exists():
+        print(f'{clone} não é um clone do goat-herdr.')
+        return 2
+    primeira = ler_manifesto(APPDATA) is None
+    try:
+        r = instalar(clone, HOME, APPDATA, None, primeira)
+    except FalhaTroca as e:
+        print(f'Parei: {e}. Feche o que estiver usando esse arquivo e rode de novo.')
+        return 1
+    sync_modelos()
+    mostrar(r)
+    return 0
+
+
 def main(argv):
     if argv[:1] == ['--self-test']:
         return self_test()
+    if argv[:1] == ['--instalar'] and len(argv) == 2:
+        return cli_instalar(argv[1])
     print(__doc__.strip())
     return 2
 
