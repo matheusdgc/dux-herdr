@@ -15,7 +15,7 @@ import { screenLines, phases, roleLabel, ctoKey } from "./team.js";
 const CHROME = "mods/workspace-chrome";
 const GAP = 120, VGAP = 44, NOTE_W = 260, NOTE_H = 170, DOT = 22, BAR = 52;
 const ZOOM_MAX = 1.25;   // the fit stays readable: below prefs().zoomMin the canvas scrolls instead
-const STATE = { blocked: "esperando você", working: "trabalhando", done: "entregou", idle: "parado", old: "relatório antigo", none: "sem relatório", gone: "encerrado", ctoIdle: "parado: veja a resposta" };
+const STATE = { blocked: "esperando você", working: "trabalhando", done: "entregou", idle: "parado", old: "relatório antigo", none: "sem relatório", gone: "sem CTO aberto", ctoIdle: "parado: veja a resposta" };
 
 function ago(ms) {
   const m = Math.floor((Date.now() - ms) / 60000);
@@ -27,7 +27,7 @@ function ago(ms) {
 
 const word = (s) => (s === "error" ? "blocked" : s);
 const good = (v) => /^(APROVADO|SEM BLOQUEIO)/i.test(v ?? "");
-const bad = (v) => /REPROVAD|BLOQUEI|FALHOU|N[ÃA]O APROVADO|NEGAD/i.test(v ?? "");   // same rule as the panel
+const bad = (v) => !good(v) && /REPROVAD|BLOQUEI|FALHOU|N[ÃA]O APROVADO|NEGAD/i.test(v ?? "");   // same rule as the panel
 
 // The run's live terminals: roles by name (<run>-<role>-<agent>), the CTO by its herdr.run label
 // (herdr-role sets it), else the address saved in cto.json, else the parent of a live role.
@@ -46,8 +46,24 @@ function liveOf(all, r) {
   return { roles, cto: cto ? { address: cto.address, name: cto.name, status: word(cto.status) } : null };
 }
 
+// Same rule as the panel: Claude Code asks some things (trust this folder, MCP servers) before its
+// first turn, while the terminal has no status; 20 s after it opened, that agent waits for the person.
+const STUCK = new Set();
+const unstarted = (t) => t.state === "live" && !t.status && !t.turn && !!t.template;
+async function pollStuck() {
+  for (const t of terminals().filter(unstarted)) {
+    if (STUCK.has(t.address)) continue;
+    try {
+      const d = JSON.parse((await hc(["get", "--json", t.address])).stdout || "{}");
+      if (d.created_ms && Date.now() - d.created_ms > 20000) STUCK.add(t.address);
+    } catch { /* gone between listing and reading */ }
+  }
+  for (const a of [...STUCK]) if (!terminals().some((t) => t.address === a && unstarted(t))) STUCK.delete(a);
+}
+const isBlocked = (t) => t.status === "blocked" || t.status === "error" || STUCK.has(t.address);
+
 function roleState(info, live) {
-  if (live) return live.status === "blocked" ? "blocked" : live.status === "working" ? "working" : info?.fresh ? "done" : "idle";
+  if (live) return isBlocked(live) ? "blocked" : live.status === "working" ? "working" : info?.fresh ? "done" : "idle";
   if (!info) return null;
   return info.report && info.fresh ? "done" : info.report ? "old" : "none";
 }
@@ -74,6 +90,7 @@ export default class OrquestracaoCanvas extends View {
     this.refresh(cx);
     cx.timer.every(5000, (cx) => { if (win()?.visible !== false) this.refresh(cx); });
     cx.timer.every(2500, (cx) => { if (win()?.visible !== false) this.readScreens(cx); });
+    cx.timer.every(3000, (cx) => cx.spawn(async (cx) => { const n = STUCK.size; await pollStuck(); if (STUCK.size !== n) cx.notify(); }));
   }
 
   refresh(cx) {
@@ -84,7 +101,9 @@ export default class OrquestracaoCanvas extends View {
         const folders = new Set(spaces().map((s) => s.folder).filter(Boolean));
         for (const t of terminals()) if (t.state === "live" && t.cwd) folders.add(t.cwd);
         const r = await exec("python", [`${home()}/.local/bin/herdr-runs`, ...folders], { timeout: 20000 });
-        this.runs = JSON.parse(r.stdout || "[]");
+        // No output is an error to show, not "no runs": herdr-runs always prints a list.
+        if (!r.stdout) throw new Error((r.stderr || `herdr-runs sem saída (código ${r.code ?? r.exit_code})`).trim().split("\n").pop());
+        this.runs = JSON.parse(r.stdout);
         this.error = null;
       } catch (e) { this.error = String(e?.message ?? e); }
       this.busy = false;
@@ -375,7 +394,8 @@ export default class OrquestracaoCanvas extends View {
     // The most urgent state inside, in color and in words: "espera você" or the working spinner.
     const urgency = (lives) => {
       const sts = lives.flatMap((l) => [l.cto?.status, ...Object.values(l.roles).map((x) => x.status)]);
-      return sts.includes("blocked") ? "blocked" : sts.includes("working") ? "working" : null;
+      const stuck = lives.some((l) => [l.cto, ...Object.values(l.roles)].some((x) => x && STUCK.has(x.address)));
+      return sts.includes("blocked") || stuck ? "blocked" : sts.includes("working") ? "working" : null;
     };
     const mark = (lives) => {
       const u = urgency(lives);
@@ -397,8 +417,8 @@ export default class OrquestracaoCanvas extends View {
         `CTO ${g.key}, ${g.runs.length} run(s)`, g.live)))
       .children(group ? [div().px(4).flex_none().text_size(12).text_color(t.muted).child("›")] : [])
       .children((group?.runs ?? []).slice(0, 8).map((x, i) => named(chip(`chip-${x.dir}`, x.dir === r?.dir, pick(x),
-        [div().child(projects.size > 1 ? `${x.run} · ${x.folder.split(/[\\/]/).filter(Boolean).pop()}` : x.run), ...mark([group.live[i]])]),
-        `Run ${x.run}`, [group.live[i]])));
+        [div().max_w(260).truncate().child(x.objetivo ?? (projects.size > 1 ? `${x.run} · ${x.folder.split(/[\\/]/).filter(Boolean).pop()}` : x.run)), ...mark([group.live[i]])]),
+        `${x.objetivo ? `${x.objetivo}. ` : ""}Run ${x.run} · ${x.folder.split(/[\\/]/).filter(Boolean).pop()}`, [group.live[i]])));
   }
 
   zoomAt(f, point) {
@@ -443,14 +463,14 @@ export default class OrquestracaoCanvas extends View {
     const live = liveOf(all, r);
     const states = {};
     for (const c of geo.cols) for (const k of c.roles) states[k] = roleState(geo.byRole[k], live.roles[k]);
-    const ctoState = live.cto ? (live.cto.status === "blocked" ? "blocked" : live.cto.status === "working" ? "working" : "ctoIdle") : "gone";
+    const ctoState = live.cto ? (isBlocked(live.cto) ? "blocked" : live.cto.status === "working" ? "working" : "ctoIdle") : "gone";
     const cards = [];
     const P = geo.pos.cto;
     cards.push(this.card(t, p, size, {
       id: "cto", key: "cto", run: r, x: P.x, y: P.y, title: live.cto?.name ?? r.cto?.name ?? "CTO", agent: "claude", accent: true, state: ctoState,
       model: modelOf("claude", { screen: live.cto && this.screens[live.cto.address], defaults: r.models }),
       sub: `CTO · ${STATE[ctoState] ?? ctoState} · ${r.folder.split(/[\\/]/).filter(Boolean).pop()} · ${ago(r.mtime * 1000)}`,
-      lines: live.cto ? this.screens[live.cto.address] : ["O CTO desta orquestração já foi encerrado."],
+      lines: live.cto ? this.screens[live.cto.address] : ["O terminal do CTO desta orquestração foi fechado."],
       onClick: () => live.cto && run("agent.focus", { terminal: live.cto.address }),
     }));
     for (const c of geo.cols) for (const k of c.roles) {

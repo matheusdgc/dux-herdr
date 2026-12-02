@@ -100,9 +100,69 @@ def role_names(d):
     names = set()
     for f in d.glob('*.md'):
         n = f.name[:-len('.task.md')] if f.name.endswith('.task.md') else f.stem
-        if ROLE_NAME.match(n) and n != 'decisoes':
+        if ROLE_NAME.match(n) and n not in ('decisoes', 'tarefa', 'objetivo'):
             names.add(n)
     return sorted(names, key=lambda n: (ROLES.index(n) if n in ROLES else len(ROLES), n))
+
+
+PREFIXO = re.compile(r'^(?:Objetivo|Tarefa|[A-ZÀ-Ú][\w/-]{0,11})\s*:\s+')   # "Front: ", "DevOps: ", "Objetivo: "
+
+
+def _frase(texto):
+    """A primeira linha que diz o que se faz, sem markdown, sem o "Papel:" do começo e sem as
+    linhas que falam com o agente ("Você ..."), até o fim da primeira frase (máx. 140 caracteres)."""
+    for linha in texto.splitlines():
+        linha = re.sub(r'[*`]+', '', linha.strip().lstrip('#').strip())
+        if not linha or linha.startswith('Você '):
+            continue
+        linha = PREFIXO.sub('', linha, count=1)
+        linha = re.split(r'(?<=[^.])\.(\s|$)', linha, maxsplit=1)[0].rstrip('.: ')
+        if linha:
+            linha = linha[0].upper() + linha[1:]
+            return linha if len(linha) <= 140 else linha[:139].rstrip() + '…'
+    return None
+
+
+def _ler(f):
+    try:
+        return f.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return ''
+
+
+def objetivo(d, folder):
+    """A frase da tarefa do run, para o painel: objetivo.md (o CTO escreve ao criar o run); sem ele,
+    a primeira frase da seção "## Tarefa" do primeiro papel delegado, ou a de tarefa*.md."""
+    if (d / 'objetivo.md').exists():
+        return _frase(_ler(d / 'objetivo.md'))
+    tasks = sorted(d.glob('*.task.md'), key=lambda f: f.stat().st_mtime)
+    for f in tasks:
+        m = re.search(r'^## Tarefa[^\n]*\n(.*?)(?=^## |\Z)', _ler(f), re.M | re.S)
+        frase = _frase(m.group(1)) if m else None
+        ref = re.search(r'tarefa em `?(\.herdr/runs/[^\s`]+?\.md)', m.group(1) if m else '')
+        if ref:   # "Leia e execute a tarefa em .herdr/runs/<run>/tarefa-x.md": a frase está lá
+            frase = _frase(_ler(Path(folder) / ref.group(1))) or frase
+        if frase:
+            return frase
+    for f in sorted(d.glob('tarefa*.md')):
+        if _frase(_ler(f)):
+            return _frase(_ler(f))
+    return None
+
+
+def etapas(d):
+    """As fases que o CTO planejou, da linha "Etapas: Design, Construção, Revisão" do objetivo.md."""
+    m = re.search(r'^Etapas:\s*(.+?)\s*$', _ler(d / 'objetivo.md'), re.M)
+    return [x.strip() for x in m.group(1).split(',') if x.strip()] if m else None
+
+
+def agrupar(runs):
+    """Runs da mesma tarefa: na mesma pasta, um nome começa pelo outro (webchat, webchat-deploy).
+    O grupo é o nome mais curto."""
+    for r in runs:
+        irmaos = [x['run'] for x in runs if x['folder'] == r['folder']
+                  and (x['run'].startswith(r['run']) or r['run'].startswith(x['run']))]
+        r['grupo'] = min(irmaos, key=len)
 
 
 def role_meta(role, project):
@@ -176,7 +236,9 @@ def scan(folders, limit=8):
             runs.append({'run': d.name, 'folder': str(f), 'dir': str(d), 'mtime': mtime, 'roles': roles, 'archived': archived,
                          'project': project, 'team': str(team) if team.exists() else None,
                          'decisions': str(dec) if dec.exists() else None, 'cto': cto, 'models': here,
-                         'decisions_tail': [l for l in dec_text.splitlines() if l.strip()][-6:]})
+                         'decisions_tail': [l for l in dec_text.splitlines() if l.strip()][-6:],
+                         'objetivo': objetivo(d, f), 'etapas': etapas(d)})
+    agrupar(runs)
     runs.sort(key=lambda r: -r['mtime'])
     live = [r for r in runs if not r['archived']]
     return live[:limit] + [r for r in runs if r['archived']][:20]
@@ -237,6 +299,36 @@ def self_test():
         assert mine() == [('velho', True)], mine()
         move_run(moved, False)
         assert (runs / 'velho/qa.md').exists() and mine() == [('velho', False)], mine()
+    # Objetivo de cada run (a frase do painel) e grupo (runs da mesma tarefa, na mesma pasta).
+    with tempfile.TemporaryDirectory() as t:
+        runs = Path(t) / 'proj/.herdr/runs'
+        arq = {
+            'webchat/po.task.md': 'Você é o PO.\n\n## Tarefa (orquestração "webchat")\n\nSpec da **Fase 32**: o chat no site. Você não escreve código.\n\n## Entrega\nx\n',
+            'webchat/po.md': 'ok',
+            'webchat-deploy/devops.md': 'ok',
+            'webchat-deploy/tarefa.md': '# DevOps: publicar a `Fase 32`\n\nDetalhes.\n',
+            'react-ro/front.task.md': '## Tarefa (orquestração "react-ro")\n\nLeia e execute a tarefa em .herdr/runs/react-router/tarefa-front.md. Avise o CTO.\n',
+            'react-router/tarefa-front.md': '# Front: React Router 7\n',
+            'react-router/front.md': 'ok',
+            'outro/objetivo.md': '\nPágina de suporte do site.\nEtapas: Design, Construção, Revisão\n',
+            'outro/uiux.md': 'ok',
+            'conteudo/copy.task.md': '## Tarefa\n\nVocê faz o CONTEÚDO desta vez, não QA.\nObjetivo: revise o texto da página de preços.\n',
+        }
+        for rel, txt in arq.items():
+            (runs / rel).parent.mkdir(parents=True, exist_ok=True)
+            (runs / rel).write_text(txt, encoding='utf-8')
+        got = {r['run']: r for r in scan([Path(t) / 'proj'], limit=None) if r['folder'].startswith(t)}
+        assert got['webchat']['objetivo'] == 'Spec da Fase 32: o chat no site', got['webchat']['objetivo']
+        assert got['webchat-deploy']['objetivo'] == 'Publicar a Fase 32', got['webchat-deploy']['objetivo']
+        assert [x['role'] for x in got['webchat-deploy']['roles']] == ['devops'], 'tarefa.md não é papel'
+        assert got['react-ro']['objetivo'] == 'React Router 7', got['react-ro']['objetivo']
+        assert got['outro']['objetivo'] == 'Página de suporte do site', got['outro']['objetivo']
+        assert got['outro']['etapas'] == ['Design', 'Construção', 'Revisão'], got['outro']['etapas']
+        assert got['webchat']['etapas'] is None
+        assert got['conteudo']['objetivo'] == 'Revise o texto da página de preços', got['conteudo']['objetivo']
+        grupos = {n: r['grupo'] for n, r in got.items()}
+        assert grupos == {'webchat': 'webchat', 'webchat-deploy': 'webchat', 'react-ro': 'react-ro',
+                          'react-router': 'react-ro', 'outro': 'outro', 'conteudo': 'conteudo'}, grupos
     print('self-test ok')
 
 
