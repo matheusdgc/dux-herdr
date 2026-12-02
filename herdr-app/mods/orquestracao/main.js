@@ -443,7 +443,8 @@ export default class Orquestracao extends View {
   visibleRuns(p, all) {
     const groups = new Map();
     for (const r of this.runs.filter((r) => !r.archived)) {
-      const key = `${r.folder}|${r.grupo ?? r.run}`;
+      // Same task: same project (its folder or a worktree of it) and the same herdr-runs "grupo".
+      const key = `${(r.project ?? r.folder).toLowerCase().replaceAll("\\", "/")}|${r.grupo ?? r.run}`;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(r);
     }

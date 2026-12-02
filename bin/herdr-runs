@@ -157,10 +157,11 @@ def etapas(d):
 
 
 def agrupar(runs):
-    """Runs da mesma tarefa: na mesma pasta, um nome começa pelo outro (login, login-deploy).
-    O grupo é o nome mais curto."""
+    """Runs da mesma tarefa: no mesmo projeto (a pasta principal ou um worktree dela), um nome começa
+    pelo outro (login, login-deploy, login3). O grupo é o nome mais curto."""
+    proj = lambda r: os.path.normcase(os.path.normpath(r['project']))
     for r in runs:
-        irmaos = [x['run'] for x in runs if x['folder'] == r['folder']
+        irmaos = [x['run'] for x in runs if proj(x) == proj(r)
                   and (x['run'].startswith(r['run']) or r['run'].startswith(x['run']))]
         r['grupo'] = min(irmaos, key=len)
 
@@ -317,7 +318,17 @@ def self_test():
         for rel, txt in arq.items():
             (runs / rel).parent.mkdir(parents=True, exist_ok=True)
             (runs / rel).write_text(txt, encoding='utf-8')
-        got = {r['run']: r for r in scan([Path(t) / 'proj'], limit=None) if r['folder'].startswith(t)}
+        # A continuation in another worktree of the same project: login3 in wt-lint goes with login.
+        wt = Path(t) / 'wt-lint'
+        (wt / '.herdr/runs/login3').mkdir(parents=True)
+        (wt / '.git').write_text(f'gitdir: {(Path(t) / "proj").as_posix()}/.git/worktrees/wt-lint\n', encoding='utf-8')
+        (wt / '.herdr/runs/login3/front.md').write_text('ok', encoding='utf-8')
+        # Another project with a run whose name starts alike stays apart.
+        (Path(t) / 'outroproj/.herdr/runs/login9').mkdir(parents=True)
+        (Path(t) / 'outroproj/.herdr/runs/login9/front.md').write_text('ok', encoding='utf-8')
+        got = {r['run']: r for r in scan([Path(t) / 'proj', wt, Path(t) / 'outroproj'], limit=None) if r['folder'].startswith(t)}
+        assert got['login3']['grupo'] == 'login' and got['login9']['grupo'] == 'login9', (got['login3']['grupo'], got['login9']['grupo'])
+        del got['login3'], got['login9']
         assert got['login']['objetivo'] == 'Spec do login: dois fatores no app', got['login']['objetivo']
         assert got['login-deploy']['objetivo'] == 'Publicar o login', got['login-deploy']['objetivo']
         assert [x['role'] for x in got['login-deploy']['roles']] == ['devops'], 'tarefa.md não é papel'

@@ -105,13 +105,18 @@ herdr-models remove qwen
 
 O painel do Goat Herdr fica no lado direito da janela, com o título **Goat Herdr**.
 
-- **Resumo no topo:** o título do painel diz o estado do time, como "2 esperando você · 1 trabalhando" (em vermelho quando alguém espera) ou "Time parado".
+- **Resumo no topo:** o título do painel diz o estado do time, como "2 esperando você · 1 trabalhando" (em vermelho quando alguém espera) ou "Ninguém trabalhando agora".
 - **Teclado:** clique no painel e use ↑/↓ (ou j/k) para andar entre quem espera, CTOs, runs e papéis; Enter abre e Esc sai do painel.
 - **Esperando você:** logo abaixo, cada CTO ou papel parado esperando você aparece com a pergunta, as opções, o projeto e há quanto tempo espera. Um clique leva ao agente, e a resposta é sempre dada lá.
 - **Árvore por CTO:** cada CTO, com os seus runs e, dentro de cada run, os papéis por fase. Quem espera você vem primeiro. O cabeçalho do CTO mostra o estado, o projeto e se a entrevista ainda não gravou o time, e tem botões para abrir o time e ir até o CTO.
 - **Papéis:** cada linha mostra o estado (trabalhando, esperando você, entregou, relatório antigo), "refeito N×" e o veredito inteiro: em vermelho quando reprova ou bloqueia, em verde quando aprova. A tag do modelo só aparece quando o papel usa outro modelo que não o do CTO (Gemini, DeepSeek, Qwen...); em runs antigos, ela mostra o modelo provável, apagado e com "?". Com a prévia ligada, aparecem as últimas linhas da tela de quem trabalha, sem os avisos e réguas da interface do agente.
-- **Estado do run:** "precisa de você", "em andamento", "reprovado na revisão" (QA ou segurança reprovaram), "aprovado" ou "parado".
-- **Arquivar:** um run terminado sai da lista com **Arquivar este run**. A pasta vai para `.herdr/runs/_arquivo` e nada é apagado. A seção **Arquivados**, no fim do painel, restaura.
+- **Cada tarefa num card:**
+  - **Título:** a frase do que a tarefa entrega. O CTO a escreve em `.herdr/runs/<run>/objetivo.md`, junto com as etapas planejadas (`Etapas: Design, Construção, Revisão`). Em runs antigos, a frase vem da tarefa do primeiro papel.
+  - **Onde está:** "Etapa 2 de 3: Construção (Front) · depois: Revisão"; "Parou em Construção" quando ninguém trabalha.
+  - **Mesma tarefa junta:** runs do mesmo projeto com nomes que começam igual (`login`, `login2`), mesmo em outro worktree, viram um card só. Os anteriores ficam em "Antes, nesta tarefa".
+  - **Terminados:** um card sem ninguém trabalhando e parado há mais de 30 min desce para **Terminados**, recolhido.
+- **Estado do run:** "precisa de você", "em andamento", "reprovado na revisão" (QA ou segurança reprovaram), "aprovado", "entregue" ou "parado". Um agente parado num aviso do Claude Code antes de começar (confiar na pasta, MCP) conta como "esperando você".
+- **Arquivar:** uma tarefa terminada sai da lista com **Arquivar esta tarefa**. A pasta vai para `.herdr/runs/_arquivo` e nada é apagado. A seção **Arquivados**, no fim do painel, restaura.
 - **Botões do topo:** novo CTO, abrir o canvas, canvas ao lado (dividir a tela), atualizar, exibir (preferências e telas) e recolher o painel. São ícones, e o nome aparece ao parar o mouse em cima; em **Exibir → Botões**, escolha **Texto** para ver os nomes escritos. Para trazer o painel de volta, use o bode no começo da barra de abas (ao lado do skillshare), que mostra "N esperando". A barra ocupa a largura toda da janela, o + de nova aba vem logo depois da última aba, e ela termina nos botões de minimizar, maximizar e fechar; o painel e o skillshare abrem abaixo dela. Nos layouts sem o painel, o bode leva direto a quem espera você, ou abre o painel por cima.
 - **Limites dos modelos:** na barra lateral, logo acima de Settings, cada agente e modelo com o limite mais apertado. Em **Exibir → Estilo dos limites**:
   - **Simplificada:** uma linha por modelo, com o número que importa ("58%", "esgotado", "ok").
@@ -119,7 +124,12 @@ O painel do Goat Herdr fica no lado direito da janela, com o título **Goat Herd
   - **Completa:** plano, consumo de hoje e dos últimos 7 dias, todas as barras, saldo e avisos.
 
   Com a barra lateral recolhida, cada modelo vira um ponto colorido. Num layout sem esse bloco, os limites aparecem no fim do painel. Veja [Consumo dos modelos](#consumo-dos-modelos).
-- **Canvas:** cada run vira um diagrama de fluxo, com o CTO à esquerda e os papéis por fase; num espaço mais alto que largo, o fluxo corre de cima para baixo. Os runs ficam agrupados por CTO, e cada chip diz em palavras quando alguém espera você. Quando parte do fluxo fica fora da tela, aparece **Ver o fluxo inteiro**. Dividido, o pane se chama "Canvas do time". Dá para arrastar os cards; a posição fica salva por run. Os ícones da barra fazem zoom, ajustam à tela, voltam ao arranjo automático, dividem a tela e abrem o Exibir. O canvas abre em janela, em tela dividida ou numa aba da área principal.
+- **Canvas:** cada tarefa vira um diagrama de fluxo, com o CTO à esquerda e os papéis por fase; num espaço mais alto que largo, o fluxo corre de cima para baixo.
+  - **Barra de cima:** um menu curto troca de CTO (com um ponto vermelho quando alguém de outro CTO espera você), e as tarefas desse CTO aparecem pela frase.
+  - **Cabeçalho:** a frase da tarefa, onde ela está e o estado, como no painel.
+  - **Etapas que faltam:** as etapas planejadas pelo CTO que ainda não começaram aparecem como cards pontilhados no fim do fluxo.
+  - **Antes, nesta tarefa:** um card à esquerda do CTO lista os runs anteriores da mesma tarefa; um clique abre o run ali, e **Voltar ao atual** volta.
+  - **Arrastar e rolar:** rolar sobre a barra de cima ou sobre um relatório aberto não mexe no fluxo, e o fluxo nunca sai todo da tela. Quando parte dele fica fora, aparece **Ver o fluxo inteiro**. Dividido, o pane se chama "Canvas do time". Dá para arrastar os cards; a posição fica salva por run. Os ícones da barra fazem zoom, ajustam à tela, voltam ao arranjo automático, dividem a tela e abrem o Exibir. O canvas abre em janela, em tela dividida ou numa aba da área principal.
 - **Exibir:** primeiro **Telas**, com a opção em uso marcada; depois botões em ícone ou texto, tamanho do texto e do card, densidade, o que aparece (prévia, modelo, vereditos, decisões), papéis visíveis, ordem dos runs, agrupar por CTO, onde o canvas abre, e cores de estado. **Padrão** pede uma confirmação antes de apagar as suas escolhas. As preferências valem no painel e no canvas.
 
 ## Consumo dos modelos

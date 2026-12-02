@@ -10,10 +10,10 @@ import { v_flex, h_flex, TextView } from "gpui-base";
 import { exec, hc, home, spaces, terminals, run, theme, settings, readTextFile, checking, openOverlay, closeOverlay, props, window as win } from "herdr";
 import { modelOf, modelTag } from "./model.js";
 import { prefs, stateColors, splitArgs, splitCanvas, orderRuns } from "./prefs.js";
-import { screenLines, phases, roleLabel, ctoKey } from "./team.js";
+import { screenLines, phases, roleLabel, ctoKey, PHASE_ORDER } from "./team.js";
 
 const CHROME = "mods/workspace-chrome";
-const GAP = 120, VGAP = 44, NOTE_W = 260, NOTE_H = 170, DOT = 22, BAR = 52;
+const GAP = 120, VGAP = 44, NOTE_W = 260, NOTE_H = 170, DOT = 22, TOOL = 52, HEAD = 46, BAR = TOOL + HEAD;   // BAR: the toolbar plus the run headline
 const ZOOM_MAX = 1.25;   // the fit stays readable: below prefs().zoomMin the canvas scrolls instead
 const STATE = { blocked: "esperando você", working: "trabalhando", done: "entregou", idle: "parado", old: "relatório antigo", none: "sem relatório", gone: "sem CTO aberto", ctoIdle: "parado: veja a resposta" };
 
@@ -68,6 +68,42 @@ function roleState(info, live) {
   return info.report && info.fresh ? "done" : info.report ? "old" : "none";
 }
 
+// The run's state in a few words, like the panel's card: [key, label].
+function runHead(r, states) {
+  const s = Object.values(states).filter(Boolean);
+  const verdicts = r.roles.map((x) => x.verdict).filter(Boolean);
+  return s.includes("blocked") ? ["blocked", "precisa de você"]
+    : s.includes("working") ? ["working", "em andamento"]
+    : verdicts.some(bad) ? ["blocked", "reprovado na revisão"]
+    : verdicts.length ? ["done", "aprovado"]
+    : s.length && s.every((x) => x === "done") ? ["done", "entregue"]
+    : ["idle", "parado"];
+}
+
+// Where the run is, as in the panel: "Etapa 2 de 3: Construção (Front) · depois: Revisão".
+function progressLine(r, cols, states) {
+  const real = cols.filter((c) => !c.ghost);
+  const busy = (c) => c.roles.filter((k) => states[k] === "working" || states[k] === "blocked");
+  const now = real.find((c) => busy(c).length) ?? real.find((c) => c.roles.some((k) => states[k] !== "done"));
+  const plan = r.etapas?.length ? r.etapas : real.map((c) => c.phase);
+  if (!now) {
+    const last = real.at(-1)?.phase, next = plan[plan.indexOf(last) + 1];
+    return next ? `${last} entregue · depois: ${next}` : "Todas as etapas entregues";
+  }
+  const i = plan.indexOf(now.phase);
+  const who = busy(now).map((k) => roleLabel(r.roles.find((x) => x.role === k) ?? { role: k })).join(", ");
+  const at = r.etapas?.length && i >= 0 ? `Etapa ${i + 1} de ${plan.length}: ${now.phase}` : now.phase;
+  return (who ? (r.etapas?.length && i >= 0 ? at : `Agora: ${at}`) : `Parou em ${at}`)
+    + (who ? ` (${who})` : "") + (i >= 0 && plan[i + 1] ? ` · depois: ${plan[i + 1]}` : "");
+}
+
+// The most urgent state among live terminals: "blocked", "working" or null.
+function urgency(lives) {
+  const sts = lives.flatMap((l) => [l.cto?.status, ...Object.values(l.roles).map((x) => x.status)]);
+  const stuck = lives.some((l) => [l.cto, ...Object.values(l.roles)].some((x) => x && STUCK.has(x.address)));
+  return sts.includes("blocked") || stuck ? "blocked" : sts.includes("working") ? "working" : null;
+}
+
 // Card size in world units from the preferences: compact keeps title, state and model only.
 function cardSize(p) {
   const k = p.text;
@@ -111,11 +147,31 @@ export default class OrquestracaoCanvas extends View {
     });
   }
 
+  // One flow per task: runs in the same folder whose names start alike (herdr-runs "grupo") show as
+  // the newest, with the older ones in an "Antes, nesta tarefa" card on its left.
   visibleRuns() {
     const p = prefs(), all = terminals();
-    const active = (r) => Object.values(liveOf(all, r).roles).some((x) => x.status === "working" || x.status === "blocked");
-    const runs = orderRuns(this.runs.filter((r) => !r.archived), active, p);
+    const groups = new Map();
+    for (const r of this.runs.filter((r) => !r.archived)) {
+      // Same task: same project (its folder or a worktree of it) and the same herdr-runs "grupo".
+      const key = `${(r.project ?? r.folder).toLowerCase().replaceAll("\\", "/")}|${r.grupo ?? r.run}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(r);
+    }
+    const cards = [...groups.values()].map((list) => {
+      list.sort((a, b) => b.mtime - a.mtime);
+      const base = list.find((x) => x.run === x.grupo) ?? list[0];
+      return { ...list[0], earlier: list.slice(1), titulo: base.objetivo ?? list[0].objetivo ?? list[0].run };
+    });
+    const active = (r) => [r, ...r.earlier].some((x) => Object.values(liveOf(all, x).roles).some((y) => y.status === "working" || y.status === "blocked"));
+    const runs = orderRuns(cards, active, p);
     return p.activeOnly ? runs.filter(active) : runs;
+  }
+
+  // The state of a run on its own, for the "Antes" card.
+  headOf(x) {
+    const live = liveOf(terminals(), x);
+    return runHead(x, Object.fromEntries(x.roles.map((y) => [y.role, roleState(y, live.roles[y.role])])));
   }
 
   // Cards the person dragged, per run: { key: { dx, dy } } in world units, kept in localStorage.
@@ -159,6 +215,11 @@ export default class OrquestracaoCanvas extends View {
     if (!runs.length) return null;
     const pick = runs.find((r) => r.dir === this.sel);
     if (pick) return pick;
+    // An older run of a task, opened from its "Antes" card: shown alone, with a way back.
+    for (const g of runs) {
+      const e = g.earlier.find((x) => x.dir === this.sel);
+      if (e) return { ...e, earlier: [], titulo: e.objetivo ?? e.run, later: g };
+    }
     // Default: in the chosen CTO (if any), a run with someone working or waiting, else the newest.
     const all = terminals();
     const mine = this.selCto ? runs.filter((r) => ctoKey(r, all) === this.selCto) : [];
@@ -190,6 +251,10 @@ export default class OrquestracaoCanvas extends View {
     const hidden = prefs().hideRoles;
     const byRole = Object.fromEntries(r.roles.filter((x) => !hidden.includes(x.role)).map((x) => [x.role, x]));
     const cols = phases(r.roles, hidden).map(([phase, roles]) => ({ phase, roles: roles.map((x) => x.role) }));
+    // Phases the CTO planned (objetivo.md "Etapas:") that no role started yet: one dashed card each.
+    const rank = (ph) => { const i = PHASE_ORDER.indexOf(ph); return i >= 0 ? i : ph === "Outros" ? 99 : 50; };
+    for (const ph of r.etapas ?? []) if (!cols.some((c) => c.phase === ph)) cols.push({ phase: ph, roles: [`ghost:${ph}`], ghost: true });
+    cols.sort((a, b) => rank(a.phase) - rank(b.phase));
     const tallest = Math.max(1, ...cols.map((c) => c.roles.length));
     const colH = (n) => n * H + (n - 1) * VGAP;
     const maxH = colH(tallest);
@@ -219,12 +284,25 @@ export default class OrquestracaoCanvas extends View {
       });
       vpos.note = { x: vpos.cto.x + W + HG, y: 0 };
       for (const [key, o] of Object.entries(moved)) if (vpos[key]) vpos[key] = { x: vpos[key].x + o.dx, y: vpos[key].y + o.dy };
-      return { cols, pos: vpos, edges, byRole, vertical: true,
-        width: Math.max(maxW, vpos.note.x + NOTE_W), height: Math.max((cols.length + 1) * (H + VG) - VG, NOTE_H) };
+      return this.withEarlier(r, { cols, pos: vpos, edges, byRole, vertical: true,
+        width: Math.max(maxW, vpos.note.x + NOTE_W), height: Math.max((cols.length + 1) * (H + VG) - VG, NOTE_H) }, W, H, moved);
     }
     const width = (cols.length + 1) * (W + GAP) - GAP;
     const height = Math.max(maxH, pos.note.y + NOTE_H);
-    return { cols, pos, edges, width, height, byRole };
+    return this.withEarlier(r, { cols, pos, edges, width, height, byRole }, W, H, moved);
+  }
+
+  // The older runs of the task: one card before the CTO (left, or above in the vertical layout).
+  withEarlier(r, geo, W, H, moved) {
+    if (!r.earlier?.length) return geo;
+    const dx = geo.vertical ? 0 : W + GAP, dy = geo.vertical ? H + 70 : 0;
+    for (const key of Object.keys(geo.pos)) geo.pos[key] = { x: geo.pos[key].x + dx, y: geo.pos[key].y + dy };
+    geo.pos.earlier = geo.vertical ? { x: geo.pos.cto.x, y: 0 } : { x: 0, y: geo.pos.cto.y };
+    if (moved.earlier) geo.pos.earlier = { x: geo.pos.earlier.x + moved.earlier.dx, y: geo.pos.earlier.y + moved.earlier.dy };
+    geo.edges.unshift(["earlier", "cto"]);
+    geo.width += dx;
+    geo.height += dy;
+    return geo;
   }
 
   saved(r) {
@@ -379,7 +457,7 @@ export default class OrquestracaoCanvas extends View {
       .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
       .tooltip(label).accessibility_label(label).on_click((e, cx) => { fn(e, cx); cx.notify(); })
       .child(text ? div().text_size(12).child(label.split(":")[0]) : svg(`mods/orquestracao/icons/${icon}.svg`).size(15).text_color(t.muted));
-    return h_flex().h(BAR).px(12).gap(6).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+    return h_flex().h(TOOL).px(12).gap(6).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .child(this.runPicker(t, r))
       .child(btn("zoom-out", "zoom-out", "Diminuir o zoom", () => { this.zoomAt(1 / 1.2); this.remember(r); }))
       .child(div().w(40).text_center().text_size(11).text_color(t.muted).child(`${Math.round(this.zoom * 100)}%`))
@@ -391,42 +469,97 @@ export default class OrquestracaoCanvas extends View {
       .child(btn("prefs", "sliders", "Exibir: preferências e telas", () => openOverlay({ mod: "orquestracao", props: { role: "prefs" }, kind: "dialog", width: 440, height: 720 })));
   }
 
-  // The canvas is grouped by CTO: the CTO chips, then the runs of the CTO shown.
+  // The state inside, in color and in words: "espera você" or the working spinner.
+  mark(t, lives) {
+    const u = urgency(lives), c = stateColors(t, prefs());
+    if (u === "blocked") return [div().w(6).h(6).rounded(3).flex_none().bg(c.blocked), div().text_color(c.blocked).child("espera você")];
+    if (u === "working") return [svg(`${CHROME}/spinner.svg`).size(11).flex_none().text_color(c.working)];
+    return [];
+  }
+
+  // Two levels: a short CTO menu, then the tasks of that CTO, each by its sentence.
   runPicker(t, r) {
     const all = terminals(), c = stateColors(t, prefs());
     const groups = this.groups();
-    const shown = r ? ctoKey(r, all) : null;
-    const chip = (id, on, onClick, kids) => h_flex().id(id).px(9).py(3).gap(6).rounded(12).flex_none().items_center().cursor_pointer().text_size(12)
-      .border(1).border_color(on ? t.input ?? t.border : t.border).bg(on ? t.selected : t.surface)
-      .text_color(on ? t.foreground : t.muted).hover((s) => s.text_color(t.foreground)).on_click(onClick).children(kids);
-    // The most urgent state inside, in color and in words: "espera você" or the working spinner.
-    const urgency = (lives) => {
-      const sts = lives.flatMap((l) => [l.cto?.status, ...Object.values(l.roles).map((x) => x.status)]);
-      const stuck = lives.some((l) => [l.cto, ...Object.values(l.roles)].some((x) => x && STUCK.has(x.address)));
-      return sts.includes("blocked") || stuck ? "blocked" : sts.includes("working") ? "working" : null;
-    };
-    const mark = (lives) => {
-      const u = urgency(lives);
-      if (u === "blocked") return [div().w(6).h(6).rounded(3).flex_none().bg(c.blocked), div().text_color(c.blocked).child("espera você")];
-      if (u === "working") return [svg(`${CHROME}/spinner.svg`).size(11).flex_none().text_color(c.working)];
-      return [];
-    };
-    const named = (el, what, lives) => {
-      const u = urgency(lives), label = `${what}${u === "blocked" ? ": alguém espera você" : u === "working" ? ": trabalhando" : ""}`;
-      return el.tooltip(label).accessibility_label(label);
-    };
+    const shown = r ? ctoKey(r.later ?? r, all) : null;
     const group = groups.find((g) => g.key === shown);
-    const projects = new Set((group?.runs ?? []).map((x) => x.folder));
+    const elsewhere = groups.filter((g) => g.key !== shown).flatMap((g) => g.live);
     const pick = (x) => (_e, cx) => { this.remember(r); this.sel = x.dir; this.placed = null; this.doc = null; cx.notify(); };
-    return h_flex().id("runs").flex_1().min_w(0).gap(4).items_center().overflow_x_scroll()
-      .children(groups.map((g) => named(chip(`cto-${g.key}`, g.key === shown, (_e, cx) => {
-        this.remember(r); this.selCto = g.key; this.sel = null; this.placed = null; this.doc = null; cx.notify();
-      }, [div().child(g.key), div().text_color(t.muted).child(`${g.runs.length} run${g.runs.length === 1 ? "" : "s"}`), ...mark(g.live)]),
-        `CTO ${g.key}, ${g.runs.length} run(s)`, g.live)))
-      .children(group ? [div().px(4).flex_none().text_size(12).text_color(t.muted).child("›")] : [])
-      .children((group?.runs ?? []).slice(0, 8).map((x, i) => named(chip(`chip-${x.dir}`, x.dir === r?.dir, pick(x),
-        [div().max_w(260).truncate().child(x.objetivo ?? (projects.size > 1 ? `${x.run} · ${x.folder.split(/[\\/]/).filter(Boolean).pop()}` : x.run)), ...mark([group.live[i]])]),
-        `${x.objetivo ? `${x.objetivo}. ` : ""}Run ${x.run} · ${x.folder.split(/[\\/]/).filter(Boolean).pop()}`, [group.live[i]])));
+    const menuLabel = `CTO ${shown ?? ""}: trocar de CTO${urgency(elsewhere) === "blocked" ? " (outro CTO espera você)" : ""}`;
+    return h_flex().flex_1().min_w(0).gap(6).items_center()
+      .child(h_flex().id("cto-menu").px(9).py(3).gap(6).rounded(8).flex_none().items_center().cursor_pointer().text_size(12)
+        .border(1).border_color(t.border).bg(t.surface).text_color(t.foreground).hover((s) => s.bg(t.hover))
+        .tooltip(menuLabel).accessibility_label(menuLabel)
+        .on_click((_e, cx) => { this.ctoMenu = !this.ctoMenu; cx.notify(); })
+        .child(div().max_w(180).truncate().child(shown ?? "Escolher CTO"))
+        .children(urgency(elsewhere) === "blocked" ? [div().w(6).h(6).rounded(3).flex_none().bg(c.blocked)] : [])
+        .child(svg(`${CHROME}/chevron-down.svg`).size(11).flex_none().text_color(t.muted)))
+      .child(h_flex().id("runs").flex_1().min_w(0).gap(4).items_center().overflow_x_scroll()
+        .children((group?.runs ?? []).slice(0, 8).map((x, i) => {
+          const on = x.dir === (r?.later ?? r)?.dir, what = `${x.titulo}. Run ${x.run} · ${x.folder.split(/[\\/]/).filter(Boolean).pop()}`;
+          return h_flex().id(`chip-${x.dir}`).px(9).py(3).gap(6).rounded(12).flex_none().items_center().cursor_pointer().text_size(12)
+            .border(1).border_color(on ? t.input ?? t.border : t.border).bg(on ? t.selected : t.surface)
+            .text_color(on ? t.foreground : t.muted).hover((s) => s.text_color(t.foreground)).on_click(pick(x))
+            .tooltip(what).accessibility_label(what)
+            .child(div().max_w(240).truncate().child(x.titulo)).children(this.mark(t, [group.live[i]]));
+        })));
+  }
+
+  // The CTO menu: every CTO with its number of tasks and whether someone there waits for the person.
+  ctoMenuView(t, r) {
+    const all = terminals(), shown = r ? ctoKey(r.later ?? r, all) : null;
+    return v_flex().id("cto-list").absolute().left(12).top(TOOL - 4).w(300).py(4).rounded(8).border(1).border_color(t.border)
+      .bg(t.popover ?? t.surface).shadow_lg()
+      .children(this.groups().map((g) => h_flex().id(`cto-${g.key}`).mx(4).px(8).py(5).gap(8).rounded(6).items_center().cursor_pointer()
+        .text_size(12.5).text_color(t.foreground).when(g.key === shown, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { this.remember(r); this.selCto = g.key; this.sel = null; this.placed = null; this.doc = null; this.ctoMenu = false; cx.notify(); })
+        .child(div().flex_1().min_w(0).truncate().child(g.key))
+        .child(div().flex_none().text_size(11.5).text_color(t.muted).child(`${g.runs.length} tarefa${g.runs.length === 1 ? "" : "s"}`))
+        .children(this.mark(t, g.live))));
+  }
+
+  // Under the toolbar: what the task delivers, where it is and its state, as on the panel's card.
+  headline(t, p, r, geo, states) {
+    const c = stateColors(t, p), head = runHead(r, states), folder = r.folder.split(/[\\/]/).filter(Boolean).pop();
+    return h_flex().h(HEAD).px(14).gap(10).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().id("headline-title").truncate().text_size(13.5).font_semibold().text_color(t.foreground)
+          .tooltip(`${r.titulo ?? r.run}\nRun ${r.run} · ${folder} · ${ago(r.mtime * 1000)}`).child(r.titulo ?? r.objetivo ?? r.run))
+        .child(div().truncate().text_size(11.5).text_color(head[0] === "blocked" ? c.blocked : t.muted).child(progressLine(r, geo.cols, states))))
+      .children(r.later ? [div().id("back-to-current").px(8).py(3).rounded(6).flex_none().cursor_pointer().border(1).border_color(t.border)
+        .text_size(12).text_color(t.foreground).hover((s) => s.bg(t.hover)).accessibility_label("Voltar ao run atual desta tarefa")
+        .on_click((_e, cx) => { this.sel = r.later.dir; this.placed = null; this.doc = null; cx.notify(); }).child("Voltar ao atual")] : [])
+      .child(h_flex().gap(5).items_center().flex_none().child(this.dot(t, p, head[0], 1))
+        .child(div().text_size(12).text_color(head[0] === "blocked" ? c.blocked : t.muted).child(head[1])));
+  }
+
+  // A phase the CTO planned that no role started yet: dashed, quiet, centred where a card would be.
+  ghostCard(t, p, { W, H }, phase, pos) {
+    const z = this.zoom, k = p.text, gh = Math.min(H, 84 * k);
+    return v_flex().id(`ghost-${phase}`).absolute().left(this.pan.x + pos.x * z).top(this.pan.y + (pos.y + (H - gh) / 2) * z)
+      .w(W * z).h(gh * z).rounded(10 * z).border(1).border_dashed().border_color(t.border).px(12 * z).py(10 * z).gap(4 * z)
+      .tooltip(`${phase}: etapa planejada pelo CTO, ainda sem papel`)
+      .child(div().truncate().text_size(15 * z * k).font_semibold().text_color(t.muted).child(phase))
+      .child(div().truncate().text_size(12 * z * k).text_color(t.dim).child("ainda não começou"));
+  }
+
+  // The older runs of the task, one line each; a click opens that run here.
+  earlierCard(t, p, { W, H }, r, pos) {
+    const z = this.zoom, k = p.text, c = stateColors(t, p);
+    const gh = Math.min(H, (40 + 24 * r.earlier.length) * k);
+    return v_flex().id("earlier").absolute().left(this.pan.x + pos.x * z).top(this.pan.y + (pos.y + (H - gh) / 2) * z)
+      .w(W * z).h(gh * z).rounded(10 * z).border(1).border_color(t.border).bg(t.surface).px(12 * z).py(8 * z).gap(4 * z).overflow_hidden()
+      .on_mouse_down("left", this.grab(r, "earlier"))
+      .child(div().text_size(12 * z * k).text_color(t.muted).child("Antes, nesta tarefa"))
+      .children(r.earlier.map((e) => {
+        const h = this.headOf(e);
+        return h_flex().id(`earlier-${e.dir}`).gap(6 * z).items_center().cursor_pointer().rounded(5 * z).hover((s) => s.bg(t.hover))
+          .tooltip(`${e.objetivo ?? e.run}\nRun ${e.run}: abrir aqui`)
+          .on_click((_e, cx) => { if (this.dragged) { this.dragged = false; return; } this.remember(r); this.sel = e.dir; this.placed = null; this.doc = null; cx.notify(); })
+          .child(this.dot(t, p, h[0], z))
+          .child(div().flex_1().min_w(0).truncate().text_size(12.5 * z * k).text_color(t.foreground).child(e.objetivo ?? e.run))
+          .child(div().flex_none().text_size(11 * z * k).text_color(h[0] === "blocked" ? c.blocked : t.muted).child(`${h[1]} · ${ago(e.mtime * 1000)}`));
+      }));
   }
 
   zoomAt(f, point) {
@@ -459,7 +592,7 @@ export default class OrquestracaoCanvas extends View {
         cx.notify();
       });
     if (!r) {
-      return root.child(this.toolbar(t, null)).child(div().p(20).pt(BAR + 20).text_size(13).text_color(t.muted)
+      return root.child(div().id("toolbar-wrap").child(this.toolbar(t, null)).children(this.ctoMenu ? [this.ctoMenuView(t, null)] : [])).child(div().p(20).pt(BAR + 20).text_size(13).text_color(t.muted)
         .child(this.error ? `Erro ao ler os runs: ${this.error}`
           : this.busy !== false ? "Lendo os runs…"
           : p.activeOnly && this.runs.length ? "Nenhum run ativo agora. Desligue \"Só runs ativos\" em Exibir para ver os outros."
@@ -471,7 +604,7 @@ export default class OrquestracaoCanvas extends View {
     const all = terminals();
     const live = liveOf(all, r);
     const states = {};
-    for (const c of geo.cols) for (const k of c.roles) states[k] = roleState(geo.byRole[k], live.roles[k]);
+    for (const c of geo.cols) if (!c.ghost) for (const k of c.roles) states[k] = roleState(geo.byRole[k], live.roles[k]);
     const ctoState = live.cto ? (isBlocked(live.cto) ? "blocked" : live.cto.status === "working" ? "working" : "ctoIdle") : "gone";
     const cards = [];
     const P = geo.pos.cto;
@@ -482,7 +615,9 @@ export default class OrquestracaoCanvas extends View {
       lines: live.cto ? this.screens[live.cto.address] : ["O terminal do CTO desta orquestração foi fechado."],
       onClick: () => live.cto && run("agent.focus", { terminal: live.cto.address }),
     }));
+    if (geo.pos.earlier) cards.push(this.earlierCard(t, p, size, r, geo.pos.earlier));
     for (const c of geo.cols) for (const k of c.roles) {
+      if (c.ghost) { cards.push(this.ghostCard(t, p, size, c.phase, geo.pos[k])); continue; }
       const info = geo.byRole[k], lv = live.roles[k], st = states[k], pos = geo.pos[k];
       const agent = lv?.agent ?? info?.agent ?? info?.agent_guess;
       const guess = !lv && !info?.agent && !!info?.agent_guess;
@@ -500,7 +635,10 @@ export default class OrquestracaoCanvas extends View {
     }
     return root
       .when(Boolean(this.press), (el) => el.cursor_grabbing())
-      .on_mouse_down("left", (e) => { const k = settings().zoom || 1; this.press = { x: e.position.x / k, y: e.position.y / k, px: this.pan.x, py: this.pan.y }; })
+      .on_mouse_down("left", (e, cx) => {
+        if (this.ctoMenu) { this.ctoMenu = false; cx.notify(); }
+        const k = settings().zoom || 1; this.press = { x: e.position.x / k, y: e.position.y / k, px: this.pan.x, py: this.pan.y };
+      })
       .on_mouse_move((e, cx) => {
         if (this.drag) {
           const k = settings().zoom || 1, d = this.drag;
@@ -545,7 +683,8 @@ export default class OrquestracaoCanvas extends View {
         .cursor_pointer().bg(t.surface).border(1).border_color(t.border).text_size(12).text_color(t.foreground).hover((s) => s.bg(t.hover))
         .tooltip("Parte do fluxo está fora da tela: arraste o canvas, ou clique para ver tudo").on_click((_e, cx) => { this.showAll(geo); cx.notify(); })
         .child("Ver o fluxo inteiro")] : [])
-      .child(div().id("toolbar-wrap").absolute().left(0).top(0).right(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_scroll_wheel((_e, cx) => cx.stop_propagation()).child(this.toolbar(t, r)))
+      .child(div().id("toolbar-wrap").absolute().left(0).top(0).right(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_scroll_wheel((_e, cx) => cx.stop_propagation()).child(this.toolbar(t, r)).child(this.headline(t, p, r, geo, states))
+        .children(this.ctoMenu ? [this.ctoMenuView(t, r)] : []))
       .children(this.doc ? [this.drawer(t, p)] : []);
   }
 }
