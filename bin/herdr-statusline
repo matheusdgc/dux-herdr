@@ -1,11 +1,15 @@
 #!/usr/bin/env python
-"""herdr-statusline: a linha de status do Claude Code (statusLine em ~/.claude/settings.json).
+"""herdr-statusline: a linha de status do Claude Code (statusLine em ~/.claude/settings.json) e do
+Antigravity (statusLine em ~/.gemini/antigravity-cli/settings.json).
 
 O Claude Code passa a quem desenha a linha de status quanto do limite do plano já foi usado
 (rate_limits: janela de 5 horas e semana, em %, com a hora em que zera). Este script mostra isso
 na linha e grava em %APPDATA%/herdr-core/claude-limites.json, que o herdr-uso lê para o painel
 do Goat Herdr. Não faz nenhuma chamada de rede.
 
+Do Antigravity vêm quota.<janela>.remaining_fraction e plan_tier, gravados em agy-limites.json.
+
+Instalar: herdr-statusline --instalar-agy [~/.gemini/antigravity-cli/settings.json]
 Instalar: herdr-statusline --instalar [~/.claude/settings.json]   (não mexe numa statusLine que já exista)
 Teste: echo '{"model":{"display_name":"Opus"},"rate_limits":{"five_hour":{"used_percentage":42,"resets_at":0}}}' | herdr-statusline
 """
@@ -21,6 +25,8 @@ def main():
         data = json.loads(sys.stdin.read() or '{}')
     except ValueError:
         data = {}
+    if data.get('product') == 'antigravity':
+        return agy(data)
     model = (data.get('model') or {}).get('display_name') or 'Claude'
     rl = data.get('rate_limits') or {}
     parts = [model]
@@ -41,6 +47,43 @@ def main():
     print(' · '.join(parts))
 
 
+def save(name, payload):
+    try:
+        CORE.mkdir(parents=True, exist_ok=True)
+        tmp = CORE / (name + '.tmp')
+        tmp.write_text(json.dumps(payload), encoding='utf-8')
+        os.replace(tmp, CORE / name)
+    except OSError:
+        pass
+
+
+def window_name(key):
+    k = key.lower()
+    return 'semana' if 'week' in k else 'dia' if 'dai' in k or 'day' in k else '5 horas' if 'hour' in k else key
+
+
+def agy(data):
+    """Antigravity: quota.<janela>.remaining_fraction (0..1) e reset_time; plan_tier é o plano."""
+    from datetime import datetime
+    model = (data.get('model') or {}).get('display_name') or 'Antigravity'
+    parts, windows = [model], []
+    for key, q in (data.get('quota') or {}).items():
+        if not isinstance(q, dict) or q.get('remaining_fraction') is None:
+            continue
+        used = round((1 - q['remaining_fraction']) * 100)
+        volta = None
+        if q.get('reset_time'):
+            try:
+                volta = int(datetime.fromisoformat(q['reset_time'].replace('Z', '+00:00')).timestamp())
+            except ValueError:
+                pass
+        windows.append({'nome': window_name(key), 'usado': used, 'volta': volta})
+        parts.append(f"{window_name(key)} {used}%")
+    if windows:
+        save('agy-limites.json', {'em': int(time.time()), 'plano': data.get('plan_tier'), 'janelas': windows})
+    print(' · '.join(parts))
+
+
 def install(path):
     path = Path(path).expanduser()
     try:
@@ -51,14 +94,17 @@ def install(path):
     if d.get('statusLine'):
         print('   o Claude Code já tem uma linha de status; para ver o % do limite no painel, chame o herdr-statusline nela')
         return 0
-    d['statusLine'] = {'type': 'command', 'command': 'python "$HOME/.local/bin/herdr-statusline"'}
+    # Caminho absoluto: o Antigravity pode rodar o comando fora do bash, onde $HOME não existe.
+    d['statusLine'] = {'type': 'command', 'command': f'python "{Path(__file__).resolve().as_posix()}"'}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(d, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    print('   linha de status do Claude Code ligada (dá o % do limite ao painel)')
+    print(f'   linha de status ligada em {path} (dá o % do limite ao painel)')
     return 0
 
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--instalar-agy']:   # o mesmo formato de statusLine do Claude Code
+        sys.exit(install(sys.argv[2] if len(sys.argv) > 2 else '~/.gemini/antigravity-cli/settings.json'))
     if sys.argv[1:2] == ['--instalar']:
         sys.exit(install(sys.argv[2] if len(sys.argv) > 2 else '~/.claude/settings.json'))
     main()

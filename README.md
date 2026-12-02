@@ -106,11 +106,11 @@ A seção **Modelos** do painel lê o `herdr-uso`, que junta o que cada agente j
 | Agente | Plano | Consumo | Saldo |
 |---|---|---|---|
 | Claude | o da conta (Pro, Max 5x, Max 20x) | **% do limite** da janela de 5 horas e da semana, com a hora em que zera; e tokens por dia, dos registros do Claude Code | não tem saldo: o plano é por limite |
-| DeepSeek (OpenCode grátis) | grátis, limite diário | tokens de hoje e da semana (`opencode stats`) | não tem; o limite aparece quando é atingido |
+| DeepSeek (OpenCode grátis) | grátis | tokens de hoje e da semana (`opencode stats`); o limite grátis aparece como **esgotado, volta às HH:MM** quando acaba (o OpenCode não diz o % antes disso) | não tem |
 | Modelos do `herdr-models` pelo OpenCode | o provedor | tokens e custo (`opencode stats`) | OpenRouter e DeepSeek API: o saldo e uma barra do quanto já foi gasto |
-| Antigravity | conta Google | pedidos por dia (ele não grava tokens) | não informa |
+| Antigravity | o da conta (ex.: Antigravity Starter Quota) | **% da cota da semana**, com o dia em que volta; e pedidos por dia (ele não grava tokens) | não informa |
 
-- O % do limite do Claude vem da linha de status do Claude Code: a cada resposta, o Claude Code informa quanto do plano já foi usado, e o `herdr-statusline` mostra isso na linha (`Opus 5.5 · 5h 42% · 7d 21%`) e guarda para o painel. O instalador liga essa linha de status, a menos que você já tenha uma; nesse caso, chame o `herdr-statusline` dentro da sua. O número é o da última resposta de qualquer sessão do Claude Code.
+- O % do limite do Claude vem da linha de status do Claude Code: a cada resposta, o Claude Code informa quanto do plano já foi usado, e o `herdr-statusline` mostra isso na linha (`Opus 5.5 · 5h 42% · 7d 21%`) e guarda para o painel. O Antigravity faz o mesmo com a cota da semana, pela linha de status dele. O instalador liga as duas linhas de status, a menos que você já tenha uma; nesse caso, chame o `herdr-statusline` dentro da sua. O número é o da última vez que o Claude Code ou o Antigravity abriu.
 - Tokens contam entrada, saída e escrita de cache. A leitura de cache fica de fora, porque é barata e passa de milhões por dia.
 - O saldo é consultado no próprio provedor, com a chave que já está no login do OpenCode ou na variável `<PROVEDOR>_API_KEY`, no máximo a cada 10 minutos. Nada mais sai da máquina.
 - Quando um agente fica sem limite, o `herdr-delegate` anota, e o painel mostra "sem limite desde 14:32" (com a hora de volta, quando o aviso traz) por até 24 horas.
@@ -141,7 +141,7 @@ Com duas telas, a outra tela recebe uma segunda instância do Herdr, com a pasta
 
 | Pasta | Vai para | O quê |
 |---|---|---|
-| `bin/` | `~\.local\bin` | `herdr-models` (cadastro de modelos de qualquer provedor), `herdr-uso` (plano, consumo e saldo de cada modelo), `herdr-statusline` (linha de status do Claude Code com o % do limite), `herdr-delegate` (roda um agente com a cadeia de modelos e o failover), `herdr-role` (um papel do time), `herdr-runs` (os runs em JSON, arquivar e restaurar), `herdr-ctos` (o que cada CTO faz), `herdr-watch` (notifica quando um CTO espera você), `herdr-preflight` (confere o projeto antes do time começar), `herdr-notify.ps1` (notificação do Windows), `herdr-telas.ps1` (as opções de telas) |
+| `bin/` | `~\.local\bin` | `herdr-models` (cadastro de modelos de qualquer provedor), `herdr-uso` (plano, consumo e saldo de cada modelo), `herdr-statusline` (linha de status do Claude Code e do Antigravity com o % do limite), `herdr-delegate` (roda um agente com a cadeia de modelos e o failover), `herdr-role` (um papel do time), `herdr-runs` (os runs em JSON, arquivar e restaurar), `herdr-ctos` (o que cada CTO faz), `herdr-watch` (notifica quando um CTO espera você), `herdr-preflight` (confere o projeto antes do time começar), `herdr-notify.ps1` (notificação do Windows), `herdr-telas.ps1` (as opções de telas) |
 | `herdr-core/` | `%APPDATA%\herdr-core` | templates dos agentes, `prompts/cto.md` (instruções do CTO), papéis globais e `roles/workflows.md`, `config.toml` (Git Bash como shell) |
 | `herdr-app/mods/` | `~\.config\herdr-app\mods` | `orquestracao` (painel, Exibir, Novo CTO) e `orquestracao-canvas` |
 | `herdr-app/layouts/` | `~\.config\herdr-app\layouts` | `orquestra`, `tela-unica`, `tela-unica-foco`, `tela-vertical`, `trabalho`, `trabalho-foco` (os da segunda tela, o `herdr-telas.ps1` cria) |

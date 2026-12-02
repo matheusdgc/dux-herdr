@@ -126,6 +126,46 @@ def claude_limits():
     return {'em': d.get('em'), 'janelas': out} if out else None
 
 
+def agy_limits():
+    """% da cota do Antigravity, gravado pela linha de status dele (herdr-statusline)."""
+    d = jload(CORE / 'agy-limites.json', None)
+    if not d or not d.get('janelas'):
+        return None
+    now = time.time()
+    out = []
+    for w in d['janelas']:
+        zerou = bool(w.get('volta')) and w['volta'] < now
+        out.append({'nome': w['nome'], 'usado': 0 if zerou else w['usado'], 'volta': None if zerou else w.get('volta')})
+    return {'em': d.get('em'), 'janelas': out, 'plano': d.get('plano')}
+
+
+def opencode_free_limit(db=None):
+    """O plano grátis do OpenCode não diz quanto falta: só avisa quando acaba (provider.free-limit)
+    e quanto esperar (retryAfterMs). Daqui sai "esgotado, volta às HH:MM" ou quando acabou da última vez."""
+    import sqlite3
+    db = db or HOME / '.local/share/opencode/opencode.db'
+    if not Path(db).exists():
+        return None
+    try:
+        con = sqlite3.connect(f'file:{Path(db).as_posix()}?mode=ro', uri=True)
+        row = con.execute("select data from session_message where data like '%provider.free-limit%' order by time_created desc limit 1").fetchone()
+        con.close()
+    except sqlite3.Error:
+        return None
+    if not row:
+        return {'em': None, 'janelas': [], 'nota': 'limite grátis: o OpenCode só avisa quando acaba; ainda não acabou'}
+    try:
+        d = json.loads(row[0])
+    except ValueError:
+        return None
+    hit = ((d.get('time') or {}).get('created') or 0) / 1000
+    volta = hit + ((d.get('error') or {}).get('retryAfterMs') or 0) / 1000
+    if volta > time.time():
+        return {'em': int(hit), 'janelas': [{'nome': 'grátis', 'titulo': 'Limite grátis do OpenCode', 'usado': 100, 'volta': int(volta)}]}
+    when = datetime.fromtimestamp(hit).strftime('%d/%m %H:%M')
+    return {'em': int(hit), 'janelas': [], 'nota': f'limite grátis disponível · acabou da última vez {when}'}
+
+
 def claude_plan():
     oa = jload(HOME / '.claude.json', {}).get('oauthAccount') or {}
     tier = (oa.get('userRateLimitTier') or oa.get('organizationRateLimitTier') or '').lower()
@@ -295,7 +335,7 @@ def entries():
             return {today: t, week[1]: max(w - t, 0)}, c
 
         ds, cost = oc_days(lambda k: 'deepseek' in k and k not in claimed)
-        add('deepseek', 'DeepSeek', 'deepseek', 'OpenCode grátis, limite diário', ds, custo=cost or None, serie=False)
+        add('deepseek', 'DeepSeek', 'deepseek', 'OpenCode grátis', ds, custo=cost or None, serie=False, limites=opencode_free_limit())
         for nome, m in models.items():
             if not m.get('model'):
                 continue
@@ -307,7 +347,8 @@ def entries():
                 d, custo=c or None, saldo=balance(prov, cache), serie=False)
 
     if shutil.which('agy'):
-        add('antigravity', 'Antigravity', 'antigravity', 'Conta Google', agy_prompts(), unidade='pedidos')
+        lim = agy_limits()
+        add('antigravity', 'Antigravity', 'antigravity', (lim or {}).get('plano') or 'Conta Google', agy_prompts(), unidade='pedidos', limites=lim)
 
     for nome, m in models.items():   # programas cadastrados por comando: sem fonte de consumo
         if m.get('comando'):
@@ -354,6 +395,25 @@ def self_test():
         lim = claude_limits()
         if not lim or [(w['nome'], w['usado']) for w in lim['janelas']] != [('5 horas', 42), ('semana', 0)]:
             print('limites do claude (janela vencida volta a 0):', lim); ok = False
+        import sqlite3
+        db = HOME / 'oc.db'
+        con = sqlite3.connect(db)
+        con.execute('create table session_message (time_created integer, data text)')
+        err = lambda created, retry: json.dumps({'time': {'created': created}, 'error': {'type': 'provider.free-limit', 'retryAfterMs': retry}})
+        con.execute('insert into session_message values (?, ?)', (1, err((t - 60) * 1000, 3600 * 1000)))
+        con.commit()
+        lim = opencode_free_limit(db)
+        if not lim or not lim['janelas'] or lim['janelas'][0]['usado'] != 100 or lim['janelas'][0]['volta'] != t - 60 + 3600:
+            print('opencode esgotado:', lim); ok = False
+        con.execute('insert into session_message values (?, ?)', (2, err((t - 7200) * 1000, 3600 * 1000)))
+        con.execute('delete from session_message where time_created = 1')
+        con.commit(); con.close()
+        lim = opencode_free_limit(db)
+        if not lim or lim['janelas'] or 'disponível' not in lim.get('nota', ''):
+            print('opencode voltou:', lim); ok = False
+        (CORE / 'agy-limites.json').write_text(json.dumps({'em': t, 'plano': 'Starter', 'janelas': [{'nome': 'semana', 'usado': 100, 'volta': t + 99}]}), encoding='utf-8')
+        if (agy_limits() or {}).get('janelas', [{}])[0].get('usado') != 100:
+            print('agy limites'); ok = False
         os.environ.pop('OPENROUTER_API_KEY', None)
         for v in ('XDG_DATA_HOME', 'LOCALAPPDATA', 'APPDATA'):
             os.environ[v] = tmp

@@ -188,13 +188,14 @@ export default class Orquestracao extends View {
             .bg(i === e.dias.length - 1 ? c.working : t.dim).opacity(v ? 1 : 0.35)))] : []))
       // % of the plan's limit per window (Claude Code's status line writes it; see herdr-statusline).
       .children((lim ?? []).map((w) => v_flex().gap(2)
-        .child(div().text_size(10.5 * k).text_color(t.muted).child(`Limite de ${w.nome}: ${w.usado}% usado${resets(w)}`))
+        .child(div().text_size(10.5 * k).text_color(t.muted).child(`${w.titulo ?? `Limite de ${w.nome}`}: ${w.usado >= 100 ? "esgotado" : `${w.usado}% usado`}${resets(w).replace("zera", w.usado >= 100 ? "volta" : "zera")}`))
         .child(div().h(3).w_full().rounded(2).bg(t.border)
           .child(div().h(3).rounded(2).w(`${Math.min(100, w.usado)}%`).bg(w.usado > 85 ? c.blocked : c.working)))))
-      .children(lim && e.limites.em && Date.now() / 1000 - e.limites.em > 1800
-        ? [div().text_size(10 * k).text_color(t.dim).child(`% lido ${ago(e.limites.em * 1000)}, da última sessão do Claude Code`)] : [])
-      .children(e.agente === "claude" && !lim
-        ? [div().text_size(10 * k).text_color(t.dim).child("O % do limite aparece depois que uma sessão do Claude Code responder (linha de status).")] : [])
+      .children(e.limites?.nota ? [div().text_size(10.5 * k).text_color(t.muted).child(e.limites.nota)] : [])
+      .children(lim?.length && e.agente !== "deepseek" && e.limites.em && Date.now() / 1000 - e.limites.em > 1800
+        ? [div().text_size(10 * k).text_color(t.dim).child(`% lido ${ago(e.limites.em * 1000)}, da última vez que o ${e.rotulo} abriu`)] : [])
+      .children(["claude", "antigravity"].includes(e.agente) && !lim?.length
+        ? [div().text_size(10 * k).text_color(t.dim).child(`O % do limite aparece quando o ${e.rotulo} abrir de novo (vem da linha de status dele).`)] : [])
       .children(e.saldo ? [v_flex().gap(2)
         .child(div().text_size(10.5 * k).text_color(t.muted).child(`Saldo: ${e.saldo.texto}`))
         .children(e.saldo.usado != null ? [div().h(3).w_full().rounded(2).bg(t.border)
