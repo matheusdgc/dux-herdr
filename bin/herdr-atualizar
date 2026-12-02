@@ -12,7 +12,7 @@ Uso:
 Regra: um arquivo que a pessoa não mexeu (igual ao hash do manifesto) é substituído; um que ela
 mexeu fica, e a versão nova vai ao lado como <nome>.novo. A linha chain: dos papéis é sempre a local.
 """
-import hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
+import contextlib, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 MARCA_GERADO = 'herdr-models: gerado'
@@ -464,6 +464,110 @@ def self_test():
                          ('shared_so_na_primeira', t_shared_so_na_primeira), ('mantem_5_backups', t_mantem_5_backups)]:
             caso(nome, fn)
 
+        # ---- verificar e atualizar: um "origin" bare, um repositório que publica e o clone instalado
+        env_antes = dict(os.environ)
+        os.environ.update(GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@t')
+        falso_app = tmp / 'app-fechado.py'
+        falso_app.write_text('import sys; sys.exit(1)\n', encoding='utf-8')
+        os.environ['HERDR_ATUALIZAR_APP'] = json.dumps([sys.executable, str(falso_app)])
+
+        def hc_falso(terminais):
+            p = tmp / f'hc-{len(terminais)}.py'
+            p.write_text(f'print({json.dumps(json.dumps({"terminals": terminais}))})\n', encoding='utf-8')
+            os.environ['HERDR_ATUALIZAR_HC'] = json.dumps([sys.executable, str(p)])
+
+        modelo = tmp / 'repo-modelo'
+
+        def repo(nome):
+            if not modelo.exists():   # o git no Windows é lento: monta uma vez e copia para cada caso
+                git(tmp, 'init', '-q', '--bare', '-b', 'main', str(modelo / 'origin.git'))
+                git(tmp, 'init', '-q', '-b', 'main', str(modelo / 'src'))
+                for rel, txt in {'bin/herdr-x': 'x1', 'herdr-core/roles/front.md': '---\nchain: claude-dev\n---\nv1\n'}.items():
+                    (modelo / 'src' / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (modelo / 'src' / rel).write_text(txt, encoding='utf-8')
+                git(modelo / 'src', 'add', '-A'); git(modelo / 'src', 'commit', '-qm', 'inicio')
+                git(modelo / 'src', 'push', '-q', str(modelo / 'origin.git'), 'main')
+                git(modelo, 'clone', '-q', str(modelo / 'origin.git'), str(modelo / 'clone ç'))
+            base = tmp / nome
+            shutil.copytree(modelo, base)
+            origin, src, c, h, a = base / 'origin.git', base / 'src', base / 'clone ç', base / 'home', base / 'appdata'
+            git(c, 'remote', 'set-url', 'origin', str(origin))
+            instalar(c, h, a, None, True)
+            hc_falso([])
+            return src, origin, c, h, a
+
+        def publicar(src, origin, rel, txt, msg):
+            (src / rel).parent.mkdir(parents=True, exist_ok=True)
+            (src / rel).write_text(txt, encoding='utf-8')
+            git(src, 'add', '-A'); git(src, 'commit', '-qm', msg)
+            git(src, 'push', '-q', str(origin), 'main')
+
+        head = lambda c: git(c, 'rev-parse', 'HEAD').stdout.decode().strip()
+
+        def t_verificar_em_dia():
+            src, origin, c, h, a = repo('em-dia')
+            codigo, info = verificar(a)
+            assert codigo == 1 and info['mudancas'] == 0, info
+
+        def t_verificar_com_nova():
+            src, origin, c, h, a = repo('nova')
+            publicar(src, origin, 'bin/herdr-x', 'x2', 'Melhora o x')
+            codigo, info = verificar(a)
+            assert codigo == 0 and info['mudancas'] == 1 and info['resumo'] == ['Melhora o x'], info
+            assert info['atual'] == head(c)[:7] and len(info['nova']) == 7, info
+
+        def t_verificar_sem_rede():
+            src, origin, c, h, a = repo('sem-rede')
+            git(c, 'remote', 'set-url', 'origin', str(tmp / 'nao-existe.git'))
+            codigo, info = verificar(a)
+            assert codigo == 2 and info.get('erro'), info
+            codigo, info = verificar(tmp / 'appdata-sem-manifesto')
+            assert codigo == 2 and 'instalar.ps1' in info['erro'], info
+
+        def t_atualiza():
+            src, origin, c, h, a = repo('atualiza')
+            publicar(src, origin, 'bin/herdr-x', 'x2', 'Melhora o x')
+            assert atualizar(True, h, a) == 0
+            assert (h / '.local/bin/herdr-x').read_text(encoding='utf-8') == 'x2'
+            assert ler_manifesto(a)['commit'] == head(c)
+
+        def t_clone_sujo_para():
+            src, origin, c, h, a = repo('sujo')
+            publicar(src, origin, 'bin/herdr-x', 'x2', 'Melhora o x')
+            (c / 'herdr-core/roles/front.md').write_text('mexido', encoding='utf-8')
+            assert atualizar(True, h, a) == 3
+            assert (h / '.local/bin/herdr-x').read_text(encoding='utf-8') == 'x1'
+
+        def t_selftest_falha_volta():
+            src, origin, c, h, a = repo('selftest')
+            anterior = head(c)
+            (src / 'bin/herdr-x').write_text('x2', encoding='utf-8')
+            publicar(src, origin, 'bin/herdr-uso', 'import sys; sys.exit(1)\n', 'Quebra o uso')
+            assert atualizar(True, h, a) == 4
+            assert (h / '.local/bin/herdr-x').read_text(encoding='utf-8') == 'x1'
+            assert not (h / '.local/bin/herdr-uso').exists()
+            assert head(c) == anterior and ler_manifesto(a)['commit'] == anterior
+
+        def t_agente_trabalhando_pergunta():
+            src, origin, c, h, a = repo('trabalhando')
+            publicar(src, origin, 'bin/herdr-x', 'x2', 'Melhora o x')
+            hc_falso([{'name': 'react-ro-front-claude', 'status': 'working', 'template': 'claude-dev'},
+                      {'name': 'herdr-watch', 'status': 'working'}])
+            perguntas = []
+            assert atualizar(False, h, a, entrada=lambda q: perguntas.append(q) or 'n') == 5
+            assert perguntas and (h / '.local/bin/herdr-x').read_text(encoding='utf-8') == 'x1'
+
+        try:
+            for nome, fn in [('verificar_em_dia', t_verificar_em_dia), ('verificar_com_nova', t_verificar_com_nova),
+                             ('verificar_sem_rede', t_verificar_sem_rede), ('atualiza', t_atualiza),
+                             ('clone_sujo_para', t_clone_sujo_para), ('selftest_falha_volta', t_selftest_falha_volta),
+                             ('agente_trabalhando_pergunta', t_agente_trabalhando_pergunta)]:
+                with contextlib.redirect_stdout(io.StringIO()):   # só o código de saída importa aqui
+                    caso(nome, fn)
+        finally:
+            os.environ.clear()
+            os.environ.update(env_antes)
+
     for f in falhas:
         print('FALHOU', f)
     print('self-test ok' if not falhas else 'self-test FALHOU')
@@ -511,11 +615,172 @@ def cli_instalar(clone):
     return 0
 
 
+# ---------- verificar e atualizar ----------
+
+SEM_CLONE = 'Instalado sem o repositório: rode instalar.ps1 a partir de um clone para ativar as atualizações.'
+SELF_TESTS = ('herdr-delegate', 'herdr-runs', 'herdr-watch', 'herdr-ctos', 'herdr-models', 'herdr-uso', 'herdr-atualizar')
+
+
+def _cmd(var, padrao):
+    """hc e herdr-app; os testes trocam por scripts falsos (lista JSON na variável)."""
+    return json.loads(os.environ[var]) if os.environ.get(var) else padrao
+
+
+def _curto(texto):
+    linhas = [l for l in texto.strip().splitlines() if l.strip()]
+    return (linhas[-1] if linhas else 'erro desconhecido')[:160]
+
+
+def _clone(appdata):
+    man = ler_manifesto(appdata)
+    if not man or not man.get('clone') or not (Path(man['clone']) / '.git').exists():
+        return man, None
+    return man, Path(man['clone'])
+
+
+def _buscar(clone):
+    """git fetch; devolve None ou a mensagem de erro."""
+    try:
+        r = subprocess.run(['git', '-C', str(clone), 'fetch', '-q'], capture_output=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return 'o GitHub não respondeu em 60 s'
+    return _curto(r.stderr.decode('utf-8', 'replace')) if r.returncode else None
+
+
+def verificar(appdata=APPDATA):
+    """(0 versão nova | 1 em dia | 2 erro, info)."""
+    man, clone = _clone(appdata)
+    if clone is None:
+        return 2, {'erro': SEM_CLONE}
+    erro = _buscar(clone)
+    if erro:
+        return 2, {'erro': f'Não consegui procurar atualização: {erro}'}
+    try:
+        nova = git(clone, 'rev-parse', '@{u}').stdout.decode().strip()
+        atual = man.get('commit') or git(clone, 'rev-parse', 'HEAD').stdout.decode().strip()
+        faixa = f'{atual}..{nova}'
+        mudancas = int(git(clone, 'rev-list', '--count', faixa).stdout.decode().strip() or 0)
+        resumo = git(clone, 'log', '--format=%s', '-10', faixa).stdout.decode('utf-8', 'replace').splitlines()
+    except RuntimeError as e:
+        return 2, {'erro': _curto(str(e))}
+    return (0 if mudancas else 1), {'atual': atual[:7], 'nova': nova[:7], 'mudancas': mudancas, 'resumo': resumo}
+
+
+def trabalhando():
+    """Terminais de CTO ou de papel com status working."""
+    try:
+        r = subprocess.run(_cmd('HERDR_ATUALIZAR_HC', ['hc']) + ['ls'], capture_output=True, timeout=20)
+        terms = json.loads(r.stdout.decode('utf-8', 'replace') or '{}').get('terminals') or []
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []
+    return [t.get('name') or t.get('address') for t in terms
+            if t.get('status') == 'working' and (t.get('template') or str(t.get('name', '')).startswith('cto'))]
+
+
+def _self_tests(home):
+    """Roda os self-tests dos scripts instalados; devolve o nome do primeiro que falhou."""
+    pasta = Path(home) / '.local/bin'
+    bash = shutil.which('bash') or r'C:\Program Files\Git\bin\bash.exe'
+    for nome in SELF_TESTS:
+        p = pasta / nome
+        if not p.exists():
+            continue
+        argv = [bash, str(p)] if nome == 'herdr-delegate' else [sys.executable, str(p)]
+        try:
+            r = subprocess.run(argv + ['--self-test'], capture_output=True, timeout=300)
+        except (OSError, subprocess.TimeoutExpired):
+            return nome
+        if r.returncode:
+            return nome
+    return None
+
+
+def _recarregar_layout():
+    app = _cmd('HERDR_ATUALIZAR_APP', ['herdr-app'])
+    try:
+        r = subprocess.run(app + ['status'], capture_output=True, timeout=20)
+        layout = json.loads(r.stdout.decode('utf-8', 'replace')).get('layout') if r.returncode == 0 else None
+        if layout:
+            subprocess.run(app + ['do', 'layout.switch', '--name', layout], capture_output=True, timeout=20)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass   # Herdr fechado: o layout novo vale na próxima abertura
+
+
+def atualizar(sim, home=HOME, appdata=APPDATA, entrada=input):
+    """0 ok | 1 troca falhou | 2 sem clone ou sem rede | 3 clone com mudanças | 4 self-test falhou | 5 cancelado."""
+    man, clone = _clone(appdata)
+    if clone is None:
+        print(SEM_CLONE)
+        return 2
+    print(f'Clone: {clone}')
+    if git(clone, 'status', '--porcelain', '--untracked-files=no').stdout.strip():
+        print('O clone tem mudanças que não foram gravadas, então não atualizei nada.')
+        print(f'Grave ou descarte com git no clone ({clone}) e rode de novo.')
+        return 3
+    erro = _buscar(clone)
+    if erro:
+        print(f'Não consegui baixar a versão nova: {erro}')
+        return 2
+    anterior = git(clone, 'rev-parse', 'HEAD').stdout.decode().strip()
+    if git(clone, 'rev-list', '--count', '@{u}..HEAD').stdout.decode().strip() != '0':
+        print('O clone tem commits que não estão no GitHub, então não atualizei nada.')
+        print(f'Envie (git push) ou desfaça esses commits no clone ({clone}) e rode de novo.')
+        return 3
+    nova = git(clone, 'rev-parse', '@{u}').stdout.decode().strip()
+    if nova == anterior and man.get('commit') == anterior:
+        print(f'Já está na versão mais nova ({anterior[:7]}).')
+        print('Pronto. Pode fechar esta aba.')
+        return 0
+    ocupados = trabalhando()
+    if ocupados and not sim:
+        print('Estes agentes estão trabalhando agora: ' + ', '.join(ocupados))
+        print('A atualização troca scripts que eles usam.')
+        if entrada('Atualizar mesmo assim? [s/N] ').strip().lower() not in ('s', 'sim'):
+            print('Nada mudou.')
+            return 5
+    git(clone, 'merge', '-q', '--ff-only', '@{u}')
+    try:
+        r = instalar(clone, home, appdata, anterior, False)
+    except FalhaTroca as e:
+        git(clone, 'reset', '-q', '--keep', anterior)
+        print(f'Parei: {e}. Feche o que estiver usando esse arquivo e rode de novo.')
+        return 1
+    sync_modelos(home)
+    falhou = _self_tests(home)
+    if falhou:
+        if r['backup']:
+            restaurar(r['backup'], home, appdata)
+        git(clone, 'reset', '-q', '--keep', anterior)
+        print(f'O teste do {falhou} falhou com a versão nova, então voltei tudo como estava ({anterior[:7]}).')
+        print(f'Para ver o erro: {falhou} --self-test')
+        return 4
+    _recarregar_layout()
+    titulos = git(clone, 'log', '--format=%s', f'{anterior}..HEAD').stdout.decode('utf-8', 'replace').splitlines()
+    print(f'Goat Herdr atualizado: {anterior[:7]} → {nova[:7]}')
+    for t in titulos:
+        print(f'   · {t}')
+    mostrar(r)
+    print('Pronto. Pode fechar esta aba.')
+    return 0
+
+
 def main(argv):
     if argv[:1] == ['--self-test']:
         return self_test()
+    for s in (sys.stdout, sys.stderr):
+        s.reconfigure(encoding='utf-8', errors='replace')
     if argv[:1] == ['--instalar'] and len(argv) == 2:
         return cli_instalar(argv[1])
+    if argv == ['--verificar']:
+        codigo, info = verificar()
+        print(json.dumps(info, ensure_ascii=False))
+        return codigo
+    if argv in ([], ['--sim']):
+        try:
+            return atualizar(argv == ['--sim'])
+        except RuntimeError as e:   # um git que falhou fora do esperado
+            print(f'Parei: {e}')
+            return 2
     print(__doc__.strip())
     return 2
 
