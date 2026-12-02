@@ -2,6 +2,7 @@
   "place": "right",
   "size": 340,
   "title": "Goat Herdr",
+  "focusable": true,
   "palette": [
     {
       "title": "Goat Herdr: painel da orquestração",

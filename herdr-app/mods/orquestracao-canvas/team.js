@@ -86,3 +86,10 @@ export function ctoOfProject(all, folder) {
   return all.find((t) => t.state === "live" && t.template === "cto"
     && (norm(t.labels?.["herdr.project"]) === f || (!t.labels?.["herdr.project"] && (norm(t.cwd) === f || norm(t.cwd).startsWith(f + "/")))));
 }
+
+// The last lines of an agent's screen for the previews, without the TUI's own chrome: box rules,
+// timers ("Cooked for 1s"), hc notices, key hints and update banners say nothing about the work.
+const CHROME_LINE = /^\[hc\]|^[*·✻✽]?\s*[A-Z][a-z]+ed for \d|^[─━═│┃╭╮╰╯>❯\s]*$|esc to (dismiss|interrupt)|ctrl\+[a-z] |shift\+tab|\? for shortcuts|auto mode on|Update available|^\s*\d+ shells? (still )?running/;
+export function screenLines(text, n = 14) {
+  return (text ?? "").split(/\r?\n/).map((l) => l.replace(/\s+$/, "")).filter((l) => l.trim() && !CHROME_LINE.test(l.trim())).slice(-n);
+}

@@ -82,11 +82,12 @@ $layouts = @{
     (New-Block "orquestracao-panel" "orquestracao" @{ px = 460 } $null),
     (New-Block "canvas" "orquestracao-canvas" $null $null))
   "tela2-horizontal-canvas" = New-Root "column" @(
-    (New-Block "esperando" "orquestracao" @{ px = 200 } @{ view = "waiting" }),
+    (New-Block "esperando" "orquestracao" @{ px = 44 } @{ view = "waiting"; autosize = "esperando" }),
     (New-Block "canvas" "orquestracao-canvas" $null $null))
   "tela2-vertical"          = New-Root "column" @(
-    (New-Block "orquestracao-panel" "orquestracao" @{ weight = 3 } $null),
-    (New-Block "canvas" "orquestracao-canvas" @{ weight = 2 } $null))
+    (New-Block "esperando" "orquestracao" @{ px = 44 } @{ view = "waiting"; autosize = "esperando" }),
+    (New-Block "canvas" "orquestracao-canvas" @{ weight = 3 } $null),
+    (New-Block "orquestracao-panel" "orquestracao" @{ weight = 2 } @{ view = "tree" }))
   "tela2-vertical-lista"    = New-Root "column" @(
     (New-Block "orquestracao-panel" "orquestracao" $null $null))
 }

@@ -9,13 +9,13 @@ import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { exec, hc, home, spaces, terminals, run, theme, settings, readTextFile, checking, openOverlay, closeOverlay, props, window as win } from "herdr";
 import { modelOf, modelTag } from "./model.js";
-import { prefs, stateColors, splitArgs, orderRuns } from "./prefs.js";
-import { phases, roleLabel, ctoKey } from "./team.js";
+import { prefs, stateColors, splitArgs, splitCanvas, orderRuns } from "./prefs.js";
+import { screenLines, phases, roleLabel, ctoKey } from "./team.js";
 
 const CHROME = "mods/workspace-chrome";
 const GAP = 120, VGAP = 44, NOTE_W = 260, NOTE_H = 170, DOT = 22, BAR = 52;
 const ZOOM_MAX = 1.25;   // the fit stays readable: below prefs().zoomMin the canvas scrolls instead
-const STATE = { blocked: "esperando você", working: "trabalhando", done: "entregou", idle: "parado", none: "sem relatório", gone: "encerrado" };
+const STATE = { blocked: "esperando você", working: "trabalhando", done: "entregou", idle: "parado", old: "relatório antigo", none: "sem relatório", gone: "encerrado", ctoIdle: "parado: veja a resposta" };
 
 function ago(ms) {
   const m = Math.floor((Date.now() - ms) / 60000);
@@ -27,6 +27,7 @@ function ago(ms) {
 
 const word = (s) => (s === "error" ? "blocked" : s);
 const good = (v) => /^(APROVADO|SEM BLOQUEIO)/i.test(v ?? "");
+const bad = (v) => /REPROVAD|BLOQUEI|FALHOU|N[ÃA]O APROVADO|NEGAD/i.test(v ?? "");   // same rule as the panel
 
 // The run's live terminals: roles by name (<run>-<role>-<agent>), the CTO by its herdr.run label
 // (herdr-role sets it), else the address saved in cto.json, else the parent of a live role.
@@ -48,7 +49,7 @@ function liveOf(all, r) {
 function roleState(info, live) {
   if (live) return live.status === "blocked" ? "blocked" : live.status === "working" ? "working" : info?.fresh ? "done" : "idle";
   if (!info) return null;
-  return info.report && info.fresh ? "done" : "none";
+  return info.report && info.fresh ? "done" : info.report ? "old" : "none";
 }
 
 // Card size in world units from the preferences: compact keeps title, state and model only.
@@ -157,7 +158,7 @@ export default class OrquestracaoCanvas extends View {
       for (const a of addrs) {
         try {
           const out = await hc(["read", a, "--lines", "80"]);
-          this.screens[a] = (out.stdout ?? "").split(/\r?\n/).map((l) => l.replace(/\s+$/, "")).filter((l) => l.trim()).slice(-14);
+          this.screens[a] = screenLines(out.stdout);
         } catch { /* gone between listing and reading */ }
       }
       this.reading = false;
@@ -188,6 +189,20 @@ export default class OrquestracaoCanvas extends View {
       for (const a of prev) for (const b of c.roles) edges.push([a, b]);
       prev = c.roles;
     }
+    if (this.size && this.size.height - BAR > this.size.width * 1.15) {   // taller than wide: rows, top to bottom
+      const HG = 40, VG = 70;
+      const rowW = (n) => n * W + (n - 1) * HG;
+      const maxW = rowW(Math.max(1, ...cols.map((c) => c.roles.length)));
+      const vpos = { cto: { x: (maxW - W) / 2, y: 0 } };
+      cols.forEach((c, i) => {
+        const left = (maxW - rowW(c.roles.length)) / 2;
+        c.roles.forEach((k, j) => { vpos[k] = { x: left + j * (W + HG), y: (i + 1) * (H + VG) }; });
+      });
+      vpos.note = { x: vpos.cto.x + W + HG, y: 0 };
+      for (const [key, o] of Object.entries(moved)) if (vpos[key]) vpos[key] = { x: vpos[key].x + o.dx, y: vpos[key].y + o.dy };
+      return { cols, pos: vpos, edges, byRole, vertical: true,
+        width: Math.max(maxW, vpos.note.x + NOTE_W), height: Math.max((cols.length + 1) * (H + VG) - VG, NOTE_H) };
+    }
     const width = (cols.length + 1) * (W + GAP) - GAP;
     const height = Math.max(maxH, pos.note.y + NOTE_H);
     return { cols, pos, edges, width, height, byRole };
@@ -213,6 +228,19 @@ export default class OrquestracaoCanvas extends View {
     this.pan = { x: w + 64 <= sw ? (sw - w) / 2 : 32, y: BAR + (h + 64 <= sh ? (sh - h) / 2 : 32) };
   }
 
+  overflows(geo) {
+    const z = this.zoom, s = this.size;
+    return this.pan.x < 0 || this.pan.y < BAR || this.pan.x + geo.width * z > s.width + 1 || this.pan.y + geo.height * z > s.height + 1;
+  }
+
+  // Everything on screen, even below the readable zoom (zoom in again with the + button).
+  showAll(geo) {
+    const s = this.size, sw = s.width, sh = s.height - BAR;
+    const z = Math.min(ZOOM_MAX, (sw - 48) / geo.width, (sh - 48) / geo.height);
+    this.zoom = z;
+    this.pan = { x: (sw - geo.width * z) / 2, y: BAR + (sh - geo.height * z) / 2 };
+  }
+
   place(r, geo) {
     const keep = prefs().fit === "keep" && this.saved(r);
     if (keep && typeof keep.zoom === "number") { this.zoom = keep.zoom; this.pan = keep.pan; }
@@ -225,12 +253,15 @@ export default class OrquestracaoCanvas extends View {
     const quiet = [], active = [];
     for (const [a, b] of geo.edges) {
       const A = geo.pos[a], B = geo.pos[b];
-      const x1 = A.x + W, y1 = A.y + H / 2, x2 = B.x - 6, y2 = B.y + H / 2;
+      const v = geo.vertical;
+      const x1 = v ? A.x + W / 2 : A.x + W, y1 = v ? A.y + H : A.y + H / 2, x2 = v ? B.x + W / 2 : B.x - 6, y2 = v ? B.y - 6 : B.y + H / 2;
       const st = states[b];
       const color = st === "blocked" ? c.blocked : st === "working" ? c.working : t.input ?? t.border;
+      const bend = v ? [x1, y1 + 35, x2, y2 - 35] : [x1 + GAP / 2, y1, x2 - GAP / 2, y2];
       const line = PathBuilder.stroke(st === "working" || st === "blocked" ? 2 : 1.5).dash_array(st === "done" ? [6, 6] : [3, 7])
-        .move_to(x1 * z, y1 * z).cubic_bezier_to(x2 * z, y2 * z, (x1 + GAP / 2) * z, y1 * z, (x2 - GAP / 2) * z, y2 * z).build();
-      const head = PathBuilder.fill().add_polygon([[(x2 - 9) * z, (y2 - 5) * z], [(x2 + 1) * z, y2 * z], [(x2 - 9) * z, (y2 + 5) * z]], true).build();
+        .move_to(x1 * z, y1 * z).cubic_bezier_to(x2 * z, y2 * z, bend[0] * z, bend[1] * z, bend[2] * z, bend[3] * z).build();
+      const tip = v ? [[x2 - 5, y2 - 9], [x2, y2 + 1], [x2 + 5, y2 - 9]] : [[x2 - 9, y2 - 5], [x2 + 1, y2], [x2 - 9, y2 + 5]];
+      const head = PathBuilder.fill().add_polygon(tip.map(([x, y]) => [x * z, y * z]), true).build();
       (st === "working" ? active : quiet).push({ p: line, color }, { p: head, color });
     }
     const w = geo.width * z + 40, h = geo.height * z + 40;
@@ -273,7 +304,7 @@ export default class OrquestracaoCanvas extends View {
         .children((lines?.length ? lines.slice(-p.lines) : ["—"]).map((l) => div().truncate().text_size(11 * z * k).line_height(`${15 * z * k}px`).text_color(t.muted).child(l)))]
       : [div().flex_1()];
     const foot = !compact && p.verdict && footer
-      ? [div().px(12 * z).py(5 * z).border_t(1).border_color(t.border).truncate().text_size(11.5 * z * k).text_color(footerGood ? c.done : c.blocked).child(footer)]
+      ? [div().px(12 * z).py(5 * z).border_t(1).border_color(t.border).truncate().text_size(11.5 * z * k).text_color(footerGood === "bad" ? c.blocked : footerGood ? c.done : t.muted).child(footer)]
       : [];
     return div().id(id).absolute().left(this.pan.x + x * z).top(this.pan.y + y * z).w(W * z).h(H * z)
       .child(v_flex().id(`${id}-in`).size_full().rounded(10 * z).border(1)
@@ -322,15 +353,14 @@ export default class OrquestracaoCanvas extends View {
       .tooltip(label).accessibility_label(label).on_click((e, cx) => { fn(e, cx); cx.notify(); })
       .child(text ? div().text_size(12).child(label.split(":")[0]) : svg(`mods/orquestracao/icons/${icon}.svg`).size(15).text_color(t.muted));
     return h_flex().h(BAR).px(12).gap(6).items_center().bg(t.chrome).border_b(1).border_color(t.border)
-      .child(div().text_size(13).font_semibold().text_color(t.foreground).pr(8).child("Goat Herdr"))
       .child(this.runPicker(t, r))
       .child(btn("zoom-out", "zoom-out", "Diminuir o zoom", () => { this.zoomAt(1 / 1.2); this.remember(r); }))
-      .child(div().w(40).text_center().text_size(11).text_color(t.dim).child(`${Math.round(this.zoom * 100)}%`))
+      .child(div().w(40).text_center().text_size(11).text_color(t.muted).child(`${Math.round(this.zoom * 100)}%`))
       .child(btn("zoom-in", "zoom-in", "Aumentar o zoom", () => { this.zoomAt(1.2); this.remember(r); }))
       .children(r && Object.keys(this.offsets(r)).length ? [btn("tidy", "layout-grid", "Organizar: volta os cards ao arranjo automático", () => { this.saveOffsets(r, {}); this.placed = null; })] : [])
       .child(btn("fit", "maximize", "Ajustar à tela", () => { this.placed = null; try { if (r) localStorage.removeItem(`view:${r.dir}`); } catch { /* storage off */ } }))
       // As a window over the layout, "dividir" closes it and opens the canvas beside the focused pane.
-      .children(props()?.overlay ? [btn("split", "columns-2", "Dividir: canvas ao lado do terminal", () => { const o = props().overlay; run("pane.split", splitArgs()); closeOverlay(o); })] : [])
+      .children(props()?.overlay ? [btn("split", "columns-2", "Dividir: canvas ao lado do terminal", () => { const o = props().overlay; splitCanvas(run); closeOverlay(o); })] : [])
       .child(btn("prefs", "sliders", "Exibir: preferências e telas", () => openOverlay({ mod: "orquestracao", props: { role: "prefs" }, kind: "dialog", width: 440, height: 720 })));
   }
 
@@ -342,21 +372,33 @@ export default class OrquestracaoCanvas extends View {
     const chip = (id, on, onClick, kids) => h_flex().id(id).px(9).py(3).gap(6).rounded(12).flex_none().items_center().cursor_pointer().text_size(12)
       .border(1).border_color(on ? t.input ?? t.border : t.border).bg(on ? t.selected : t.surface)
       .text_color(on ? t.foreground : t.muted).hover((s) => s.text_color(t.foreground)).on_click(onClick).children(kids);
-    const mark = (lives) => {   // the most urgent state inside: waiting for you, else working
+    // The most urgent state inside, in color and in words: "espera você" or the working spinner.
+    const urgency = (lives) => {
       const sts = lives.flatMap((l) => [l.cto?.status, ...Object.values(l.roles).map((x) => x.status)]);
-      const color = sts.includes("blocked") ? c.blocked : sts.includes("working") ? c.working : null;
-      return color ? [div().w(6).h(6).rounded(3).flex_none().bg(color)] : [];
+      return sts.includes("blocked") ? "blocked" : sts.includes("working") ? "working" : null;
+    };
+    const mark = (lives) => {
+      const u = urgency(lives);
+      if (u === "blocked") return [div().w(6).h(6).rounded(3).flex_none().bg(c.blocked), div().text_color(c.blocked).child("espera você")];
+      if (u === "working") return [svg(`${CHROME}/spinner.svg`).size(11).flex_none().text_color(c.working)];
+      return [];
+    };
+    const named = (el, what, lives) => {
+      const u = urgency(lives), label = `${what}${u === "blocked" ? ": alguém espera você" : u === "working" ? ": trabalhando" : ""}`;
+      return el.tooltip(label).accessibility_label(label);
     };
     const group = groups.find((g) => g.key === shown);
     const projects = new Set((group?.runs ?? []).map((x) => x.folder));
     const pick = (x) => (_e, cx) => { this.remember(r); this.sel = x.dir; this.placed = null; this.doc = null; cx.notify(); };
     return h_flex().id("runs").flex_1().min_w(0).gap(4).items_center().overflow_x_scroll()
-      .children(groups.map((g) => chip(`cto-${g.key}`, g.key === shown, (_e, cx) => {
+      .children(groups.map((g) => named(chip(`cto-${g.key}`, g.key === shown, (_e, cx) => {
         this.remember(r); this.selCto = g.key; this.sel = null; this.placed = null; this.doc = null; cx.notify();
-      }, [...mark(g.live), div().child(g.key), div().text_color(t.dim).child(String(g.runs.length))])))
-      .children(group ? [div().px(4).flex_none().text_size(12).text_color(t.dim).child("›")] : [])
-      .children((group?.runs ?? []).slice(0, 8).map((x, i) => chip(`chip-${x.dir}`, x.dir === r?.dir, pick(x),
-        [...mark([group.live[i]]), div().child(projects.size > 1 ? `${x.run} · ${x.folder.split(/[\\/]/).filter(Boolean).pop()}` : x.run)])));
+      }, [div().child(g.key), div().text_color(t.muted).child(`${g.runs.length} run${g.runs.length === 1 ? "" : "s"}`), ...mark(g.live)]),
+        `CTO ${g.key}, ${g.runs.length} run(s)`, g.live)))
+      .children(group ? [div().px(4).flex_none().text_size(12).text_color(t.muted).child("›")] : [])
+      .children((group?.runs ?? []).slice(0, 8).map((x, i) => named(chip(`chip-${x.dir}`, x.dir === r?.dir, pick(x),
+        [div().child(projects.size > 1 ? `${x.run} · ${x.folder.split(/[\\/]/).filter(Boolean).pop()}` : x.run), ...mark([group.live[i]])]),
+        `Run ${x.run}`, [group.live[i]])));
   }
 
   zoomAt(f, point) {
@@ -371,7 +413,7 @@ export default class OrquestracaoCanvas extends View {
     return v_flex().id("drawer").absolute().right(0).top(BAR).bottom(0).w(460).bg(t.chrome).border_l(1).border_color(t.border)
       .child(h_flex().px(12).py(8).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().flex_1().truncate().text_size(13).text_color(t.foreground).child(this.doc.title))
-        .child(div().id("close").px(6).rounded(5).cursor_pointer().text_color(t.dim).hover((s) => s.bg(t.hover))
+        .child(div().id("close").px(6).rounded(5).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => { this.doc = null; cx.notify(); }).child("✕")))
       .child(div().id("doc").flex_1().min_h(0).overflow_y_scrollbar().px(14).py(10).text_size(12.5 * p.text)
         .child(TextView.markdown(`doc-${this.doc.title}`, this.doc.body)));
@@ -401,7 +443,7 @@ export default class OrquestracaoCanvas extends View {
     const live = liveOf(all, r);
     const states = {};
     for (const c of geo.cols) for (const k of c.roles) states[k] = roleState(geo.byRole[k], live.roles[k]);
-    const ctoState = live.cto ? (live.cto.status === "blocked" ? "blocked" : live.cto.status === "working" ? "working" : "done") : "gone";
+    const ctoState = live.cto ? (live.cto.status === "blocked" ? "blocked" : live.cto.status === "working" ? "working" : "ctoIdle") : "gone";
     const cards = [];
     const P = geo.pos.cto;
     cards.push(this.card(t, p, size, {
@@ -420,7 +462,7 @@ export default class OrquestracaoCanvas extends View {
         id: `role-${k}`, key: k, run: r, x: pos.x, y: pos.y, title: roleLabel(info), agent, guess, state: st, sub,
         model: modelOf(agent, { screen: lv && this.screens[lv.address], info, defaults: r.models }),
         lines: lv && (st === "working" || st === "blocked") ? this.screens[lv.address] : info?.excerpt?.length ? info.excerpt : lv && this.screens[lv.address],
-        footer: info?.verdict, footerGood: good(info?.verdict),
+        footer: info?.verdict, footerGood: bad(info?.verdict) ? "bad" : good(info?.verdict),
         onClick: (cx) => {
           if (lv && (st === "working" || st === "blocked")) run("agent.focus", { terminal: lv.address });
           else if (info?.report || info?.task) this.open(`${roleLabel(info)} · ${r.run}`, info.report ?? info.task, cx);
@@ -468,6 +510,10 @@ export default class OrquestracaoCanvas extends View {
       .child(this.edges(t, p, geo, states, size.W, size.H))
       .children(p.note && r.decisions_tail?.length ? [this.note(t, p, geo.pos.note.x, geo.pos.note.y, r.decisions_tail, r.decisions, r)] : [])
       .children(cards)
+      .children(this.size && this.overflows(geo) ? [div().id("see-all").absolute().right(12).bottom(12).px(10).py(5).rounded(12)
+        .cursor_pointer().bg(t.surface).border(1).border_color(t.border).text_size(12).text_color(t.foreground).hover((s) => s.bg(t.hover))
+        .tooltip("Parte do fluxo está fora da tela: arraste o canvas, ou clique para ver tudo").on_click((_e, cx) => { this.showAll(geo); cx.notify(); })
+        .child("Ver o fluxo inteiro")] : [])
       .child(div().absolute().left(0).top(0).right(0).child(this.toolbar(t, r)))
       .children(this.doc ? [this.drawer(t, p)] : []);
   }

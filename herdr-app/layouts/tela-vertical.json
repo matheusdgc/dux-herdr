@@ -42,7 +42,7 @@
             }
           },
           "size": {
-            "px": 140
+            "px": 150
           }
         },
         {
@@ -63,6 +63,20 @@
         "px": 42
       },
       "resizable": false
+    },
+    {
+      "id": "esperando",
+      "type": "block",
+      "content": {
+        "mod": "orquestracao",
+        "props": {
+          "view": "waiting",
+          "autosize": "esperando"
+        }
+      },
+      "size": {
+        "px": 44
+      }
     },
     {
       "id": "body",
@@ -103,6 +117,16 @@
                 }
               },
               "size": {
+                "weight": 4
+              }
+            },
+            {
+              "id": "canvas",
+              "type": "block",
+              "content": {
+                "mod": "orquestracao-canvas"
+              },
+              "size": {
                 "weight": 3
               }
             },
@@ -110,10 +134,13 @@
               "id": "orquestracao-panel",
               "type": "block",
               "content": {
-                "mod": "orquestracao"
+                "mod": "orquestracao",
+                "props": {
+                  "view": "tree"
+                }
               },
               "size": {
-                "weight": 2
+                "weight": 3
               }
             }
           ]
@@ -173,6 +200,19 @@
                 "weight": 1
               },
               "min": 90
+            },
+            {
+              "id": "sidebar-footer",
+              "type": "block",
+              "content": {
+                "mod": "workspace-chrome",
+                "props": {
+                  "footer": true
+                }
+              },
+              "size": {
+                "px": 69
+              }
             }
           ]
         },
@@ -190,21 +230,9 @@
                 "weight": 1
               },
               "min": 90
-            },
-            {
-              "id": "sidebar-footer",
-              "type": "block",
-              "content": {
-                "mod": "workspace-chrome",
-                "props": {
-                  "footer": true
-                }
-              },
-              "size": {
-                "px": 69
-              }
             }
-          ]
+          ],
+          "hidden": true
         }
       ]
     },

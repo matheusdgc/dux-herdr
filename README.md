@@ -90,14 +90,17 @@ herdr-models remove qwen
 
 O painel do Goat Herdr fica no lado direito da janela, com o título **Goat Herdr**.
 
-- **Esperando você:** no topo, cada CTO ou papel parado esperando você aparece com a pergunta, as opções, o projeto e há quanto tempo espera. Um clique leva ao agente, e a resposta é sempre dada lá.
+- **Resumo no topo:** o título do painel diz o estado do time, como "2 esperando você · 1 trabalhando" (em vermelho quando alguém espera) ou "Time parado".
+- **Teclado:** clique no painel e use ↑/↓ (ou j/k) para andar entre quem espera, CTOs, runs e papéis; Enter abre e Esc sai do painel.
+- **Esperando você:** logo abaixo, cada CTO ou papel parado esperando você aparece com a pergunta, as opções, o projeto e há quanto tempo espera. Um clique leva ao agente, e a resposta é sempre dada lá.
 - **Árvore por CTO:** cada CTO, com os seus runs e, dentro de cada run, os papéis por fase. Quem espera você vem primeiro. O cabeçalho do CTO mostra o estado, o projeto e se a entrevista ainda não gravou o time, e tem botões para abrir o time e ir até o CTO.
-- **Papéis:** cada linha mostra o estado (trabalhando, esperando você, entregou), "refeito N×", o veredito de QA e segurança e a tag do modelo usado. Em runs antigos, a tag mostra o modelo provável, apagado e com "?". Com a prévia ligada, aparecem as últimas linhas da tela de quem trabalha.
+- **Papéis:** cada linha mostra o estado (trabalhando, esperando você, entregou, relatório antigo), "refeito N×" e o veredito inteiro: em vermelho quando reprova ou bloqueia, em verde quando aprova. A tag do modelo só aparece quando o papel usa outro modelo que não o do CTO (Gemini, DeepSeek, Qwen...); em runs antigos, ela mostra o modelo provável, apagado e com "?". Com a prévia ligada, aparecem as últimas linhas da tela de quem trabalha, sem os avisos e réguas da interface do agente.
+- **Estado do run:** "precisa de você", "em andamento", "reprovado na revisão" (QA ou segurança reprovaram), "aprovado" ou "parado".
 - **Arquivar:** um run terminado sai da lista com **Arquivar este run**. A pasta vai para `.herdr/runs/_arquivo` e nada é apagado. A seção **Arquivados**, no fim do painel, restaura.
-- **Botões do topo:** novo CTO, abrir o canvas, canvas ao lado (dividir a tela), atualizar, exibir (preferências e telas) e recolher o painel. São ícones, e o nome aparece ao parar o mouse em cima; em **Exibir → Botões**, escolha **Texto** para ver os nomes escritos. Para trazer o painel de volta, use o bode da barra de abas, que mostra quantos agentes esperam você.
+- **Botões do topo:** novo CTO, abrir o canvas, canvas ao lado (dividir a tela), atualizar, exibir (preferências e telas) e recolher o painel. São ícones, e o nome aparece ao parar o mouse em cima; em **Exibir → Botões**, escolha **Texto** para ver os nomes escritos. Para trazer o painel de volta, use o bode da barra de abas, que mostra "N esperando". Nos layouts sem o painel, o bode leva direto a quem espera você, ou abre o painel por cima.
 - **Modelos:** no fim do painel, cada agente e modelo com o plano, o consumo de hoje e dos últimos 7 dias, o saldo e o último limite. Veja [Consumo dos modelos](#consumo-dos-modelos).
-- **Canvas:** cada run vira um diagrama de fluxo, com o CTO à esquerda e os papéis por fase. Os runs ficam agrupados por CTO. Dá para arrastar os cards; a posição fica salva por run. Os ícones da barra fazem zoom, ajustam à tela, voltam ao arranjo automático, dividem a tela e abrem o Exibir. O canvas abre em janela, em tela dividida ou numa aba da área principal.
-- **Exibir:** botões em ícone ou texto, tamanho do texto e do card, densidade, o que aparece (prévia, modelo, vereditos, decisões), papéis visíveis, ordem dos runs, agrupar por CTO, onde o canvas abre, cores de estado e **Telas**. As preferências valem no painel e no canvas.
+- **Canvas:** cada run vira um diagrama de fluxo, com o CTO à esquerda e os papéis por fase; num espaço mais alto que largo, o fluxo corre de cima para baixo. Os runs ficam agrupados por CTO, e cada chip diz em palavras quando alguém espera você. Quando parte do fluxo fica fora da tela, aparece **Ver o fluxo inteiro**. Dividido, o pane se chama "Canvas do time". Dá para arrastar os cards; a posição fica salva por run. Os ícones da barra fazem zoom, ajustam à tela, voltam ao arranjo automático, dividem a tela e abrem o Exibir. O canvas abre em janela, em tela dividida ou numa aba da área principal.
+- **Exibir:** primeiro **Telas**, com a opção em uso marcada; depois botões em ícone ou texto, tamanho do texto e do card, densidade, o que aparece (prévia, modelo, vereditos, decisões), papéis visíveis, ordem dos runs, agrupar por CTO, onde o canvas abre, e cores de estado. **Padrão** pede uma confirmação antes de apagar as suas escolhas. As preferências valem no painel e no canvas.
 
 ## Consumo dos modelos
 
@@ -148,10 +151,10 @@ Escolha em **exibir → Telas**, ou no PowerShell com `herdr-telas.ps1 <opção>
 |---|---|---|---|---|
 | Uma | `unica` (Visão geral) | `tela-unica`: terminais e painel da orquestração; skillshare recolhido | — | ver o time sem trocar de janela |
 | Uma | `unica-foco` (Foco) | `tela-unica-foco`: terminais largos, painel recolhido; o botão Goat Herdr mostra quantos esperam você | — | escrever código com o máximo de espaço |
-| Uma vertical | `vertical-unica` (Tudo numa coluna) | `tela-vertical`: abas em cima, terminais, painel e, embaixo, espaços e agentes lado a lado (Ctrl+Shift+B recolhe essa faixa) | — | usar o Herdr inteiro num monitor em pé |
-| Duas lado a lado | `horizontal` (Acompanhar) | `trabalho`: terminais e barra lateral | painel à esquerda e canvas à direita | acompanhar o time o tempo todo |
-| Duas lado a lado | `horizontal-canvas` (Canvas em foco) | `trabalho-foco`: só terminais, sem barra lateral (Ctrl+Shift+B traz de volta) | "Esperando você" no topo e o canvas grande | ver o fluxo e responder rápido |
-| Vertical + horizontal | `vertical` (Acompanhar) | `trabalho` | na vertical, painel em cima e canvas embaixo | lista e diagrama juntos |
+| Uma vertical | `vertical-unica` (Tudo numa coluna) | `tela-vertical`: abas; "Esperando você" (uma linha quando ninguém espera, cresce com a fila); terminais, canvas e a árvore do time; embaixo, só os espaços (Ctrl+Shift+B recolhe essa faixa) | — | usar o Herdr inteiro num monitor em pé |
+| Duas lado a lado | `horizontal` (Acompanhar) | `trabalho`: terminais e barra lateral; o bode mostra quem espera e leva até ele | painel à esquerda e canvas à direita | acompanhar o time o tempo todo |
+| Duas lado a lado | `horizontal-canvas` (Canvas em foco) | `trabalho-foco`: só terminais, sem barra lateral (Ctrl+Shift+B traz de volta) | "Esperando você" no topo (cresce com a fila) e o canvas grande | ver o fluxo e responder rápido |
+| Vertical + horizontal | `vertical` (Acompanhar) | `trabalho` | na vertical, "Esperando você", o canvas (de cima para baixo) e a árvore do time | lista e diagrama juntos |
 | Vertical + horizontal | `vertical-lista` (Lista) | `trabalho-foco` | na vertical, o painel inteiro; o canvas abre pelo botão | ver muitos CTOs e papéis de uma vez |
 
 Com duas telas, a outra tela recebe uma segunda instância do Herdr, com a pasta `~\.config\herdr-app-tela2`:

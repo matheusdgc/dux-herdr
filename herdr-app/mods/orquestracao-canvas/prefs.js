@@ -34,7 +34,7 @@ export const DEFAULTS = {
 
 // Abre o canvas do jeito escolhido em "Onde o canvas abre".
 export function openCanvas(run, p = prefs()) {
-  if (p.canvasOpen === "split") return run("pane.split", splitArgs(p));
+  if (p.canvasOpen === "split") return splitCanvas(run, p);
   if (p.canvasOpen === "tab") return run("tab.new", { mod: "orquestracao-canvas", name: "Goat Herdr" });
   return run("mod.open", { name: "orquestracao-canvas" });
 }
@@ -51,6 +51,13 @@ export function toggleRole(role, p = prefs()) {
   const hidden = new Set(p.hideRoles);
   hidden.has(role) ? hidden.delete(role) : hidden.add(role);
   setPref("hideRoles", [...hidden]);
+}
+
+// Divide a tela com o canvas e dá ao pane um nome legível (sem nome, ele mostra o id do mod).
+// pane.split deixa o foco no pane novo, então o pane.rename sem "pane" acerta ele.
+export function splitCanvas(run, p = prefs()) {
+  run("pane.split", splitArgs(p));
+  run("pane.rename", { name: "Canvas do time" });
 }
 
 // Abre o canvas ao lado do painel focado, dividindo a tela.

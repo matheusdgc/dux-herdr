@@ -97,7 +97,7 @@
                 }
               },
               "size": {
-                "px": 140
+                "px": 150
               }
             },
             {
@@ -217,7 +217,8 @@
       "size": {
         "px": 460
       },
-      "min": 220
+      "min": 220,
+      "hidden": true
     },
     {
       "id": "orquestracao-panel",
