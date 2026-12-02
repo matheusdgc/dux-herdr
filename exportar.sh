@@ -11,7 +11,7 @@ core="$(cygpath -u "$APPDATA")/herdr-core"
 rm -rf "$repo/bin" "$repo/herdr-core" "$repo/herdr-app"
 mkdir -p "$repo/bin" "$repo/herdr-core" "$repo/herdr-app/mods" "$repo/herdr-app/layouts"
 
-cp "$HOME"/.local/bin/herdr-{delegate,role,runs,watch,preflight,ctos,models,notify.ps1,telas.ps1} "$repo/bin/"
+cp "$HOME"/.local/bin/herdr-{delegate,role,runs,watch,preflight,ctos,models,uso,notify.ps1,telas.ps1} "$repo/bin/"
 cp -r "$core/templates" "$core/roles" "$core/prompts" "$core/config.toml" "$repo/herdr-core/"
 for m in orquestracao orquestracao-canvas; do
   cp -r "$app/mods/$m" "$repo/herdr-app/mods/"

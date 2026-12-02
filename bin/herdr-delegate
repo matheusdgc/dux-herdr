@@ -81,6 +81,11 @@ report=""; [ -n "$HC_TERMINAL_ID" ] && report=" Endereço do pai para hc send: $
 prompt="Tarefa \"$name\": $task$report"
 prev=""
 TPL_DIR="$(cygpath -u "$APPDATA" 2>/dev/null || echo "$APPDATA")/herdr-core/templates"
+# Each agent's last limit or finished task, for the panel's "Modelos" meter (herdr-uso).
+USO_LOG="$(dirname "$TPL_DIR")/uso.log"
+log_uso() { printf '%s	%s	%s	%s
+' "$(date +%s)" "$1" "$2" "$(printf '%s' "$3" | tr '	
+' '   ' | cut -c1-160)" >> "$USO_LOG" 2>/dev/null; }
 NOTIFY=$(cygpath -w "$(dirname "$0")/herdr-notify.ps1" 2>/dev/null)
 
 # The window shows a terminal labelled herdr.space=<id> as a tab in that space: use the caller's.
@@ -129,6 +134,7 @@ for tpl in "${chain[@]}"; do
     prov=$(echo "$cmd" | grep -o '"model":"[^"/]*' | cut -d'"' -f4)
     if ! provider_ready "$prov"; then
       echo "[herdr-delegate] $t: sem login do provedor $prov no OpenCode (opencode auth login); passando para o próximo" >&2
+      log_uso "$tpl" sem-login "$prov"
       continue
     fi
     # A send to an agent still booting can be dropped, and Enter doesn't unstick OpenCode once a
@@ -201,6 +207,7 @@ $prompt" 2>&1)
   screen=$(hc read "$t" --lines 120 2>&1)
   if echo "$screen" | is_limit; then
     echo "[herdr-delegate] $t: atingiu o limite; passando para o próximo" >&2
+    log_uso "$tpl" limite "$(echo "$screen" | grep -iE "$LIMIT_RE" | tail -1)"
     hc kill "$t" >/dev/null 2>&1; hc rm "$t" >/dev/null 2>&1
     prev="$tpl"
     prompt="Você está ASSUMINDO a tarefa \"$name\" porque o agente $prev ficou sem limite no meio dela. Antes de agir, recupere o que ele já fez no ai-memory deste projeto (memory_handoff_list, memory_query \"$name\", memory_recent) e confira o estado real dos arquivos. Últimas linhas da tela dele: <<<$(echo "$screen" | quote_tail)>>> Tarefa original: $task$report"
@@ -210,6 +217,7 @@ $prompt" 2>&1)
     echo "[herdr-delegate] $t: parado esperando uma pessoa. Veja: hc read $t" >&2; exit 2
   fi
   echo "[herdr-delegate] $t: terminou (hc read $t)" >&2
+  log_uso "$tpl" ok ""
   if [ -n "$HERDR_AGENT_FILE" ]; then   # which agent and model did the work (herdr-role sets the path)
     # Only the agent's own family: a Claude screen can quote "DeepSeek V4.1" from the files it read.
     case "$tpl" in

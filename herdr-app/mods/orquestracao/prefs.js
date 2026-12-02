@@ -28,6 +28,8 @@ export const DEFAULTS = {
   groupByCto: true,   // painel em árvore: cada CTO com os seus runs
   showCtos: true,     // seção de CTOs no topo do painel
   runOrder: "recent", // ordem dos runs: "recent" | "active" (ativos primeiro) | "name"
+  buttons: "icons",   // botões do painel, do canvas e da barra de abas: "icons" | "text"
+  showUsage: true,    // seção "Modelos" no painel: plano, consumo e saldo de cada modelo
 };
 
 // Abre o canvas do jeito escolhido em "Onde o canvas abre".

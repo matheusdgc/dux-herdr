@@ -56,6 +56,13 @@ function ago(ms) {
   return h < 24 ? `há ${h} h` : `há ${Math.floor(h / 24)} d`;
 }
 
+// 1234 -> "1,2 mil", 53186884 -> "53,2 M" tokens.
+function fmtTokens(n) {
+  const f = (x) => x.toFixed(1).replace(".", ",").replace(/,0$/, "");
+  if (n < 1000) return `${n} tok`;
+  return n < 1e6 ? `${f(n / 1e3)} mil tok` : `${f(n / 1e6)} M tok`;
+}
+
 // What a role shows: a live terminal wins; otherwise its report on disk.
 function roleState(r, live) {
   if (live) {
@@ -107,6 +114,74 @@ export default class Orquestracao extends View {
     this.asks = {};             // address -> { kind, msg, since } of an agent waiting for the person
     cx.timer.every(3000, (cx) => { if (window()?.visible !== false && !this.doc) this.readAsks(cx); });
     this.readAsks(cx);
+    this.usage = null;          // herdr-uso: plan, usage and balance of each model
+    this.readUsage(cx);
+    cx.timer.every(300000, (cx) => { if (window()?.visible !== false) this.readUsage(cx); });
+  }
+
+  // herdr-uso reads the agents' own logs (the first run of the day can take ~30 s) and asks
+  // OpenRouter/DeepSeek for the balance at most every 10 min.
+  readUsage(cx) {
+    if (this.usageBusy || !prefs().showUsage) return;
+    this.usageBusy = true;
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("python", [`${home()}/.local/bin/herdr-uso`], { timeout: 120000 });
+        if (r.stdout) { this.usage = JSON.parse(r.stdout); this.usageAt = Date.now(); this.usageError = null; }
+        else this.usageError = (r.stderr || "sem resposta").trim().split("\n").pop();
+      } catch (e) {
+        this.usageError = String(e?.message ?? e);
+      } finally {
+        this.usageBusy = false;
+        cx.notify();
+      }
+    });
+  }
+
+  // "Modelos": each agent or model with its plan, today's and the week's usage, balance and limit.
+  usageSection(t, p) {
+    const k = p.text, c = stateColors(t, p), list = this.usage ?? [];
+    const open = this.usageOpen !== false;
+    const head = h_flex().id("usage").mx(6).px(6).py(4).gap(6).rounded(6).items_center().cursor_pointer()
+      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.usageOpen = !open; cx.notify(); })
+      .child(svg(`${CHROME}/${open ? "chevron-down" : "chevron-right"}.svg`).size(12 * k).flex_none().text_color(t.dim))
+      .child(svg("mods/orquestracao/icons/gauge.svg").size(12 * k).flex_none().text_color(t.dim))
+      .child(div().flex_1().text_size(11.5 * k).text_color(t.dim).child("Modelos: plano, consumo e saldo"))
+      .children(this.usageBusy ? [div().text_size(10.5 * k).text_color(t.dim).child("lendo…")] : []);
+    const body = () => {
+      if (this.usageError && !list.length) return [div().px(12).py(4).text_size(11 * k).text_color(c.blocked).child(`Não deu para ler o consumo: ${this.usageError}`)];
+      if (!list.length) return [div().px(12).py(4).text_size(11 * k).text_color(t.dim).child("Lendo o consumo dos agentes…")];
+      return list.map((e) => this.usageRow(t, p, e)).concat([
+        div().px(12).pt(4).text_size(10 * k).text_color(t.dim)
+          .child(`Tokens: entrada + saída, sem leitura de cache. Atualizado ${ago(this.usageAt)}. Plano: herdr-uso plano <nome> "<texto>".`)]);
+    };
+    return v_flex().pt(6).pb(10).child(head).when(open, (el) => el.children(body()));
+  }
+
+  usageRow(t, p, e) {
+    const k = p.text, c = stateColors(t, p);
+    const amount = (n) => e.unidade === "pedidos" ? `${n} ${n === 1 ? "pedido" : "pedidos"}` : fmtTokens(n);
+    const st = e.estado, warn = st && st.tipo !== "ok";
+    const max = Math.max(1, ...(e.dias ?? []));
+    return v_flex().mx(6).pl(12).pr(8).py(5).gap(3)
+      .child(h_flex().gap(8).items_center()
+        .child(h_flex().flex_1().min_w(0).child(modelTag(t, e.agente, e.rotulo, k)))
+        .child(div().flex_none().text_size(11.5 * k).text_color(t.foreground).child(`hoje ${amount(e.hoje)}`)))
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(10.5 * k).text_color(t.dim)
+          .child([e.plano ?? "plano não informado", `7 dias ${amount(e.semana)}`, e.custo ? `US$ ${e.custo.toFixed(2).replace(".", ",")}` : null].filter(Boolean).join(" · ")))
+        // 7 bars, one per day, today on the right (only where the agent records usage per day).
+        .children(e.dias ? [h_flex().h(14 * k).gap(1).items_end().flex_none()
+          .tooltip(`Últimos 7 dias, hoje à direita: ${e.dias.map(amount).join(", ")}`)
+          .children(e.dias.map((v, i) => div().w(3 * k).h(Math.max(1, (v / max) * 14 * k)).rounded(1)
+            .bg(i === e.dias.length - 1 ? c.working : t.dim).opacity(v ? 1 : 0.35)))] : []))
+      .children(e.saldo ? [v_flex().gap(2)
+        .child(div().text_size(10.5 * k).text_color(t.muted).child(`Saldo: ${e.saldo.texto}`))
+        .children(e.saldo.usado != null ? [div().h(3).w_full().rounded(2).bg(t.border)
+          .child(div().h(3).rounded(2).w(`${Math.min(100, Math.round(e.saldo.usado * 100))}%`).bg(e.saldo.usado > 0.85 ? c.blocked : c.working))] : [])] : [])
+      .children(st ? [h_flex().gap(5).items_center()
+        .child(div().w(6 * k).h(6 * k).rounded(4).flex_none().bg(warn ? c.blocked : c.done))
+        .child(div().truncate().text_size(10.5 * k).text_color(warn ? t.foreground : t.dim).child(st.texto))] : []);
   }
 
   // The runs the panel shows, in the chosen order and number.
@@ -265,11 +340,15 @@ export default class Orquestracao extends View {
     return p.model && agent ? modelTag(t, agent, modelOf(agent, { screen, info, defaults: runObj.models }), p.text, guess) : null;
   }
 
-  // An icon button with its name as a tooltip (and for screen readers).
-  iconButton(t, p, id, icon, label, fn) {
-    return div().id(id).p(5).rounded(6).flex_none().cursor_pointer().hover((s) => s.bg(t.hover))
+  // A header button: the icon, or the short name when Exibir → Botões is "Texto". The full name
+  // is always the tooltip (and the screen readers' name).
+  iconButton(t, p, id, icon, label, fn, short = label) {
+    const text = p.buttons === "text";
+    return div().id(id).px(text ? 6 : 5).py(text ? 3 : 5).rounded(6).flex_none().cursor_pointer().text_color(t.muted)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground))
       .tooltip(label).accessibility_label(label).on_click(fn)
-      .child(svg(`mods/orquestracao/icons/${icon}.svg`).size(15 * p.text).text_color(t.muted));
+      .child(text ? div().text_size(11.5 * p.text).child(short)
+        : svg(`mods/orquestracao/icons/${icon}.svg`).size(15 * p.text).text_color(t.muted));
   }
 
   button(t, p, id, label, fn) {
@@ -537,6 +616,10 @@ export default class Orquestracao extends View {
           div().px(10).pb(2).text_size(11).text_color(t.dim).child("No painel, o card muda o espaço entre as linhas."),
           this.seg(t, p, "density", "Densidade", [["compact", "Compacta"], ["comfy", "Confortável"]]),
         ]))
+        .child(this.group(t, "Botões", [
+          this.seg(t, p, "buttons", "Botões do painel, do canvas e da barra", [["icons", "Ícones"], ["text", "Texto"]]),
+          div().px(10).pb(2).text_size(11).text_color(t.dim).child("Com ícones, o nome aparece ao parar o mouse em cima."),
+        ]))
         .child(this.group(t, "O que aparece", [
           this.toggle(t, p, "screen", "Prévia da tela", "últimas linhas do agente; no painel, só de quem trabalha ou espera você"),
           this.seg(t, p, "lines", "Linhas da prévia", [[4, S(4)], [9, S(9)], [14, S(14)]]),
@@ -556,6 +639,7 @@ export default class Orquestracao extends View {
           this.toggle(t, p, "showWaiting", "Esperando você", "perguntas e permissões pendentes, no topo"),
           this.toggle(t, p, "groupByCto", "Agrupar por CTO", "cada CTO com os seus runs; desligado, uma lista só"),
           this.toggle(t, p, "showCtos", "CTOs no topo", "quando não agrupa por CTO"),
+          this.toggle(t, p, "showUsage", "Modelos", "plano, consumo e saldo de cada modelo, no fim do painel"),
           this.seg(t, p, "runOrder", "Ordem dos runs", [["recent", "Recentes"], ["active", "Ativos antes"], ["name", "Nome"]]),
           this.roleChips(t, p),
         ]))
@@ -662,12 +746,14 @@ export default class Orquestracao extends View {
   toggleView(t) {
     const node = findNode(layout(), PANEL), on = node && !node.hidden;
     const n = waiting(terminals()), c = stateColors(t, prefs());
+    const text = prefs().buttons === "text";
+    const label = `Goat Herdr: ${on ? "esconder" : "mostrar"} o painel${n ? ` · ${n} esperando você` : ""}`;
     return h_flex().size_full().pr(6).items_center().justify_end().bg(t.chrome).border_b(1).border_color(t.border)
-      .child(h_flex().id("toggle-orquestracao").h(26).px(8).gap(6).flex_none().items_center().rounded(6).cursor_pointer()
+      .child(h_flex().id("toggle-orquestracao").h(26).px(text ? 8 : 6).gap(6).flex_none().items_center().rounded(6).cursor_pointer()
         .text_size(12).bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted)
-        .hover((s) => s.bg(t.hover)).on_click(() => run("layout.toggle", { id: PANEL }))
-        .child(svg(`${CHROME}/panel-right.svg`).size(14).flex_none().text_color(on ? t.foreground : t.dim))
-        .child("Goat Herdr")
+        .hover((s) => s.bg(t.hover)).tooltip(label).accessibility_label(label).on_click(() => run("layout.toggle", { id: PANEL }))
+        .child(svg("mods/orquestracao/icons/goat.svg").size(16).flex_none().text_color(on ? t.foreground : t.muted))
+        .children(text ? ["Goat Herdr"] : [])
         .children(n ? [h_flex().px(5).h(16).rounded(8).items_center().bg(c.blocked).text_size(10.5).text_color(t.background).child(String(n))] : []));
   }
 
@@ -697,17 +783,18 @@ export default class Orquestracao extends View {
     const runs = this.visibleRuns(p, all);
     const empty = this.loaded && !runs.length && !(p.groupByCto && all.some((x) => x.state === "live" && x.template === "cto"));
     return v_flex().size_full().bg(t.chrome)
-      .child(h_flex().px(12).pt(10).pb(6).items_center().justify_between()
+      // Text buttons don't fit beside the title in a narrow panel: they go on a row of their own, wrapping.
+      .child((p.buttons === "text" ? v_flex().gap(4) : h_flex().items_center().justify_between()).px(12).pt(10).pb(6)
         .child(div().id("title").cursor_pointer().text_size(13 * p.text).font_semibold().text_color(t.foreground)
           .on_click((_e, cx) => this.refresh(cx)).child("Goat Herdr"))   // click: read the runs again
-        .child(h_flex().gap(1).items_center()
-          .child(this.iconButton(t, p, "newcto", "user-plus", "Novo CTO", () => openNewCto()))
-          .child(this.iconButton(t, p, "canvas", "workflow", "Abrir o canvas", () => openCanvas(run, p)))
-          .child(this.iconButton(t, p, "split", "columns-2", "Canvas ao lado (dividir a tela)", () => run("pane.split", splitArgs(p))))
-          .child(this.iconButton(t, p, "reload", "refresh", "Atualizar", (_e, cx) => this.refresh(cx)))
-          .child(this.iconButton(t, p, "prefs", "sliders", "Exibir: preferências e telas", () => openPrefs()))
+        .child(h_flex().gap(1).items_center().flex_wrap().when(p.buttons === "text", (el) => el.ml(-6))
+          .child(this.iconButton(t, p, "newcto", "user-plus", "Novo CTO", () => openNewCto(), "Novo CTO"))
+          .child(this.iconButton(t, p, "canvas", "workflow", "Abrir o canvas", () => openCanvas(run, p), "Canvas"))
+          .child(this.iconButton(t, p, "split", "columns-2", "Canvas ao lado (dividir a tela)", () => run("pane.split", splitArgs(p)), "Dividir"))
+          .child(this.iconButton(t, p, "reload", "refresh", "Atualizar", (_e, cx) => { this.refresh(cx); this.readUsage(cx); }, "Atualizar"))
+          .child(this.iconButton(t, p, "prefs", "sliders", "Exibir: preferências e telas", () => openPrefs(), "Exibir"))
           // Collapse only where the tab bar has the button that brings the panel back.
-          .children(findNode(layout(), "orquestracao-toggle") ? [this.iconButton(t, p, "collapse", "panel-right-close", "Recolher o painel", () => run("layout.hide", { id: PANEL }))] : [])))
+          .children(findNode(layout(), "orquestracao-toggle") ? [this.iconButton(t, p, "collapse", "panel-right-close", "Recolher o painel", () => run("layout.hide", { id: PANEL }), "Recolher")] : [])))
       .child(div().id("list").flex_1().min_h(0).overflow_y_scrollbar()
         .child(v_flex()
           .children([view !== "tree" && p.showWaiting && this.waitingSection(t, p, all), !p.groupByCto && p.showCtos && this.ctoSection(t, p, all)].filter(Boolean))
@@ -719,6 +806,6 @@ export default class Orquestracao extends View {
           .children(p.groupByCto
             ? this.ctoGroups(all, runs).map((g) => this.ctoGroup(t, p, all, g, runs[0]))
             : runs.map((r, i) => this.runCard(t, p, r, all, i)))
-          .children([this.archivedSection(t, p)].filter(Boolean))));
+          .children([this.archivedSection(t, p), p.showUsage && this.usageSection(t, p)].filter(Boolean))));
   }
 }

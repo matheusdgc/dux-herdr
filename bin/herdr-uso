@@ -1,0 +1,368 @@
+#!/usr/bin/env python
+"""herdr-uso: plano, consumo e saldo de cada agente e modelo do Goat Herdr, para o painel.
+
+Fontes, todas desta máquina (nada sai daqui, exceto a consulta de saldo ao próprio provedor):
+- Claude Code: os registros em ~/.claude/projects (tokens por dia) e o plano da conta em ~/.claude.json.
+- OpenCode (DeepSeek e os modelos do herdr-models): `opencode stats`, com tokens e custo por modelo.
+- Antigravity: os pedidos em ~/.gemini/antigravity-cli/history.jsonl (ele não grava tokens).
+- Saldo: OpenRouter (/api/v1/credits) e DeepSeek API (/user/balance), com a chave que já está na
+  variável <PROVEDOR>_API_KEY ou no login do OpenCode. Os outros provedores não informam saldo.
+- Limite: o herdr-delegate anota em uso.log quando um agente fica sem limite ou termina uma tarefa.
+
+Tokens = entrada + saída + escrita de cache (a leitura de cache fica de fora: é barata e enorme).
+
+Uso:
+  herdr-uso                       JSON para o painel
+  herdr-uso plano <nome> "<texto>"  o plano que aparece (ex.: claude "Max 5x"); texto vazio apaga
+  herdr-uso --self-test
+"""
+import glob, json, os, re, shutil, subprocess, sys, time, urllib.request
+from datetime import datetime, timedelta
+from pathlib import Path
+
+HOME = Path.home()
+CORE = Path(os.environ.get('HERDR_CORE_DIR') or Path(os.environ.get('APPDATA', HOME / 'AppData/Roaming')) / 'herdr-core')
+CACHE = CORE / 'uso-cache.json'
+NET_TTL = 600          # segundos entre consultas de saldo ao provedor
+STALE = 24 * 3600      # um limite mais velho que isso já não aparece
+PROV = {'openrouter': 'OpenRouter', 'openai': 'OpenAI', 'deepseek': 'DeepSeek', 'anthropic': 'Anthropic API',
+        'google': 'Google', 'groq': 'Groq', 'mistral': 'Mistral', 'ollama': 'Ollama local', 'lmstudio': 'LM Studio local'}
+
+
+def jload(path, default):
+    try:
+        return json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return default
+
+
+def jsave(path, data):
+    CORE.mkdir(parents=True, exist_ok=True)
+    tmp = Path(str(path) + '.tmp')
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+    os.replace(tmp, path)
+
+
+def day(ts):
+    return datetime.fromtimestamp(ts).strftime('%Y-%m-%d')
+
+
+def days7():
+    today = datetime.now().date()
+    return [(today - timedelta(days=i)).isoformat() for i in range(7)]
+
+
+# ---- Claude Code: tokens por dia, lidos só do que cresceu desde a última vez
+
+def claude_tokens(cache):
+    files = cache.setdefault('claude', {})
+    cutoff = time.time() - 8 * 86400
+    seen = set()
+    for f in glob.glob(str(HOME / '.claude/projects/**/*.jsonl'), recursive=True):
+        try:
+            st = os.stat(f)
+        except OSError:
+            continue
+        if st.st_mtime < cutoff:
+            continue
+        seen.add(f)
+        ent = files.get(f)
+        if not ent or ent['size'] > st.st_size:
+            ent = files[f] = {'size': 0, 'days': {}, 'last': []}
+        if ent['size'] == st.st_size:
+            continue
+        with open(f, 'rb') as fh:
+            fh.seek(ent['size'])
+            chunk = fh.read(st.st_size - ent['size'])
+        end = chunk.rfind(b'\n') + 1      # só linhas completas; o resto fica para a próxima
+        last = ent['last']
+        for line in chunk[:end].splitlines():
+            if b'"usage"' not in line or b'"assistant"' not in line:
+                continue
+            try:
+                d = json.loads(line)
+                msg = d.get('message') or {}
+                u = msg.get('usage') or {}
+                mid = msg.get('id') or d.get('requestId')
+            except (ValueError, AttributeError):
+                continue
+            if not u or (mid and mid in last):   # a mesma resposta aparece em várias linhas
+                continue
+            if mid:
+                last.append(mid)
+                del last[:-40]
+            n = (u.get('input_tokens') or 0) + (u.get('output_tokens') or 0) + (u.get('cache_creation_input_tokens') or 0)
+            ts = d.get('timestamp')
+            try:
+                k = day(datetime.fromisoformat(ts.replace('Z', '+00:00')).timestamp()) if ts else day(st.st_mtime)
+            except ValueError:
+                k = day(st.st_mtime)
+            ent['days'][k] = ent['days'].get(k, 0) + n
+        ent['size'] += end
+    for f in list(files):
+        if f not in seen:
+            del files[f]
+    total = {}
+    for ent in files.values():
+        for k, n in ent['days'].items():
+            total[k] = total.get(k, 0) + n
+    return total
+
+
+def claude_plan():
+    oa = jload(HOME / '.claude.json', {}).get('oauthAccount') or {}
+    tier = (oa.get('userRateLimitTier') or oa.get('organizationRateLimitTier') or '').lower()
+    m = re.search(r'max_(\d+)x', tier)
+    if m:
+        return f'Max {m.group(1)}x'
+    kind = (oa.get('organizationType') or '').lower()
+    if 'max' in kind:
+        return 'Max'
+    if 'pro' in kind:
+        return 'Pro'
+    if 'team' in kind or 'enterprise' in kind:
+        return kind.replace('claude_', '').capitalize()
+    return 'API' if os.environ.get('ANTHROPIC_API_KEY') else None
+
+
+# ---- OpenCode: tokens e custo por modelo
+
+def opencode_stats(days):
+    exe = shutil.which('opencode')
+    if not exe:
+        return []
+    try:
+        out = subprocess.run([exe, 'stats', '--days', str(days), '--models', '--json'], capture_output=True, text=True, timeout=60, encoding='utf-8').stdout
+        return json.loads(out).get('models') or []
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+
+
+def oc_key(m):
+    return f"{m['model'].get('providerID', '')}/{m['model'].get('id', '')}".lower()
+
+
+def oc_tokens(m):
+    t = m.get('tokens') or {}
+    return (t.get('input') or 0) + (t.get('output') or 0) + (t.get('reasoning') or 0) + ((t.get('cache') or {}).get('write') or 0)
+
+
+# ---- Antigravity: pedidos por dia
+
+def agy_prompts():
+    total = {}
+    try:
+        with open(HOME / '.gemini/antigravity-cli/history.jsonl', encoding='utf-8') as fh:
+            for line in fh:
+                try:
+                    ts = json.loads(line).get('timestamp')
+                except ValueError:
+                    continue
+                if ts:
+                    k = day(ts / 1000)
+                    total[k] = total.get(k, 0) + 1
+    except OSError:
+        pass
+    return total
+
+
+# ---- Saldo no provedor
+
+def api_key(provider):
+    env = os.environ.get(provider.upper().replace('-', '_') + '_API_KEY')
+    if env:
+        return env
+    for base in (os.environ.get('XDG_DATA_HOME'), HOME / '.local/share', os.environ.get('LOCALAPPDATA'), os.environ.get('APPDATA')):
+        if base:
+            auth = jload(Path(base) / 'opencode/auth.json', {}).get(provider) or {}
+            if auth.get('key'):
+                return auth['key']
+    return None
+
+
+def fetch(url, key):
+    req = urllib.request.Request(url, headers={'Authorization': f'Bearer {key}', 'User-Agent': 'goat-herdr'})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.loads(r.read().decode('utf-8'))
+
+
+def balance(provider, cache):
+    """{'texto', 'usado' (0..1 ou None)} ou None quando o provedor não informa saldo."""
+    if provider not in ('openrouter', 'deepseek'):
+        return None
+    net = cache.setdefault('saldo', {})
+    hit = net.get(provider)
+    if hit and time.time() - hit['em'] < NET_TTL:
+        return hit['valor']
+    key = api_key(provider)
+    if not key:
+        val = {'texto': 'sem login no provedor', 'usado': None}
+    else:
+        try:
+            if provider == 'openrouter':
+                d = fetch('https://openrouter.ai/api/v1/credits', key).get('data') or {}
+                total, used = float(d.get('total_credits') or 0), float(d.get('total_usage') or 0)
+                val = {'texto': f'US$ {brl(total - used)} de {brl(total)}', 'usado': (used / total) if total else None}
+            else:
+                info = (fetch('https://api.deepseek.com/user/balance', key).get('balance_infos') or [{}])[0]
+                val = {'texto': f"{info.get('currency', '')} {brl(float(info.get('total_balance') or 0))}".strip(), 'usado': None}
+        except Exception as e:   # rede fora, chave inválida: mostra e tenta de novo depois
+            val = {'texto': f'saldo indisponível ({type(e).__name__})', 'usado': None}
+    net[provider] = {'em': time.time(), 'valor': val}
+    return val
+
+
+def brl(x):
+    return f'{x:,.2f}'.replace(',', 'X').replace('.', ',').replace('X', '.')
+
+
+# ---- Limites anotados pelo herdr-delegate
+
+def last_events():
+    ev = {}
+    try:
+        for line in (CORE / 'uso.log').read_text(encoding='utf-8', errors='replace').splitlines()[-500:]:
+            parts = line.split('\t')
+            if len(parts) >= 3 and parts[0].isdigit():
+                ev[parts[1]] = {'em': int(parts[0]), 'tipo': parts[2], 'texto': parts[3] if len(parts) > 3 else ''}
+    except OSError:
+        pass
+    return ev
+
+
+def state_of(tpl, events):
+    e = events.get(tpl)
+    if not e or time.time() - e['em'] > STALE:
+        return None
+    hora = datetime.fromtimestamp(e['em']).strftime('%H:%M')
+    if e['tipo'] == 'limite':
+        reset = re.search(r'resets?\s+(?:at\s+)?([0-9:apm ]+)', e['texto'], re.I)
+        return {'tipo': 'limite', 'texto': f'sem limite desde {hora}' + (f'; volta {reset.group(1).strip()}' if reset else ''), 'em': e['em']}
+    if e['tipo'] == 'sem-login':
+        return {'tipo': 'sem-login', 'texto': 'pulado: sem login do provedor', 'em': e['em']}
+    return {'tipo': 'ok', 'texto': f'última tarefa às {hora}', 'em': e['em']}
+
+
+# ---- Junta tudo
+
+def entries():
+    cache = jload(CACHE, {})
+    plans = jload(CORE / 'planos.json', {})
+    models = jload(CORE / 'models.json', {}).get('models', {})
+    events = last_events()
+    week = days7()
+    today = week[0]
+    out = []
+
+    def add(nome, rotulo, agente, plano, porDia=None, unidade='tokens', custo=None, saldo=None, serie=True):
+        porDia = porDia or {}
+        out.append({
+            'nome': nome, 'rotulo': rotulo, 'agente': agente, 'plano': plans.get(nome) or plano,
+            'unidade': unidade, 'hoje': porDia.get(today, 0), 'semana': sum(porDia.get(k, 0) for k in week),
+            'dias': [porDia.get(k, 0) for k in reversed(week)] if serie else None, 'custo': custo, 'saldo': saldo,
+            'estado': state_of(f'{nome}-dev', events),
+        })
+
+    if shutil.which('claude'):
+        add('claude', 'Claude', 'claude', claude_plan(), claude_tokens(cache))
+
+    if shutil.which('opencode'):
+        today_oc, week_oc = opencode_stats(0), opencode_stats(7)
+        claimed = {m['model'].lower() for m in models.values() if m.get('model')}
+
+        def oc_days(match):
+            # opencode stats dá o total do período: hoje e "os 6 dias antes" viram dois pontos.
+            t = sum(oc_tokens(m) for m in today_oc if match(oc_key(m)))
+            w = sum(oc_tokens(m) for m in week_oc if match(oc_key(m)))
+            c = sum(m.get('cost') or 0 for m in week_oc if match(oc_key(m)))
+            return {today: t, week[1]: max(w - t, 0)}, c
+
+        ds, cost = oc_days(lambda k: 'deepseek' in k and k not in claimed)
+        add('deepseek', 'DeepSeek', 'deepseek', 'OpenCode grátis, limite diário', ds, custo=cost or None, serie=False)
+        for nome, m in models.items():
+            if not m.get('model'):
+                continue
+            want = m['model'].lower()
+            d, c = oc_days(lambda k, w=want: k == w or k.endswith('/' + w.split('/', 1)[-1]))
+            prov = want.split('/', 1)[0]
+            name = PROV.get(prov, prov.capitalize())
+            add(nome, m.get('label') or nome, nome, f'{name}, pré-pago' if prov in ('openrouter', 'deepseek') else name,
+                d, custo=c or None, saldo=balance(prov, cache), serie=False)
+
+    if shutil.which('agy'):
+        add('antigravity', 'Antigravity', 'antigravity', 'Conta Google', agy_prompts(), unidade='pedidos')
+
+    for nome, m in models.items():   # programas cadastrados por comando: sem fonte de consumo
+        if m.get('comando'):
+            add(nome, m.get('label') or nome, nome, plans.get(nome) or 'plano não informado')
+
+    jsave(CACHE, cache)
+    return out
+
+
+def self_test():
+    import tempfile
+    global HOME, CORE, CACHE
+    ok = True
+    with tempfile.TemporaryDirectory() as tmp:
+        HOME, CORE = Path(tmp), Path(tmp) / 'core'
+        CACHE = CORE / 'uso-cache.json'
+        proj = HOME / '.claude/projects/x'
+        proj.mkdir(parents=True)
+        now = datetime.now().astimezone().isoformat()
+        line = lambda mid, n: json.dumps({'type': 'assistant', 'timestamp': now, 'message': {'id': mid, 'usage': {'input_tokens': n, 'output_tokens': 1, 'cache_read_input_tokens': 999}}}) + '\n'
+        f = proj / 's.jsonl'
+        f.write_text(line('a', 10) + line('a', 10) + line('b', 20), encoding='utf-8')
+        cache = {}
+        got = claude_tokens(cache).get(day(time.time()))
+        if got != 32:
+            print('claude tokens (dedup, sem cache read):', got); ok = False
+        with open(f, 'a', encoding='utf-8') as fh:
+            fh.write(line('c', 5) + '{"type":"assistant","message":{"usage"')   # linha incompleta fica para depois
+        got = claude_tokens(cache).get(day(time.time()))
+        if got != 38:
+            print('claude incremental:', got); ok = False
+        CORE.mkdir()
+        t = int(time.time())
+        (CORE / 'uso.log').write_text(f"{t - 90000}\tqwen-dev\tlimite\tvelho\n{t}\tclaude-dev\tlimite\tYou've hit your limit · resets 5pm\n{t}\tdeepseek-dev\tok\t\n", encoding='utf-8')
+        ev = last_events()
+        s = state_of('claude-dev', ev)
+        if not s or s['tipo'] != 'limite' or 'volta 5pm' not in s['texto']:
+            print('limite claude:', s); ok = False
+        if state_of('qwen-dev', ev) is not None:
+            print('limite velho ainda aparece'); ok = False
+        if (state_of('deepseek-dev', ev) or {}).get('tipo') != 'ok':
+            print('ok deepseek'); ok = False
+        os.environ.pop('OPENROUTER_API_KEY', None)
+        for v in ('XDG_DATA_HOME', 'LOCALAPPDATA', 'APPDATA'):
+            os.environ[v] = tmp
+        if (balance('openrouter', {}) or {}).get('texto') != 'sem login no provedor':
+            print('saldo sem chave'); ok = False
+        if balance('openai', {}) is not None:
+            print('openai não tem saldo'); ok = False
+        if brl(1234.5) != '1.234,50':
+            print('brl', brl(1234.5)); ok = False
+    print('self-test ok' if ok else 'self-test FALHOU')
+    return 0 if ok else 1
+
+
+def main(argv):
+    if argv[:1] == ['--self-test']:
+        return self_test()
+    if argv[:1] == ['plano'] and len(argv) == 3:
+        plans = jload(CORE / 'planos.json', {})
+        if argv[2].strip():
+            plans[argv[1]] = argv[2].strip()
+        else:
+            plans.pop(argv[1], None)
+        jsave(CORE / 'planos.json', plans)
+        return 0
+    if argv:
+        print(__doc__)
+        return 64
+    print(json.dumps(entries()))   # ASCII: o painel lê a saída sem depender do código de página
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

@@ -33,7 +33,7 @@ O instalador:
 |---|---|---|
 | Herdr (`herdr-app`) e herdr-core (`hc`) | a janela e os terminais | sim |
 | Git for Windows em `C:\Program Files\Git` | Git Bash, o shell dos terminais e dos scripts | sim |
-| Python 3 (comando `python` no PATH) | `herdr-runs`, `herdr-ctos`, `herdr-watch`, `herdr-preflight` | sim |
+| Python 3 (comando `python` no PATH) | `herdr-runs`, `herdr-ctos`, `herdr-uso`, `herdr-watch`, `herdr-preflight` | sim |
 | Claude Code (`claude`) | o CTO e o template `claude-dev` | sim |
 | OpenCode (`opencode`), com o modelo `opencode/deepseek-v4.1-flash-free` | o template `deepseek-dev` | para o failover |
 | Antigravity CLI (`agy`) | o template `antigravity-dev` | para o failover |
@@ -94,9 +94,27 @@ O painel do Goat Herdr fica no lado direito da janela, com o título **Goat Herd
 - **Árvore por CTO:** cada CTO, com os seus runs e, dentro de cada run, os papéis por fase. Quem espera você vem primeiro. O cabeçalho do CTO mostra o estado, o projeto e se a entrevista ainda não gravou o time, e tem botões para abrir o time e ir até o CTO.
 - **Papéis:** cada linha mostra o estado (trabalhando, esperando você, entregou), "refeito N×", o veredito de QA e segurança e a tag do modelo usado. Em runs antigos, a tag mostra o modelo provável, apagado e com "?". Com a prévia ligada, aparecem as últimas linhas da tela de quem trabalha.
 - **Arquivar:** um run terminado sai da lista com **Arquivar este run**. A pasta vai para `.herdr/runs/_arquivo` e nada é apagado. A seção **Arquivados**, no fim do painel, restaura.
-- **Ícones do topo** (o nome aparece ao passar o mouse): novo CTO, abrir o canvas, canvas ao lado (dividir a tela), atualizar, exibir (preferências e telas) e recolher o painel. Para trazer o painel de volta, use o botão **Goat Herdr** da barra de abas, que mostra quantos agentes esperam você.
+- **Botões do topo:** novo CTO, abrir o canvas, canvas ao lado (dividir a tela), atualizar, exibir (preferências e telas) e recolher o painel. São ícones, e o nome aparece ao parar o mouse em cima; em **Exibir → Botões**, escolha **Texto** para ver os nomes escritos. Para trazer o painel de volta, use o bode da barra de abas, que mostra quantos agentes esperam você.
+- **Modelos:** no fim do painel, cada agente e modelo com o plano, o consumo de hoje e dos últimos 7 dias, o saldo e o último limite. Veja [Consumo dos modelos](#consumo-dos-modelos).
 - **Canvas:** cada run vira um diagrama de fluxo, com o CTO à esquerda e os papéis por fase. Os runs ficam agrupados por CTO. Dá para arrastar os cards; a posição fica salva por run. Os ícones da barra fazem zoom, ajustam à tela, voltam ao arranjo automático, dividem a tela e abrem o Exibir. O canvas abre em janela, em tela dividida ou numa aba da área principal.
-- **Exibir:** tamanho do texto e do card, densidade, o que aparece (prévia, modelo, vereditos, decisões), papéis visíveis, ordem dos runs, agrupar por CTO, onde o canvas abre, cores de estado e **Telas**. As preferências valem no painel e no canvas.
+- **Exibir:** botões em ícone ou texto, tamanho do texto e do card, densidade, o que aparece (prévia, modelo, vereditos, decisões), papéis visíveis, ordem dos runs, agrupar por CTO, onde o canvas abre, cores de estado e **Telas**. As preferências valem no painel e no canvas.
+
+## Consumo dos modelos
+
+A seção **Modelos** do painel lê o `herdr-uso`, que junta o que cada agente já grava nesta máquina:
+
+| Agente | Plano | Consumo | Saldo |
+|---|---|---|---|
+| Claude | o da conta (Pro, Max 5x, Max 20x) | tokens por dia, dos registros do Claude Code | o Claude não informa; o limite aparece quando é atingido |
+| DeepSeek (OpenCode grátis) | grátis, limite diário | tokens de hoje e da semana (`opencode stats`) | não tem; o limite aparece quando é atingido |
+| Modelos do `herdr-models` pelo OpenCode | o provedor | tokens e custo (`opencode stats`) | OpenRouter e DeepSeek API: o saldo e uma barra do quanto já foi gasto |
+| Antigravity | conta Google | pedidos por dia (ele não grava tokens) | não informa |
+
+- Tokens contam entrada, saída e escrita de cache. A leitura de cache fica de fora, porque é barata e passa de milhões por dia.
+- O saldo é consultado no próprio provedor, com a chave que já está no login do OpenCode ou na variável `<PROVEDOR>_API_KEY`, no máximo a cada 10 minutos. Nada mais sai da máquina.
+- Quando um agente fica sem limite, o `herdr-delegate` anota, e o painel mostra "sem limite desde 14:32" (com a hora de volta, quando o aviso traz) por até 24 horas.
+- A primeira leitura do dia pode levar uns 30 segundos; as outras, 2 ou 3. O painel atualiza a cada 5 minutos e no botão atualizar.
+- Para corrigir o plano que aparece: `herdr-uso plano claude "Max 20x"`. Texto vazio volta ao detectado.
 
 ## Telas
 
@@ -122,7 +140,7 @@ Com duas telas, a outra tela recebe uma segunda instância do Herdr, com a pasta
 
 | Pasta | Vai para | O quê |
 |---|---|---|
-| `bin/` | `~\.local\bin` | `herdr-models` (cadastro de modelos de qualquer provedor), `herdr-delegate` (roda um agente com a cadeia de modelos e o failover), `herdr-role` (um papel do time), `herdr-runs` (os runs em JSON, arquivar e restaurar), `herdr-ctos` (o que cada CTO faz), `herdr-watch` (notifica quando um CTO espera você), `herdr-preflight` (confere o projeto antes do time começar), `herdr-notify.ps1` (notificação do Windows), `herdr-telas.ps1` (as opções de telas) |
+| `bin/` | `~\.local\bin` | `herdr-models` (cadastro de modelos de qualquer provedor), `herdr-uso` (plano, consumo e saldo de cada modelo), `herdr-delegate` (roda um agente com a cadeia de modelos e o failover), `herdr-role` (um papel do time), `herdr-runs` (os runs em JSON, arquivar e restaurar), `herdr-ctos` (o que cada CTO faz), `herdr-watch` (notifica quando um CTO espera você), `herdr-preflight` (confere o projeto antes do time começar), `herdr-notify.ps1` (notificação do Windows), `herdr-telas.ps1` (as opções de telas) |
 | `herdr-core/` | `%APPDATA%\herdr-core` | templates dos agentes, `prompts/cto.md` (instruções do CTO), papéis globais e `roles/workflows.md`, `config.toml` (Git Bash como shell) |
 | `herdr-app/mods/` | `~\.config\herdr-app\mods` | `orquestracao` (painel, Exibir, Novo CTO) e `orquestracao-canvas` |
 | `herdr-app/layouts/` | `~\.config\herdr-app\layouts` | `orquestra`, `tela-unica`, `tela-unica-foco`, `tela-vertical`, `trabalho`, `trabalho-foco` (os da segunda tela, o `herdr-telas.ps1` cria) |

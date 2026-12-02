@@ -315,9 +315,12 @@ export default class OrquestracaoCanvas extends View {
 
   toolbar(t, r) {
     // Icon buttons (the orquestracao mod's icons), each with its name as a tooltip.
-    const btn = (id, icon, label, fn) => div().id(id).p(6).rounded(6).flex_none().cursor_pointer().hover((s) => s.bg(t.hover))
+    // Exibir → Botões "Texto": the short name (the part before ":") instead of the icon.
+    const text = prefs().buttons === "text";
+    const btn = (id, icon, label, fn) => div().id(id).px(text ? 7 : 6).py(text ? 3 : 6).rounded(6).flex_none().cursor_pointer()
+      .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
       .tooltip(label).accessibility_label(label).on_click((e, cx) => { fn(e, cx); cx.notify(); })
-      .child(svg(`mods/orquestracao/icons/${icon}.svg`).size(15).text_color(t.muted));
+      .child(text ? div().text_size(12).child(label.split(":")[0]) : svg(`mods/orquestracao/icons/${icon}.svg`).size(15).text_color(t.muted));
     return h_flex().h(BAR).px(12).gap(6).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .child(div().text_size(13).font_semibold().text_color(t.foreground).pr(8).child("Goat Herdr"))
       .child(this.runPicker(t, r))
