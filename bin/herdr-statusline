@@ -97,11 +97,13 @@ def install(path):
     except ValueError:
         print(f'   {path} não é um JSON válido; a linha de status ficou de fora')
         return 1
-    if d.get('statusLine'):
+    if d.get('statusLine') and 'herdr-statusline' not in d['statusLine'].get('command', ''):
         print('   o Claude Code já tem uma linha de status; para ver o % do limite no painel, chame o herdr-statusline nela')
         return 0
-    # Caminho absoluto: o Antigravity pode rodar o comando fora do bash, onde $HOME não existe.
-    d['statusLine'] = {'type': 'command', 'command': f'python "{Path(__file__).resolve().as_posix()}"'}
+    # Caminho absoluto e sem aspas: o Antigravity roda o comando sem shell ($HOME não existe e as
+    # aspas viram parte do nome). Só põe aspas quando o caminho tem espaço.
+    me = Path(__file__).resolve().as_posix()
+    d['statusLine'] = {'type': 'command', 'command': f'python "{me}"' if ' ' in me else f'python {me}'}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(d, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     print(f'   linha de status ligada em {path} (dá o % do limite ao painel)')
