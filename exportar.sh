@@ -13,7 +13,7 @@ mkdir -p "$repo/bin" "$repo/herdr-core" "$repo/herdr-app/mods" "$repo/herdr-app/
 
 cp "$HOME"/.local/bin/herdr-{delegate,role,runs,watch,preflight,ctos,models,uso,statusline,notify.ps1,telas.ps1} "$repo/bin/"
 cp -r "$core/templates" "$core/roles" "$core/prompts" "$core/config.toml" "$repo/herdr-core/"
-for m in orquestracao orquestracao-canvas goat-abas; do
+for m in orquestracao orquestracao-canvas goat-abas goat-chrome; do
   cp -r "$app/mods/$m" "$repo/herdr-app/mods/"
 done
 cp "$app"/layouts/{orquestra,tela-unica,tela-unica-foco,tela-vertical,trabalho,trabalho-foco}.json "$repo/herdr-app/layouts/"

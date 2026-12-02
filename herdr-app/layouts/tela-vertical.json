@@ -185,7 +185,7 @@
               "id": "brand",
               "type": "block",
               "content": {
-                "mod": "workspace-chrome"
+                "mod": "goat-chrome"
               },
               "size": {
                 "px": 46

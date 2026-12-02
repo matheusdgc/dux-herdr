@@ -40,7 +40,8 @@ $alvos = @(
   @{ de = "herdr-core\prompts"; para = (Join-Path $core "prompts") },
   @{ de = "herdr-app\mods\orquestracao"; para = (Join-Path $app "mods\orquestracao") },
   @{ de = "herdr-app\mods\orquestracao-canvas"; para = (Join-Path $app "mods\orquestracao-canvas") },
-  @{ de = "herdr-app\mods\goat-abas"; para = (Join-Path $app "mods\goat-abas") }
+  @{ de = "herdr-app\mods\goat-abas"; para = (Join-Path $app "mods\goat-abas") },
+  @{ de = "herdr-app\mods\goat-chrome"; para = (Join-Path $app "mods\goat-chrome") }
 )
 New-Item -ItemType Directory -Force $backup | Out-Null
 foreach ($a in $alvos) {
