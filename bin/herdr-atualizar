@@ -13,11 +13,27 @@ Regra: um arquivo que a pessoa não mexeu (igual ao hash do manifesto) é substi
 mexeu fica, e a versão nova vai ao lado como <nome>.novo. A linha chain: dos papéis é sempre a local.
 """
 import contextlib, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, time
+
+# O repositório é público: uma verificação em segundo plano nunca abre pedido de login.
+os.environ.setdefault('GIT_TERMINAL_PROMPT', '0')
+os.environ.setdefault('GCM_INTERACTIVE', 'never')
 from pathlib import Path
 
 MARCA_GERADO = 'herdr-models: gerado'
 MODS = ('orquestracao', 'orquestracao-canvas', 'goat-abas', 'goat-chrome')
 CHAIN = re.compile(r'(?m)^chain:[ \t]*(.*?)[ \t]*(?=\r?$)')
+TRAVA_VELHA = 1800   # segundos: uma trava mais velha é de uma aba fechada no meio
+
+
+def _cadeia(texto):
+    """A linha chain: do cabeçalho do papel (entre os dois ---); None sem cabeçalho ou sem a linha."""
+    fim = texto.find('\n---', 3) if texto.startswith('---') else -1
+    return CHAIN.search(texto, 0, fim) if fim >= 0 else None
+
+
+def _chave(p):
+    """Caminho como chave do manifesto: no Windows, maiúsculas e minúsculas são o mesmo arquivo."""
+    return os.path.normcase(str(p))
 
 
 def sha(p):
@@ -60,8 +76,9 @@ def decidir(dest, novo, manifesto, anterior):
     if atual == novo:
         return 'igual'
     h = hashlib.sha256(atual).hexdigest()
-    if str(dest) in manifesto:
-        return 'substituir' if manifesto[str(dest)] == h else 'novo'
+    salvo = {_chave(k): v for k, v in manifesto.items()}.get(_chave(dest))
+    if salvo is not None:
+        return 'substituir' if salvo == h else 'novo'
     if anterior is None:
         return 'substituir'   # instalação antiga sem histórico: substitui com backup, como o instalador antigo
     return 'substituir' if atual == anterior else 'novo'
@@ -70,11 +87,11 @@ def decidir(dest, novo, manifesto, anterior):
 def cadeia_local(texto_novo, texto_local, agentes, modelos=()):
     """O papel novo com a linha chain: desta máquina. Sem papel local, filtra a cadeia nova pelos
     templates em uso (mesma regra do configurar.ps1); cadeia vazia vira claude-dev."""
-    m = CHAIN.search(texto_novo)
+    m = _cadeia(texto_novo)
     if not m:
         return texto_novo
     if texto_local is not None:
-        local = CHAIN.search(texto_local)
+        local = _cadeia(texto_local)
         cadeia = local.group(1) if local else m.group(1)
     else:
         uso = {'claude-dev'} | {f'{a}-dev' for a in agentes if a != 'claude'} | {f'{n}-dev' for n in modelos}
@@ -121,7 +138,10 @@ def ler_manifesto(appdata):
 
 
 def git(clone, *args, check=True):
-    r = subprocess.run(['git', '-C', str(clone), *args], capture_output=True)
+    try:
+        r = subprocess.run(['git', '-C', str(clone), *args], capture_output=True)
+    except OSError:
+        raise RuntimeError('git não encontrado no PATH')
     if check and r.returncode:
         raise RuntimeError(r.stderr.decode('utf-8', 'replace').strip() or f'git {args[0]} falhou')
     return r
@@ -150,7 +170,11 @@ def _uso(appdata):
 
 def _sem_cadeia(b):
     """O papel sem a linha chain:, para a cadeia local não contar como edição."""
-    return CHAIN.sub('chain:', b.decode('utf-8', 'replace')).encode('utf-8') if b is not None else None
+    if b is None:
+        return None
+    t = b.decode('utf-8', 'replace')
+    m = _cadeia(t)
+    return (t[:m.start()] + 'chain:' + t[m.end():] if m else t).encode('utf-8')
 
 
 def _rel_backup(dest, home, appdata):
@@ -195,6 +219,7 @@ def restaurar(backup, home, appdata):
 def instalar(clone, home, appdata, anterior_commit=None, primeira=False):
     clone, home, appdata = Path(clone), Path(home), Path(appdata)
     man = (ler_manifesto(appdata) or {}).get('arquivos', {})
+    salvo = {_chave(k): v for k, v in man.items()}
     roles = appdata / 'herdr-core/roles'
     agentes, modelos = _uso(appdata)
     novo_man, trocas, novos, mantidos, apagados = {}, [], [], [], []   # trocas: (destino, conteúdo)
@@ -211,8 +236,8 @@ def instalar(clone, home, appdata, anterior_commit=None, primeira=False):
             h = hashlib.sha256(atual).hexdigest()
             if atual == cmp(novo):
                 decisao = 'igual' if dest.read_bytes() == novo else 'substituir'
-            elif str(dest) in man:
-                decisao = 'substituir' if man[str(dest)] == h else 'novo'
+            elif _chave(dest) in salvo:
+                decisao = 'substituir' if salvo[_chave(dest)] == h else 'novo'
             else:
                 decisao = 'substituir' if anterior is None or atual == cmp(anterior) else 'novo'
         else:
@@ -262,27 +287,29 @@ def instalar(clone, home, appdata, anterior_commit=None, primeira=False):
     (backup / 'criados.json').write_text(json.dumps(criados, ensure_ascii=False, indent=2), encoding='utf-8')
     r['backup'] = str(backup)
 
-    # Tudo pronto numa pasta temporária; só então troca, arquivo por arquivo.
-    stage = Path(tempfile.mkdtemp(prefix='.herdr-atualizar-', dir=home))
+    # Tudo pronto ao lado de cada destino (mesmo disco, para os.replace); só então troca, um por um.
+    prontos, atual = [], None
     try:
-        prontos = []
-        for n, (dest, conteudo) in enumerate(trocas):
-            p = stage / str(n)
+        for dest, conteudo in trocas:
+            atual = dest
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            p = dest.with_name(f'.{dest.name}.herdr-tmp')
             p.write_bytes(conteudo)
             prontos.append((dest, p))
-        atual = None
-        try:
-            for dest, p in prontos:
-                atual = dest
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(p, dest)
-            for d in apagados:
-                atual = d
-                Path(d).unlink()
-        except OSError:
-            raise FalhaTroca(atual, backup, restaurar(backup, home, appdata))
+        for dest, p in prontos:
+            atual = dest
+            os.replace(p, dest)
+        for d in apagados:
+            atual = d
+            Path(d).unlink()
+    except OSError:
+        raise FalhaTroca(atual, backup, restaurar(backup, home, appdata))
     finally:
-        shutil.rmtree(stage, ignore_errors=True)
+        for _, p in prontos:
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass
     podar_backups(home)
     return r
 
@@ -355,7 +382,12 @@ def self_test():
             assert remover({str(gone): sha_of(b'a')}, {gone}) == []
             assert remover({str(tmp / 'sumiu'): sha_of(b'a')}, set()) == []
 
-        for nome, fn in [('decidir', t_decidir), ('cadeia_local', t_cadeia), ('destinos', t_destinos), ('remover', t_remover)]:
+        def t_cadeia_so_no_cabecalho():
+            papel = '---\nlabel: x\n---\nchain: corpo\n'
+            assert cadeia_local(papel, None, []) == papel
+            assert _sem_cadeia(papel.encode()) == papel.encode()
+
+        for nome, fn in [('decidir', t_decidir), ('cadeia_local', t_cadeia), ('destinos', t_destinos), ('remover', t_remover), ('cadeia_so_no_cabecalho', t_cadeia_so_no_cabecalho)]:
             caso(nome, fn)
 
         # ---- instalar: cada caso com clone, home e appdata próprios
@@ -449,6 +481,7 @@ def self_test():
             assert bin_(h, 'herdr-y').read_text(encoding='utf-8') == 'y1'
             assert not bin_(h, 'herdr-z').exists()
             assert man_de(a) == antes
+            assert not list(h.rglob('*.herdr-tmp')), 'sobrou arquivo da preparação'
 
         def t_arquivo_travado_restaura_o_resto():
             # O arquivo travado continua travado na hora de restaurar: o resto volta mesmo assim.
@@ -479,6 +512,17 @@ def self_test():
                 os.replace, shutil.copy2 = real_replace, real_copy
             assert bin_(h, 'herdr-x').read_text(encoding='utf-8') == 'x1'
             assert not bin_(h, 'herdr-z').exists()
+
+        def t_manifesto_ignora_maiusculas():
+            c, h, a = cenario('caixa')
+            instalar(c, h, a, None, True)
+            m = man_de(a)
+            m['arquivos'] = {k.upper(): v for k, v in m['arquivos'].items()}
+            (a / 'herdr-core/goat-herdr-instalacao.json').write_text(json.dumps(m), encoding='utf-8')
+            bin_(h, 'herdr-x').write_text('editado', encoding='utf-8')
+            (c / 'bin/herdr-x').write_text('x2', encoding='utf-8')
+            instalar(c, h, a, None, False)
+            assert bin_(h, 'herdr-x').read_text(encoding='utf-8') == 'editado'
 
         def t_apaga_papel_que_saiu():
             c, h, a = cenario('papel-saiu')
@@ -513,7 +557,7 @@ def self_test():
         for nome, fn in [('instala_e_grava_manifesto', t_instala_e_grava_manifesto),
                          ('atualiza_respeitando_edicao', t_atualiza_respeitando_edicao),
                          ('papel_mantem_cadeia', t_papel_mantem_cadeia), ('apaga_o_que_saiu', t_apaga_o_que_saiu),
-                         ('falha_no_meio_restaura', t_falha_no_meio_restaura), ('arquivo_travado_restaura_o_resto', t_arquivo_travado_restaura_o_resto), ('apaga_papel_que_saiu', t_apaga_papel_que_saiu),
+                         ('falha_no_meio_restaura', t_falha_no_meio_restaura), ('arquivo_travado_restaura_o_resto', t_arquivo_travado_restaura_o_resto), ('apaga_papel_que_saiu', t_apaga_papel_que_saiu), ('manifesto_ignora_maiusculas', t_manifesto_ignora_maiusculas),
                          ('shared_so_na_primeira', t_shared_so_na_primeira), ('mantem_5_backups', t_mantem_5_backups)]:
             caso(nome, fn)
 
@@ -620,11 +664,37 @@ def self_test():
             assert atualizar(False, h, a, entrada=lambda q: perguntas.append(q) or 'n') == 5
             assert perguntas and (h / '.local/bin/herdr-x').read_text(encoding='utf-8') == 'x1'
 
+        def t_status_como_objeto():
+            hc_falso([{'name': 'cto-site', 'status': {'state': 'working'}, 'template': 'cto'}])
+            assert trabalhando() == ['cto-site']
+
+        def t_sem_git():
+            src, origin, c, h, a = repo('sem-git')
+            path = os.environ['PATH']
+            os.environ['PATH'] = str(tmp / 'vazio')
+            try:
+                codigo, info = verificar(a)
+            finally:
+                os.environ['PATH'] = path
+            assert codigo == 2 and info.get('erro'), info
+
+        def t_atualizacao_em_andamento():
+            src, origin, c, h, a = repo('trava')
+            publicar(src, origin, 'bin/herdr-x', 'x2', 'Melhora o x')
+            trava = a / 'herdr-core/goat-herdr-atualizando.lock'
+            trava.write_text('outra', encoding='utf-8')
+            assert atualizar(True, h, a) == 6
+            assert (h / '.local/bin/herdr-x').read_text(encoding='utf-8') == 'x1'
+            os.utime(trava, (time.time() - 3600, time.time() - 3600))   # trava velha: de uma aba fechada
+            assert atualizar(True, h, a) == 0 and not trava.exists()
+
         try:
             for nome, fn in [('verificar_em_dia', t_verificar_em_dia), ('verificar_com_nova', t_verificar_com_nova),
                              ('verificar_sem_rede', t_verificar_sem_rede), ('atualiza', t_atualiza), ('resumo_desde_o_instalado', t_resumo_desde_o_instalado),
                              ('clone_sujo_para', t_clone_sujo_para), ('selftest_falha_volta', t_selftest_falha_volta),
-                             ('agente_trabalhando_pergunta', t_agente_trabalhando_pergunta)]:
+                             ('agente_trabalhando_pergunta', t_agente_trabalhando_pergunta),
+                             ('status_como_objeto', t_status_como_objeto), ('sem_git', t_sem_git),
+                             ('atualizacao_em_andamento', t_atualizacao_em_andamento)]:
                 with contextlib.redirect_stdout(io.StringIO()):   # só o código de saída importa aqui
                     caso(nome, fn)
         finally:
@@ -707,6 +777,8 @@ def _buscar(clone):
         r = subprocess.run(['git', '-C', str(clone), 'fetch', '-q'], capture_output=True, timeout=60)
     except subprocess.TimeoutExpired:
         return 'o GitHub não respondeu em 60 s'
+    except OSError:
+        return 'git não encontrado no PATH'
     return _curto(r.stderr.decode('utf-8', 'replace')) if r.returncode else None
 
 
@@ -736,8 +808,9 @@ def trabalhando():
         terms = json.loads(r.stdout.decode('utf-8', 'replace') or '{}').get('terminals') or []
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return []
+    estado = lambda t: t['status'].get('state') if isinstance(t.get('status'), dict) else t.get('status')
     return [t.get('name') or t.get('address') for t in terms
-            if t.get('status') == 'working' and (t.get('template') or str(t.get('name', '')).startswith('cto'))]
+            if estado(t) == 'working' and (t.get('template') or str(t.get('name', '')).startswith('cto'))]
 
 
 def _self_tests(home):
@@ -769,8 +842,36 @@ def _recarregar_layout():
         pass   # Herdr fechado: o layout novo vale na próxima abertura
 
 
+def _travar(appdata):
+    """Uma atualização por vez (o botão da faixa e o de Exibir podem ser clicados juntos)."""
+    trava = Path(appdata) / 'herdr-core/goat-herdr-atualizando.lock'
+    trava.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if time.time() - trava.stat().st_mtime > TRAVA_VELHA:
+            trava.unlink()
+    except OSError:
+        pass
+    try:
+        os.close(os.open(trava, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    except FileExistsError:
+        return None
+    return trava
+
+
 def atualizar(sim, home=HOME, appdata=APPDATA, entrada=input):
-    """0 ok | 1 troca falhou | 2 sem clone ou sem rede | 3 clone com mudanças | 4 self-test falhou | 5 cancelado."""
+    """0 ok | 1 troca falhou | 2 sem clone ou sem rede | 3 clone com mudanças | 4 self-test falhou
+    | 5 cancelado | 6 outra atualização rodando."""
+    trava = _travar(appdata)
+    if trava is None:
+        print('Já tem uma atualização rodando, em outra aba. Espere ela terminar.')
+        return 6
+    try:
+        return _atualizar(sim, home, appdata, entrada)
+    finally:
+        trava.unlink(missing_ok=True)
+
+
+def _atualizar(sim, home, appdata, entrada):
     man, clone = _clone(appdata)
     if clone is None:
         print(SEM_CLONE)
@@ -812,6 +913,7 @@ def atualizar(sim, home=HOME, appdata=APPDATA, entrada=input):
     falhou = _self_tests(home)
     if falhou:
         nao_voltaram = restaurar(r['backup'], home, appdata) if r['backup'] else []
+        sync_modelos(home)   # os templates gerados voltam a seguir o modelo base anterior
         git(clone, 'reset', '-q', '--keep', anterior)
         print(f'O teste do {falhou} falhou com a versão nova, então voltei tudo como estava ({anterior[:7]}).')
         if nao_voltaram:

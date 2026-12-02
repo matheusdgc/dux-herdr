@@ -132,7 +132,8 @@ async function checkUpdate() {
 }
 function startUpdate() {
   // The strip stays until the manifest changes (updateDue): if the update fails, it is still there.
-  run("tab.new", { name: "Atualizando Goat Herdr", argv: ["C:\\Program Files\\Git\\bin\\bash.exe", "-lc", "herdr-atualizar; exec bash"], focus: true });
+  // tab.new runs argv inside the person's shell, which stays open after it: the summary stays readable.
+  run("tab.new", { name: "Atualizando Goat Herdr", argv: ["C:\\Program Files\\Git\\bin\\bash.exe", "-lc", "herdr-atualizar"], focus: true });
 }
 const changes = (n) => `${n} ${n === 1 ? "mudança" : "mudanças"}`;
 
@@ -174,7 +175,9 @@ export default class Orquestracao extends View {
     this.readUsage(cx);
     cx.timer.every(300000, (cx) => { if (window()?.visible !== false) this.readUsage(cx); });
     if (!props()?.view) {   // one check per panel, not per block of the layout
-      cx.spawn(checkIfDue);
+      // On open, a check older than 10 min is done again (the 6 h rule alone survives a restart in shared.json).
+      const u = shared(UPDATE);
+      cx.spawn(!(u?.busy) && Date.now() - (u?.em ?? 0) > 600000 ? checkUpdate : checkIfDue);
       cx.timer.every(60000, (cx) => cx.spawn(checkIfDue));
     }
   }

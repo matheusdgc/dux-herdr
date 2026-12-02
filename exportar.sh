@@ -15,14 +15,14 @@ cp "$HOME"/.local/bin/herdr-{delegate,role,runs,watch,preflight,ctos,models,uso,
 cp -r "$core/templates" "$core/roles" "$core/prompts" "$core/config.toml" "$repo/herdr-core/"
 # Fora: os templates que o herdr-models gera em cada máquina (cada uma gera os seus no sync).
 { grep -lZ 'herdr-models: gerado' "$repo/herdr-core/templates/"*.md || true; } | xargs -0 -r rm --
-# Fora: as versões novas que o herdr-atualizar deixou ao lado de um arquivo editado.
 for m in orquestracao orquestracao-canvas goat-abas goat-chrome; do
   cp -r "$app/mods/$m" "$repo/herdr-app/mods/"
 done
 cp "$app"/layouts/{orquestra,tela-unica,tela-unica-foco,tela-vertical,trabalho,trabalho-foco}.json "$repo/herdr-app/layouts/"
 # Fora: capturas de tela e os arquivos de tipos que o próprio Herdr gera para o editor.
 find "$repo/herdr-app" \( -name 'herdr-shot*.png' -o -name 'gpui-kit.d.ts' -o -name 'jsconfig.json' \) -delete
-find "$repo/bin" "$repo/herdr-core" "$repo/herdr-app" -name '*.novo' -delete
+# Fora: as versões novas que o herdr-atualizar deixa ao lado de um arquivo editado, e sobras de uma troca.
+find "$repo/bin" "$repo/herdr-core" "$repo/herdr-app" \( -name '*.novo' -o -name '*.herdr-tmp' \) -delete
 # As preferências do Exibir (painel e canvas), guardadas pelo app em shared.json.
 python -c "import json,sys; d=json.load(open(sys.argv[1],encoding='utf-8')).get('orquestracao.prefs'); json.dump(d,open(sys.argv[2],'w',encoding='utf-8'),ensure_ascii=False,indent=2)" \
   "$(cygpath -w "$app/shared.json")" "$(cygpath -w "$repo/herdr-app/prefs.json")"
@@ -36,4 +36,8 @@ git commit -q -m "$1"
 git push -q origin HEAD
 echo "Gravado e enviado: $(git log -1 --format='%h %s')"
 # O manifesto desta máquina passa a apontar para o commit novo (o painel não mostra uma atualização que não existe).
-python "$HOME/.local/bin/herdr-atualizar" --instalar "$(cygpath -w "$repo")" >/dev/null
+if ! saida=$(python "$HOME/.local/bin/herdr-atualizar" --instalar "$(cygpath -w "$repo")" 2>&1); then
+  echo "$saida"
+  echo "Aviso: o manifesto desta máquina não mudou, então o painel pode mostrar uma atualização que não existe."
+  echo "Resolva o erro acima e rode: herdr-atualizar --instalar \"$repo\""
+fi
