@@ -14,6 +14,7 @@ import { prefs, setPref, resetPrefs, stateColors, splitArgs, splitCanvas, openCa
 import { screenLines, roleTerminals, phases, roleLabel, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName } from "./team.js";
 
 const CHROME = "mods/workspace-chrome";
+const BRAND = "#FF7029";   // Goat Herdr orange (assets/goat-herdr-logo.svg in the repo)
 const PANEL = "orquestracao-panel";   // this panel's node in layouts/orquestra.json; hidden state is the layout's
 
 function findNode(node, id) {
@@ -837,7 +838,7 @@ export default class Orquestracao extends View {
           const first = waitingAgents(terminals())[0];
           return first ? run("agent.focus", { terminal: first.address }) : run("mod.open", { name: "orquestracao" });
         })
-        .child(svg("mods/orquestracao/icons/goat.svg").size(16).flex_none().text_color(on ? t.foreground : t.muted))
+        .child(svg("mods/orquestracao/icons/goat.svg").size(18).flex_none().text_color(BRAND))   // the Goat Herdr mark, always in its orange
         .children(text ? ["Goat Herdr"] : [])
         .children(n ? [h_flex().px(6).h(16).rounded(8).items_center().bg(c.blocked).text_size(10.5).text_color(t.background).child(`${n} esperando`)] : []));
   }

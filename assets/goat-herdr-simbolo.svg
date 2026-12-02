@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="585" height="585" viewBox="44 150 585 585" role="img" aria-labelledby="title desc">
+  <title id="title">Goat Herdr — símbolo</title>
+  <desc id="desc">Símbolo vetorial do bode com chifre em arco e fluxo integrado ao olho.</desc>
+  <g id="fundo-grafite">
+    <rect x="44" y="150" width="585" height="585" fill="#17171B"/>
+  </g>
+  <g id="simbolo" fill="#FF7029">
+    <path fill-rule="evenodd" d="M477 369
+      C445 300 366 259 280 259
+      C180 259 92 331 92 422
+      C92 487 150 550 222 573
+      C166 534 128 482 128 429
+      C128 365 195 314 268 314
+      C313 314 354 331 383 364
+      L190 624 L374 627 L430 544
+      C444 548 460 549 474 552
+      C469 571 475 587 483 601
+      L491 585
+      C498 598 502 611 500 627
+      C514 616 522 595 522 575
+      C522 566 524 559 527 554
+      C548 554 565 537 574 516
+      C560 512 547 506 546 491
+      C555 498 566 502 576 506
+      C582 506 582 497 579 486
+      C572 460 548 435 524 407
+      C518 385 497 368 478 357
+      Z
+      M259 606 L409 401 H454 L463 393 H489 L505 409
+      L489 426 H463 L454 418 H421 L383 470 L403 485 H455 V503
+      H396 L371 486 L283 606 Z"/>
+  </g>
+</svg>
