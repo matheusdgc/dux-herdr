@@ -163,18 +163,38 @@ export default class Orquestracao extends View {
     const amount = (n) => e.unidade === "pedidos" ? `${n} ${n === 1 ? "pedido" : "pedidos"}` : fmtTokens(n);
     const st = e.estado, warn = st && st.tipo !== "ok";
     const max = Math.max(1, ...(e.dias ?? []));
+    const lim = e.limites?.janelas;
+    // The runtime ignores toLocale* options: format by hand.
+    const hhmm = (d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    const resets = (w) => {
+      if (!w.volta) return "";
+      const d = new Date(w.volta * 1000);
+      if (w.volta - Date.now() / 1000 < 86400) return ` · zera às ${hhmm(d)}`;
+      return ` · zera ${["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][d.getDay()]} ${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")} ${hhmm(d)}`;
+    };
     return v_flex().mx(6).pl(12).pr(8).py(5).gap(3)
       .child(h_flex().gap(8).items_center()
         .child(h_flex().flex_1().min_w(0).child(modelTag(t, e.agente, e.rotulo, k)))
-        .child(div().flex_none().text_size(11.5 * k).text_color(t.foreground).child(`hoje ${amount(e.hoje)}`)))
+        // With the plan's % (Claude), the headline is the 5-hour window; tokens go to the line below.
+        .child(div().flex_none().text_size(11.5 * k).text_color(lim?.[0]?.usado > 85 ? c.blocked : t.foreground)
+          .child(lim?.length ? `${lim[0].nome}: ${lim[0].usado}%` : `hoje ${amount(e.hoje)}`)))
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(10.5 * k).text_color(t.dim)
-          .child([e.plano ?? "plano não informado", `7 dias ${amount(e.semana)}`, e.custo ? `US$ ${e.custo.toFixed(2).replace(".", ",")}` : null].filter(Boolean).join(" · ")))
+          .child([e.plano ?? "plano não informado", lim?.length ? `hoje ${amount(e.hoje)}` : null, `7 dias ${amount(e.semana)}`, e.custo ? `US$ ${e.custo.toFixed(2).replace(".", ",")}` : null].filter(Boolean).join(" · ")))
         // 7 bars, one per day, today on the right (only where the agent records usage per day).
         .children(e.dias ? [h_flex().h(14 * k).gap(1).items_end().flex_none()
           .tooltip(`Últimos 7 dias, hoje à direita: ${e.dias.map(amount).join(", ")}`)
           .children(e.dias.map((v, i) => div().w(3 * k).h(Math.max(1, (v / max) * 14 * k)).rounded(1)
             .bg(i === e.dias.length - 1 ? c.working : t.dim).opacity(v ? 1 : 0.35)))] : []))
+      // % of the plan's limit per window (Claude Code's status line writes it; see herdr-statusline).
+      .children((lim ?? []).map((w) => v_flex().gap(2)
+        .child(div().text_size(10.5 * k).text_color(t.muted).child(`Limite de ${w.nome}: ${w.usado}% usado${resets(w)}`))
+        .child(div().h(3).w_full().rounded(2).bg(t.border)
+          .child(div().h(3).rounded(2).w(`${Math.min(100, w.usado)}%`).bg(w.usado > 85 ? c.blocked : c.working)))))
+      .children(lim && e.limites.em && Date.now() / 1000 - e.limites.em > 1800
+        ? [div().text_size(10 * k).text_color(t.dim).child(`% lido ${ago(e.limites.em * 1000)}, da última sessão do Claude Code`)] : [])
+      .children(e.agente === "claude" && !lim
+        ? [div().text_size(10 * k).text_color(t.dim).child("O % do limite aparece depois que uma sessão do Claude Code responder (linha de status).")] : [])
       .children(e.saldo ? [v_flex().gap(2)
         .child(div().text_size(10.5 * k).text_color(t.muted).child(`Saldo: ${e.saldo.texto}`))
         .children(e.saldo.usado != null ? [div().h(3).w_full().rounded(2).bg(t.border)

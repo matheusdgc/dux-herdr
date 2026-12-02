@@ -109,6 +109,23 @@ def claude_tokens(cache):
     return total
 
 
+def claude_limits():
+    """% do limite do plano, gravado pela linha de status do Claude Code (herdr-statusline)."""
+    d = jload(CORE / 'claude-limites.json', None)
+    if not d:
+        return None
+    now = time.time()
+    out = []
+    for key, nome in (('five_hour', '5 horas'), ('seven_day', 'semana')):
+        w = d.get(key)
+        if not w:
+            continue
+        volta = w.get('volta')
+        zerou = bool(volta) and volta < now      # a janela já virou desde a última leitura
+        out.append({'nome': nome, 'usado': 0 if zerou else round(w['usado']), 'volta': None if zerou else volta})
+    return {'em': d.get('em'), 'janelas': out} if out else None
+
+
 def claude_plan():
     oa = jload(HOME / '.claude.json', {}).get('oauthAccount') or {}
     tier = (oa.get('userRateLimitTier') or oa.get('organizationRateLimitTier') or '').lower()
@@ -254,17 +271,17 @@ def entries():
     today = week[0]
     out = []
 
-    def add(nome, rotulo, agente, plano, porDia=None, unidade='tokens', custo=None, saldo=None, serie=True):
+    def add(nome, rotulo, agente, plano, porDia=None, unidade='tokens', custo=None, saldo=None, serie=True, limites=None):
         porDia = porDia or {}
         out.append({
             'nome': nome, 'rotulo': rotulo, 'agente': agente, 'plano': plans.get(nome) or plano,
             'unidade': unidade, 'hoje': porDia.get(today, 0), 'semana': sum(porDia.get(k, 0) for k in week),
             'dias': [porDia.get(k, 0) for k in reversed(week)] if serie else None, 'custo': custo, 'saldo': saldo,
-            'estado': state_of(f'{nome}-dev', events),
+            'estado': state_of(f'{nome}-dev', events), 'limites': limites,
         })
 
     if shutil.which('claude'):
-        add('claude', 'Claude', 'claude', claude_plan(), claude_tokens(cache))
+        add('claude', 'Claude', 'claude', claude_plan(), claude_tokens(cache), limites=claude_limits())
 
     if shutil.which('opencode'):
         today_oc, week_oc = opencode_stats(0), opencode_stats(7)
@@ -333,6 +350,10 @@ def self_test():
             print('limite velho ainda aparece'); ok = False
         if (state_of('deepseek-dev', ev) or {}).get('tipo') != 'ok':
             print('ok deepseek'); ok = False
+        (CORE / 'claude-limites.json').write_text(json.dumps({'em': t, 'five_hour': {'usado': 42.4, 'volta': t + 3600}, 'seven_day': {'usado': 90, 'volta': t - 5}}), encoding='utf-8')
+        lim = claude_limits()
+        if not lim or [(w['nome'], w['usado']) for w in lim['janelas']] != [('5 horas', 42), ('semana', 0)]:
+            print('limites do claude (janela vencida volta a 0):', lim); ok = False
         os.environ.pop('OPENROUTER_API_KEY', None)
         for v in ('XDG_DATA_HOME', 'LOCALAPPDATA', 'APPDATA'):
             os.environ[v] = tmp

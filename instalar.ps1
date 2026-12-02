@@ -69,6 +69,9 @@ if (-not (($path -split ';') -contains $bin)) {
   Write-Host "   $bin entrou no PATH do usuário (vale para terminais abertos depois daqui)."
 }
 
+# A linha de status do Claude Code passa ao painel o % do limite do plano (herdr-statusline).
+python (Join-Path $bin "herdr-statusline") --instalar (Join-Path (Split-Path (Split-Path $bin -Parent) -Parent) ".claude\settings.json")
+
 Write-Host "5/5 Conferindo"
 & "C:\Program Files\Git\bin\bash.exe" -lc "export PATH=`"`$HOME/.local/bin:`$PATH`"; herdr-delegate --self-test >/dev/null && echo '   herdr-delegate ok'; python `$HOME/.local/bin/herdr-runs --self-test >/dev/null && echo '   herdr-runs ok'; python `$HOME/.local/bin/herdr-watch --self-test >/dev/null && echo '   herdr-watch ok'; python `$HOME/.local/bin/herdr-ctos --self-test >/dev/null && echo '   herdr-ctos ok'; python `$HOME/.local/bin/herdr-models --self-test >/dev/null && echo '   herdr-models ok'; python `$HOME/.local/bin/herdr-uso --self-test >/dev/null && echo '   herdr-uso ok'"
 $menu = @{ Core = $core; App = $app; Bin = $bin }

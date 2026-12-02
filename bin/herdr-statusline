@@ -1,0 +1,64 @@
+#!/usr/bin/env python
+"""herdr-statusline: a linha de status do Claude Code (statusLine em ~/.claude/settings.json).
+
+O Claude Code passa a quem desenha a linha de status quanto do limite do plano já foi usado
+(rate_limits: janela de 5 horas e semana, em %, com a hora em que zera). Este script mostra isso
+na linha e grava em %APPDATA%/herdr-core/claude-limites.json, que o herdr-uso lê para o painel
+do Goat Herdr. Não faz nenhuma chamada de rede.
+
+Instalar: herdr-statusline --instalar [~/.claude/settings.json]   (não mexe numa statusLine que já exista)
+Teste: echo '{"model":{"display_name":"Opus"},"rate_limits":{"five_hour":{"used_percentage":42,"resets_at":0}}}' | herdr-statusline
+"""
+import json, os, sys, time
+from pathlib import Path
+
+CORE = Path(os.environ.get('HERDR_CORE_DIR') or Path(os.environ.get('APPDATA', Path.home() / 'AppData/Roaming')) / 'herdr-core')
+
+
+def main():
+    sys.stdout.reconfigure(encoding='utf-8')   # o Claude Code lê a linha em UTF-8
+    try:
+        data = json.loads(sys.stdin.read() or '{}')
+    except ValueError:
+        data = {}
+    model = (data.get('model') or {}).get('display_name') or 'Claude'
+    rl = data.get('rate_limits') or {}
+    parts = [model]
+    windows = {}
+    for key, label in (('five_hour', '5h'), ('seven_day', '7d')):
+        w = rl.get(key) or {}
+        if w.get('used_percentage') is not None:
+            parts.append(f"{label} {round(w['used_percentage'])}%")
+            windows[key] = {'usado': w['used_percentage'], 'volta': w.get('resets_at')}
+    if windows:
+        try:
+            CORE.mkdir(parents=True, exist_ok=True)
+            tmp = CORE / 'claude-limites.json.tmp'
+            tmp.write_text(json.dumps({'em': int(time.time()), **windows}), encoding='utf-8')
+            os.replace(tmp, CORE / 'claude-limites.json')
+        except OSError:
+            pass   # a linha de status nunca falha por causa do arquivo
+    print(' · '.join(parts))
+
+
+def install(path):
+    path = Path(path).expanduser()
+    try:
+        d = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+    except ValueError:
+        print(f'   {path} não é um JSON válido; a linha de status ficou de fora')
+        return 1
+    if d.get('statusLine'):
+        print('   o Claude Code já tem uma linha de status; para ver o % do limite no painel, chame o herdr-statusline nela')
+        return 0
+    d['statusLine'] = {'type': 'command', 'command': 'python "$HOME/.local/bin/herdr-statusline"'}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(d, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    print('   linha de status do Claude Code ligada (dá o % do limite ao painel)')
+    return 0
+
+
+if __name__ == '__main__':
+    if sys.argv[1:2] == ['--instalar']:
+        sys.exit(install(sys.argv[2] if len(sys.argv) > 2 else '~/.claude/settings.json'))
+    main()
