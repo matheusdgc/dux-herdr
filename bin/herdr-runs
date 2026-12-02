@@ -20,6 +20,7 @@ ROLE_NAME = re.compile(r'^[a-z][a-z0-9]{1,10}$')
 ARCHIVE = '_arquivo'   # .herdr/runs/_arquivo/<run>: archived runs
 WORKTREES = Path.home() / 'Documents/Repositories/worktrees'
 VERDICT = re.compile(r'^\s*\**\s*VEREDITO:\s*(.+?)\s*\**\s*$', re.M)
+CLAUDE_PROJECTS = Path.home() / '.claude/projects'   # Claude Code's transcripts, one folder per project path
 
 
 def verdict(text):
@@ -37,7 +38,25 @@ def pretty(model):
     if m:
         rest = ' '.join(w.capitalize() for w in m.group(2).split('-') if w)
         return f'DeepSeek {m.group(1).upper()} {rest}'.strip()
+    if model in ('opus', 'sonnet', 'haiku', 'fable'):   # an alias in settings.json: no version
+        return model.capitalize()
     return model or None
+
+
+def claude_now(folder):
+    # Model and effort of the newest Claude session in this folder, from its transcript: "Opus 5.5 high".
+    # shortcut: one value per folder; Claude agents in one folder on different models all show the newest.
+    d = CLAUDE_PROJECTS / re.sub(r'[^A-Za-z0-9]', '-', str(folder))
+    try:
+        f = max(d.glob('*.jsonl'), key=lambda x: x.stat().st_mtime)
+        with open(f, 'rb') as fh:
+            fh.seek(max(0, f.stat().st_size - 400_000))
+            tail = fh.read().decode('utf-8', 'replace')
+    except (OSError, ValueError):
+        return None
+    model = re.findall(r'"model":"(claude-[a-z0-9-]+)', tail)
+    effort = re.findall(r'"effort":"(low|medium|high|xhigh|max)"', tail)
+    return ' '.join(x for x in (pretty(model[-1]) if model else None, effort[-1] if effort else None) if x) or None
 
 
 def default_models():
@@ -131,6 +150,7 @@ def scan(folders, limit=8):
         base = f / '.herdr/runs'
         if not base.is_dir():
             continue
+        here = {**models, 'claude': claude_now(f) or models['claude']}
         dirs = [(d, False) for d in base.iterdir() if d.is_dir() and d.name != ARCHIVE]
         if (base / ARCHIVE).is_dir():
             dirs += [(d, True) for d in (base / ARCHIVE).iterdir() if d.is_dir()]
@@ -155,7 +175,7 @@ def scan(folders, limit=8):
             dec_text = dec.read_text(encoding='utf-8', errors='replace') if dec.exists() else ''
             runs.append({'run': d.name, 'folder': str(f), 'dir': str(d), 'mtime': mtime, 'roles': roles, 'archived': archived,
                          'project': project, 'team': str(team) if team.exists() else None,
-                         'decisions': str(dec) if dec.exists() else None, 'cto': cto, 'models': models,
+                         'decisions': str(dec) if dec.exists() else None, 'cto': cto, 'models': here,
                          'decisions_tail': [l for l in dec_text.splitlines() if l.strip()][-6:]})
     runs.sort(key=lambda r: -r['mtime'])
     live = [r for r in runs if not r['archived']]
@@ -184,8 +204,15 @@ def self_test():
     assert pretty('claude-opus-5-5[1m]') == 'Opus 5.5'
     assert pretty('opencode/deepseek-v4.1-flash-free') == 'DeepSeek V4.1 Flash Free'
     assert pretty('opencode/deepseek-v4-pro') == 'DeepSeek V4 Pro'
+    assert pretty('opus') == 'Opus'
     import tempfile
+    global CLAUDE_PROJECTS
     with tempfile.TemporaryDirectory() as t:
+        CLAUDE_PROJECTS = Path(t) / 'cp'
+        (CLAUDE_PROJECTS / 'H--R-x').mkdir(parents=True)
+        (CLAUDE_PROJECTS / 'H--R-x/s.jsonl').write_text('{"model":"claude-sonnet-5-5","effort":"low"}\n{"model":"claude-opus-5-5","effort":"high"}\n', encoding='utf-8')
+        assert claude_now('H:/R/x') == 'Opus 5.5 high', claude_now('H:/R/x')
+        assert claude_now('H:/R/none') is None
         d = Path(t) / 'run'
         d.mkdir()
         for n in ('po.task.md', 'po.md', 'po-v1.md', 'dados.task.md', 'decisoes.md', 'Bad.md', 'cto.json'):

@@ -27,9 +27,16 @@ const ofFamily = (agent, text) => {
 // agent's configured default (herdr-runs reads the CLIs' settings). Only names of the agent's family;
 // an agent registered with herdr-models has no family here, so its recorded name counts as is.
 export function modelOf(agent, { screen, info, defaults } = {}) {
+  const text = (screen ?? []).join(" ");
   const recorded = FAMILY[agent] ? ofFamily(agent, info?.model) : info?.model;
-  return ofFamily(agent, (screen ?? []).join(" ")) || recorded || (agent && defaults?.[agent]) || null;
+  const model = ofFamily(agent, text) || recorded || (agent && defaults?.[agent]) || null;
+  if (agent !== "claude" || !model || EFFORT_AT_END.test(model)) return model;
+  // Claude's effort: its screen ("thinking with high effort"), else the folder's newest session (herdr-runs).
+  const effort = [...text.matchAll(/with (low|medium|high|xhigh|max) effort/g)].pop()?.[1]
+    ?? defaults?.claude?.match(EFFORT_AT_END)?.[1];
+  return effort ? `${model} ${effort}` : model;
 }
+const EFFORT_AT_END = / (low|medium|high|xhigh|max)$/;
 
 // guess: the run is older than the record of who did the work, so this is the role's first agent.
 export function modelTag(t, agent, model, z = 1, guess = false) {
