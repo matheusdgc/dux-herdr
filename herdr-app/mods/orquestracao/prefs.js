@@ -16,6 +16,7 @@ export const DEFAULTS = {
   note: true,         // nota de decisões no canvas
   grid: true,         // grade de pontos no canvas
   anim: true,         // pulso e spinner
+  usageStyle: "compacta",  // limites na barra lateral: "simples" | "compacta" | "completa"
   activeOnly: false,  // só runs com alguém trabalhando ou esperando
   runs: 5,            // runs no painel: 3, 5, 8
   fit: "fit",         // ao abrir o canvas: "fit" (ajustar à tela) | "keep" (último zoom do run)

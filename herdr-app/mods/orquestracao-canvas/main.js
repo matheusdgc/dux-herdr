@@ -260,9 +260,17 @@ export default class OrquestracaoCanvas extends View {
     this.pan = { x: (sw - geo.width * z) / 2, y: BAR + (sh - geo.height * z) / 2 };
   }
 
+  // At least 80 px of the flow stays on the stage, however far it is dragged or scrolled.
+  clamp(geo) {
+    const s = this.size;
+    if (!s) return;
+    const w = geo.width * this.zoom, h = geo.height * this.zoom, m = 80;
+    this.pan = { x: Math.min(s.width - m, Math.max(m - w, this.pan.x)), y: Math.min(s.height - m, Math.max(BAR + m - h, this.pan.y)) };
+  }
+
   place(r, geo) {
     const keep = prefs().fit === "keep" && this.saved(r);
-    if (keep && typeof keep.zoom === "number") { this.zoom = keep.zoom; this.pan = keep.pan; }
+    if (keep && typeof keep.zoom === "number") { this.zoom = keep.zoom; this.pan = keep.pan; this.clamp(geo); }
     else this.fit(geo);
     this.placed = `${r.dir}|${geo.width}x${geo.height}`;
   }
@@ -431,6 +439,7 @@ export default class OrquestracaoCanvas extends View {
 
   drawer(t, p) {
     return v_flex().id("drawer").absolute().right(0).top(BAR).bottom(0).w(460).bg(t.chrome).border_l(1).border_color(t.border)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_scroll_wheel((_e, cx) => cx.stop_propagation())
       .child(h_flex().px(12).py(8).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().flex_1().truncate().text_size(13).text_color(t.foreground).child(this.doc.title))
         .child(div().id("close").px(6).rounded(5).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover))
@@ -503,6 +512,7 @@ export default class OrquestracaoCanvas extends View {
         if (!this.press) return;
         const k = settings().zoom || 1;
         this.pan = { x: this.press.px + e.position.x / k - this.press.x, y: this.press.py + e.position.y / k - this.press.y };
+        this.clamp(geo);
         cx.notify();
       })
       .on_mouse_up("left", (_e, cx) => {
@@ -523,6 +533,7 @@ export default class OrquestracaoCanvas extends View {
         const k = settings().zoom || 1;
         if (e.modifiers.control || e.modifiers.platform) this.zoomAt(Math.exp(Math.max(-60, Math.min(60, -e.delta.y)) * 0.004), e.local_position && { x: e.local_position.x / k, y: e.local_position.y / k });
         else this.pan = { x: this.pan.x + e.delta.x, y: this.pan.y + e.delta.y };
+        this.clamp(geo);
         this.remember(r);
         cx.notify();
       })
@@ -534,7 +545,7 @@ export default class OrquestracaoCanvas extends View {
         .cursor_pointer().bg(t.surface).border(1).border_color(t.border).text_size(12).text_color(t.foreground).hover((s) => s.bg(t.hover))
         .tooltip("Parte do fluxo está fora da tela: arraste o canvas, ou clique para ver tudo").on_click((_e, cx) => { this.showAll(geo); cx.notify(); })
         .child("Ver o fluxo inteiro")] : [])
-      .child(div().absolute().left(0).top(0).right(0).child(this.toolbar(t, r)))
+      .child(div().id("toolbar-wrap").absolute().left(0).top(0).right(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_scroll_wheel((_e, cx) => cx.stop_propagation()).child(this.toolbar(t, r)))
       .children(this.doc ? [this.drawer(t, p)] : []);
   }
 }

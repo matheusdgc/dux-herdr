@@ -14,7 +14,10 @@ import { prefs, setPref, resetPrefs, stateColors, splitArgs, splitCanvas, openCa
 import { screenLines, roleTerminals, phases, roleLabel, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName } from "./team.js";
 
 const CHROME = "mods/workspace-chrome";
+const USAGE = "sidebar-usage";   // the limits block in the sidebar (layouts), above Settings
 const PANEL = "orquestracao-panel";   // this panel's node in layouts/orquestra.json; hidden state is the layout's
+
+const find_narrow = () => (findNode(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
 
 function findNode(node, id) {
   if (node?.id === id) return node;
@@ -76,6 +79,27 @@ function fmtTokens(n) {
   const f = (x) => x.toFixed(1).replace(".", ",").replace(/,0$/, "");
   if (n < 1000) return `${n} tok`;
   return n < 1e6 ? `${f(n / 1e3)} mil tok` : `${f(n / 1e6)} M tok`;
+}
+
+// When a limit window resets: "zera às 18:40" today, "zera ter 08/12 15:55" later; "volta" when used up.
+// The runtime ignores toLocale* options: format by hand.
+function resetText(w) {
+  if (!w?.volta) return "";
+  const d = new Date(w.volta * 1000), hhmm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const verb = w.usado >= 100 ? "volta" : "zera";
+  if (w.volta - Date.now() / 1000 < 86400) return `${verb} às ${hhmm}`;
+  return `${verb} ${["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][d.getDay()]} ${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")} ${hhmm}`;
+}
+
+// The tightest limit of a model (herdr-uso entry): the window most used, else the balance, else its state.
+// { pct: 0-100 | null, text: "5 h: 40%" | "semana: esgotado" | "ok", bad, w }
+function tightest(e) {
+  const w = (e.limites?.janelas ?? []).reduce((a, b) => (b.usado > (a?.usado ?? -1) ? b : a), null);
+  const warn = e.estado && e.estado.tipo !== "ok";
+  if (w) return { pct: w.usado, text: `${w.nome}: ${w.usado >= 100 ? "esgotado" : `${w.usado}%`}`, bad: w.usado > 85 || warn, w };
+  if (e.saldo?.usado != null) return { pct: Math.round(e.saldo.usado * 100), text: `saldo ${e.saldo.texto}`, bad: e.saldo.usado > 0.85 || warn };
+  // A state like "pulado às 15:01: sem cota": the short word on the right, the reason on the line below.
+  return { pct: null, text: warn ? e.estado.texto.split(/[\s:]/)[0] : "ok", bad: !!warn };
 }
 
 // What a role shows: a live terminal wins; otherwise its report on disk.
@@ -187,6 +211,17 @@ export default class Orquestracao extends View {
     }
     if (this.role === "prefs" || this.role === "toggle") return;
     if (this.role === "newcto") return this.initNewCto(cx);
+    if (props()?.view === "usage") {
+      this.usage = null;
+      if (checking()) return;
+      this.readUsage(cx);
+      cx.timer.every(300000, (cx) => { if (window()?.visible !== false) this.readUsage(cx); });
+      cx.timer.every(1500, () => {
+        const px = this.usageHeight();
+        if (px !== this.fitUsage) { this.fitUsage = px; run("layout.resize", { id: USAGE, px }); }
+      });
+      return;
+    }
     this.runs = [];
     this.loaded = false;
     this.doc = null;          // { title, body }
@@ -260,6 +295,7 @@ export default class Orquestracao extends View {
   // OpenRouter/DeepSeek for the balance at most every 10 min.
   readUsage(cx) {
     if (this.usageBusy || !prefs().showUsage) return;
+    if (!props()?.view && findNode(layout(), USAGE)) return;   // the sidebar block reads it
     this.usageBusy = true;
     cx.spawn(async (cx) => {
       try {
@@ -273,6 +309,65 @@ export default class Orquestracao extends View {
         cx.notify();
       }
     });
+  }
+
+  // The sidebar block's height: header plus one row per model in the chosen style (full one scrolls).
+  usageHeight() {
+    const p = prefs(), n = (this.usage ?? []).length || 1, k = p.text;
+    if (!p.showUsage) return 30;
+    if (find_narrow()) return Math.round(30 + 20 * n);
+    const head = 30, per = { simples: 22, compacta: 44 }[p.usageStyle];
+    if (per) return Math.round((head + per * n + 8) * k);
+    const full = (this.usage ?? []).reduce((h, e) => h + 48 + 26 * (e.limites?.janelas?.length ?? 0) + (e.saldo ? 22 : 0) + (e.limites?.nota ? 16 : 0) + (e.estado ? 16 : 0), 0);
+    return Math.min(460, Math.round((head + Math.max(full, 48) + 8) * k));
+  }
+
+  // "Limites": the limits block in the sidebar, above Settings, in one of three styles (Exibir).
+  usageView(t) {
+    const p = prefs(), k = p.text, c = stateColors(t, p), list = this.usage ?? [];
+    const box = v_flex().id("usage-block").size_full().bg(t.chrome).border_t(1).border_color(t.border);
+    if (find_narrow()) {   // the rail: one dot per model, the detail on hover
+      return box.items_center().pt(8).gap(6).children(list.map((e) => {
+        const x = tightest(e);
+        return div().id(`u-${e.agente}`).w(8).h(8).rounded(4).bg(x.bad ? c.blocked : c.done)
+          .tooltip(`${e.rotulo}: ${x.text}`).accessibility_label(`${e.rotulo}: ${x.text}`);
+      }));
+    }
+    const head = h_flex().px(14).pt(8).pb(4).gap(6).items_center()
+      .child(svg("mods/orquestracao/icons/gauge.svg").size(12 * k).flex_none().text_color(t.dim))
+      .child(div().flex_1().text_size(11 * k).text_color(t.muted).child("Limites dos modelos"))
+      .children(this.usageBusy ? [div().text_size(10.5 * k).text_color(t.muted).child("lendo…")] : []);
+    if (!p.showUsage) return box.child(head.child(div().text_size(10.5 * k).text_color(t.muted).child("desligado em Exibir")));
+    const body = this.usageError && !list.length
+      ? [div().px(14).text_size(11 * k).text_color(c.blocked).child(`Não deu para ler: ${this.usageError}`)]
+      : !list.length ? [div().px(14).text_size(11 * k).text_color(t.muted).child("Lendo o consumo…")]
+      : p.usageStyle === "simples" ? list.map((e) => this.usageSimple(t, p, e))
+      : p.usageStyle === "compacta" ? list.map((e) => this.usageCompact(t, p, e))
+      : list.map((e) => this.usageRow(t, p, e));
+    return box.child(head).child(div().id("usage-list").flex_1().min_h(0).overflow_y_scrollbar().pb(6).children(body));
+  }
+
+  // Simplificada: a dot, the model and its tightest number.
+  usageSimple(t, p, e) {
+    const k = p.text, x = tightest(e), c = stateColors(t, p);
+    return h_flex().id(`us-${e.agente}`).px(14).h(22 * k).gap(8).items_center().tooltip(`${e.rotulo}: ${x.text}`)
+      .child(div().w(7).h(7).rounded(4).flex_none().bg(x.bad ? c.blocked : c.done))
+      .child(div().flex_1().min_w(0).truncate().text_size(12 * k).text_color(t.foreground).child(e.rotulo))
+      .child(div().flex_none().max_w(120).truncate().text_size(11.5 * k).text_color(x.bad ? c.blocked : t.muted)
+        .child(x.w ? (x.w.usado >= 100 ? "esgotado" : `${x.w.usado}%`) : x.text));
+  }
+
+  // Compacta: the model and its tightest limit, a bar, and when it resets (or its state).
+  usageCompact(t, p, e) {
+    const k = p.text, x = tightest(e), c = stateColors(t, p);
+    const under = x.w ? resetText(x.w) : e.estado?.texto ?? "";
+    return v_flex().id(`uc-${e.agente}`).px(14).py(3).gap(3).tooltip([e.rotulo, x.text, under].filter(Boolean).join(" · "))
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(12 * k).text_color(t.foreground).child(e.rotulo))
+        .child(div().flex_none().text_size(11.5 * k).text_color(x.bad ? c.blocked : t.foreground).child(x.text)))
+      .children(x.pct != null ? [div().h(3).w_full().rounded(2).bg(t.border)
+        .child(div().h(3).rounded(2).w(`${Math.min(100, x.pct)}%`).bg(x.bad ? c.blocked : c.working))] : [])
+      .children(under ? [div().truncate().text_size(10.5 * k).text_color(t.muted).child(under)] : []);
   }
 
   // "Modelos": each agent or model with its plan, today's and the week's usage, balance and limit.
@@ -906,7 +1001,8 @@ export default class Orquestracao extends View {
           this.toggle(t, p, "showWaiting", "Esperando você", "perguntas e permissões pendentes, no topo"),
           this.toggle(t, p, "groupByCto", "Agrupar por CTO", "cada CTO com os seus runs; desligado, uma lista só"),
           this.toggle(t, p, "showCtos", "CTOs no topo", "quando não agrupa por CTO"),
-          this.toggle(t, p, "showUsage", "Modelos", "plano, consumo e saldo de cada modelo, no fim do painel"),
+          this.toggle(t, p, "showUsage", "Limites dos modelos", "na barra lateral, acima de Settings (no fim do painel, se o layout não tiver o bloco)"),
+          this.seg(t, p, "usageStyle", "Estilo dos limites", [["simples", "Simplificada"], ["compacta", "Compacta"], ["completa", "Completa"]]),
           this.seg(t, p, "runOrder", "Ordem dos runs", [["recent", "Recentes"], ["active", "Ativos antes"], ["name", "Nome"]]),
           this.roleChips(t, p),
         ]))
@@ -1051,6 +1147,7 @@ export default class Orquestracao extends View {
     // (everything but it). Without view, the whole panel.
     const view = props()?.view;
     if (view === "waiting") return this.waitingView(t);
+    if (view === "usage") return this.usageView(t);
     const p = prefs();
     const all = terminals();
     const runs = this.visibleRuns(p, all);
@@ -1081,6 +1178,6 @@ export default class Orquestracao extends View {
             ? this.ctoGroups(all, runs).map((g) => this.ctoGroup(t, p, all, g, runs[0]))
             : this.splitDone(all, runs)[0].map((r, i) => this.runCard(t, p, r, all, i)))
           .children(p.groupByCto ? [] : [this.doneSection(t, p, "all", this.splitDone(all, runs)[1], all, false)].filter(Boolean))
-          .children([this.archivedSection(t, p), p.showUsage && this.usageSection(t, p)].filter(Boolean))));
+          .children([this.archivedSection(t, p), p.showUsage && !findNode(layout(), USAGE) && this.usageSection(t, p)].filter(Boolean))));
   }
 }

@@ -113,13 +113,18 @@ O painel do Goat Herdr fica no lado direito da janela, com o título **Goat Herd
 - **Estado do run:** "precisa de você", "em andamento", "reprovado na revisão" (QA ou segurança reprovaram), "aprovado" ou "parado".
 - **Arquivar:** um run terminado sai da lista com **Arquivar este run**. A pasta vai para `.herdr/runs/_arquivo` e nada é apagado. A seção **Arquivados**, no fim do painel, restaura.
 - **Botões do topo:** novo CTO, abrir o canvas, canvas ao lado (dividir a tela), atualizar, exibir (preferências e telas) e recolher o painel. São ícones, e o nome aparece ao parar o mouse em cima; em **Exibir → Botões**, escolha **Texto** para ver os nomes escritos. Para trazer o painel de volta, use o bode no começo da barra de abas (ao lado do skillshare), que mostra "N esperando". A barra ocupa a largura toda da janela, o + de nova aba vem logo depois da última aba, e ela termina nos botões de minimizar, maximizar e fechar; o painel e o skillshare abrem abaixo dela. Nos layouts sem o painel, o bode leva direto a quem espera você, ou abre o painel por cima.
-- **Modelos:** no fim do painel, cada agente e modelo com o plano, o consumo de hoje e dos últimos 7 dias, o saldo e o último limite. Veja [Consumo dos modelos](#consumo-dos-modelos).
+- **Limites dos modelos:** na barra lateral, logo acima de Settings, cada agente e modelo com o limite mais apertado. Em **Exibir → Estilo dos limites**:
+  - **Simplificada:** uma linha por modelo, com o número que importa ("58%", "esgotado", "ok").
+  - **Compacta** (o padrão): o limite mais apertado, uma barra e quando ele zera.
+  - **Completa:** plano, consumo de hoje e dos últimos 7 dias, todas as barras, saldo e avisos.
+
+  Com a barra lateral recolhida, cada modelo vira um ponto colorido. Num layout sem esse bloco, os limites aparecem no fim do painel. Veja [Consumo dos modelos](#consumo-dos-modelos).
 - **Canvas:** cada run vira um diagrama de fluxo, com o CTO à esquerda e os papéis por fase; num espaço mais alto que largo, o fluxo corre de cima para baixo. Os runs ficam agrupados por CTO, e cada chip diz em palavras quando alguém espera você. Quando parte do fluxo fica fora da tela, aparece **Ver o fluxo inteiro**. Dividido, o pane se chama "Canvas do time". Dá para arrastar os cards; a posição fica salva por run. Os ícones da barra fazem zoom, ajustam à tela, voltam ao arranjo automático, dividem a tela e abrem o Exibir. O canvas abre em janela, em tela dividida ou numa aba da área principal.
 - **Exibir:** primeiro **Telas**, com a opção em uso marcada; depois botões em ícone ou texto, tamanho do texto e do card, densidade, o que aparece (prévia, modelo, vereditos, decisões), papéis visíveis, ordem dos runs, agrupar por CTO, onde o canvas abre, e cores de estado. **Padrão** pede uma confirmação antes de apagar as suas escolhas. As preferências valem no painel e no canvas.
 
 ## Consumo dos modelos
 
-A seção **Modelos** do painel lê o `herdr-uso`, que junta o que cada agente já grava nesta máquina:
+O bloco **Limites dos modelos** lê o `herdr-uso`, que junta o que cada agente já grava nesta máquina:
 
 | Agente | Plano | Consumo | Saldo |
 |---|---|---|---|

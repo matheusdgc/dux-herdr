@@ -50,6 +50,19 @@
           ]
         },
         {
+          "id": "sidebar-usage",
+          "type": "block",
+          "content": {
+            "mod": "orquestracao",
+            "props": {
+              "view": "usage"
+            }
+          },
+          "size": {
+            "px": 150
+          }
+        },
+        {
           "id": "sidebar-footer",
           "type": "block",
           "content": {
