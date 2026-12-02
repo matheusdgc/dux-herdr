@@ -22,12 +22,12 @@ Cada projeto tem um **CTO** (Claude). Na primeira vez, ele entrevista a pessoa e
 7. O layout tem o painel **skillshare**, que não vem neste repositório. Para instalá-lo, peça a um agente no Herdr: `Read ~/.config/herdr-app/AGENTS.md, then add this mod: https://github.com/runkids/skillshare/tree/main/herdr/skillshare-mod`.
 
 O instalador:
-- confere os programas e para se o Herdr estiver aberto;
+- confere os programas e, na primeira vez, para se o Herdr estiver aberto;
 - guarda tudo o que vai substituir em `~\herdr-backup-<data>`;
 - copia os arquivos e põe `~\.local\bin` no PATH;
-- grava as preferências do painel;
+- na primeira vez, grava as preferências do painel;
 - roda os autotestes dos scripts;
-- abre o menu de configuração. Use `-SemPerguntas` para instalar com o padrão.
+- na primeira vez, abre o menu de configuração. Use `-SemPerguntas` para instalar com o padrão, ou `-Configurar` para abrir o menu de novo.
 
 | Programa | Para quê | Obrigatório |
 |---|---|---|
@@ -37,6 +37,21 @@ O instalador:
 | Claude Code (`claude`) | o CTO e o template `claude-dev` | sim |
 | OpenCode (`opencode`), com o modelo `opencode/deepseek-v4.1-flash-free` | o template `deepseek-dev` | para o failover |
 | Antigravity CLI (`agy`) | o template `antigravity-dev` | para o failover |
+
+### Atualizar
+
+Depois da primeira instalação, não precisa fechar o Herdr nem rodar o instalador de novo.
+
+- **Pelo painel:** quando há versão nova, aparece no topo a faixa **Goat Herdr: atualização disponível**. Clique em **Atualizar**. Abre uma aba que baixa a versão nova, instala, roda os autotestes e mostra o que mudou. Em **Exibir → Versão** dá para procurar atualização na hora.
+- **Pelo Git Bash:** `herdr-atualizar`. Para só ver se há versão nova: `herdr-atualizar --verificar`.
+
+Se algum agente estiver trabalhando, ele pergunta antes. Se um autoteste falhar com a versão nova, volta tudo como estava.
+
+O que a atualização nunca muda:
+- as cadeias de modelos dos papéis (`chain:`), as preferências do **Exibir** e os modelos que você registrou;
+- um arquivo que você editou: ele fica como está, e a versão nova vai ao lado, como `<nome>.novo`. Compare os dois e fique com o que quiser.
+
+O que mudou vai antes para `~\herdr-backup-<data>`. Ficam os 5 backups mais recentes.
 
 ## Configurar
 
@@ -167,9 +182,9 @@ Com duas telas, a outra tela recebe uma segunda instância do Herdr, com a pasta
 
 | Pasta | Vai para | O quê |
 |---|---|---|
-| `bin/` | `~\.local\bin` | `herdr-models` (cadastro de modelos de qualquer provedor), `herdr-uso` (plano, consumo e saldo de cada modelo), `herdr-statusline` (linha de status do Claude Code e do Antigravity com o % do limite), `herdr-delegate` (roda um agente com a cadeia de modelos e o failover), `herdr-role` (um papel do time), `herdr-runs` (os runs em JSON, arquivar e restaurar), `herdr-ctos` (o que cada CTO faz), `herdr-watch` (notifica quando um CTO espera você), `herdr-preflight` (confere o projeto antes do time começar), `herdr-notify.ps1` (notificação do Windows), `herdr-telas.ps1` (as opções de telas) |
+| `bin/` | `~\.local\bin` | `herdr-atualizar` (instala e atualiza o Goat Herdr sem trocar o que você configurou), `herdr-models` (cadastro de modelos de qualquer provedor), `herdr-uso` (plano, consumo e saldo de cada modelo), `herdr-statusline` (linha de status do Claude Code e do Antigravity com o % do limite), `herdr-delegate` (roda um agente com a cadeia de modelos e o failover), `herdr-role` (um papel do time), `herdr-runs` (os runs em JSON, arquivar e restaurar), `herdr-ctos` (o que cada CTO faz), `herdr-watch` (notifica quando um CTO espera você), `herdr-preflight` (confere o projeto antes do time começar), `herdr-notify.ps1` (notificação do Windows), `herdr-telas.ps1` (as opções de telas) |
 | `herdr-core/` | `%APPDATA%\herdr-core` | templates dos agentes, `prompts/cto.md` (instruções do CTO), papéis globais e `roles/workflows.md`, `config.toml` (Git Bash como shell) |
 | `herdr-app/mods/` | `~\.config\herdr-app\mods` | `orquestracao` (painel, Exibir, Novo CTO), `orquestracao-canvas` `goat-abas` e `goat-chrome` (cópias da barra de abas e do topo da barra lateral do Herdr, licença Apache-2.0: o + logo depois da última aba e o logo do Goat Herdr no lugar do do Herdr) |
 | `herdr-app/layouts/` | `~\.config\herdr-app\layouts` | `orquestra`, `tela-unica`, `tela-unica-foco`, `tela-vertical`, `trabalho`, `trabalho-foco` (os da segunda tela, o `herdr-telas.ps1` cria) |
-| `herdr-app/prefs.json` | `~\.config\herdr-app\shared.json` | preferências do Exibir |
+| `herdr-app/prefs.json` | `~\.config\herdr-app\shared.json` | preferências do Exibir (só na primeira instalação) |
 | `instalar.ps1`, `configurar.ps1`, `respostas-exemplo.json` | — | instalar, o menu de configuração e um exemplo de respostas para ele |

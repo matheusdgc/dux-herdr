@@ -38,7 +38,7 @@
 - **Aba:** `tab.new` com `name: "Atualizando Goat Herdr"`, `argv` rodando `bash -lc herdr-atualizar` e `focus: true`.
 
 ## Review Focus
-1. **Caminho do clone com espaços e acentos** (`Documents\Herdr Orquestracao`): as chamadas de git e a cópia funcionam. O teste da Task 1 usa uma pasta temporária com espaço e "ç".
+1. **Caminho do clone com espaços e acentos** (ex.: `Documents\Meus Projetos`): as chamadas de git e a cópia funcionam. O teste da Task 1 usa uma pasta temporária com espaço e "ç".
 2. **Clone com mudança local ou divergente:** o `git pull --ff-only` falha, o script para sem instalar nada e explica o que fazer. Teste na Task 3.
 3. **Sem rede no `--verificar`:** sai com código 2 e `{"erro": ...}`, e o painel não mostra faixa nem trava. Teste na Task 3 (remote inválido).
 4. **Papel novo no repositório numa máquina que não usa o primeiro agente da cadeia:** a cadeia é filtrada pelos agentes do `goat-herdr.json`, e nunca fica vazia, porque cai em `claude-dev`. Teste na Task 1.
@@ -155,7 +155,7 @@ assert remover({str(gone2): sha_of(b'a')}, set()) == [(gone2, 'manter')]     # g
   - `test_verificar_sem_rede`: com remote inválido, sai com 2 e o JSON tem `erro`.
   - `test_clone_sujo_para`: com arquivo modificado no clone, sai com 3 e nenhum destino muda.
   - `test_selftest_falha_volta`: com um script que falha no `--self-test`, sai com 4, os destinos voltam ao conteúdo anterior e o HEAD do clone volta ao commit anterior.
-  - `test_agente_trabalhando_pergunta`: com o hc simulado listando `react-ro-front-claude` `working` e a entrada `n`, sai com 5 sem instalar.
+  - `test_agente_trabalhando_pergunta`: com o hc simulado listando `site-front-claude` `working` e a entrada `n`, sai com 5 sem instalar.
 - [ ] **Step 2: Run** `python bin/herdr-atualizar --self-test`. Expected: falha nos testes novos.
 - [ ] **Step 3: Implement** `verificar()`, `atualizar(sim: bool)` and the CLI dispatch.
 - [ ] **Step 4: Run** `python bin/herdr-atualizar --self-test`. Expected: `ok`.

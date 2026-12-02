@@ -551,7 +551,7 @@ def self_test():
         def t_agente_trabalhando_pergunta():
             src, origin, c, h, a = repo('trabalhando')
             publicar(src, origin, 'bin/herdr-x', 'x2', 'Melhora o x')
-            hc_falso([{'name': 'react-ro-front-claude', 'status': 'working', 'template': 'claude-dev'},
+            hc_falso([{'name': 'site-front-claude', 'status': 'working', 'template': 'claude-dev'},
                       {'name': 'herdr-watch', 'status': 'working'}])
             perguntas = []
             assert atualizar(False, h, a, entrada=lambda q: perguntas.append(q) or 'n') == 5

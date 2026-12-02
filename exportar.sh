@@ -11,14 +11,18 @@ core="$(cygpath -u "$APPDATA")/herdr-core"
 rm -rf "$repo/bin" "$repo/herdr-core" "$repo/herdr-app"
 mkdir -p "$repo/bin" "$repo/herdr-core" "$repo/herdr-app/mods" "$repo/herdr-app/layouts"
 
-cp "$HOME"/.local/bin/herdr-{delegate,role,runs,watch,preflight,ctos,models,uso,statusline,notify.ps1,telas.ps1} "$repo/bin/"
+cp "$HOME"/.local/bin/herdr-{delegate,role,runs,watch,preflight,ctos,models,uso,atualizar,statusline,notify.ps1,telas.ps1} "$repo/bin/"
 cp -r "$core/templates" "$core/roles" "$core/prompts" "$core/config.toml" "$repo/herdr-core/"
+# Fora: os templates que o herdr-models gera em cada máquina (cada uma gera os seus no sync).
+{ grep -lZ 'herdr-models: gerado' "$repo/herdr-core/templates/"*.md || true; } | xargs -0 -r rm --
+# Fora: as versões novas que o herdr-atualizar deixou ao lado de um arquivo editado.
 for m in orquestracao orquestracao-canvas goat-abas goat-chrome; do
   cp -r "$app/mods/$m" "$repo/herdr-app/mods/"
 done
 cp "$app"/layouts/{orquestra,tela-unica,tela-unica-foco,tela-vertical,trabalho,trabalho-foco}.json "$repo/herdr-app/layouts/"
 # Fora: capturas de tela e os arquivos de tipos que o próprio Herdr gera para o editor.
 find "$repo/herdr-app" \( -name 'herdr-shot*.png' -o -name 'gpui-kit.d.ts' -o -name 'jsconfig.json' \) -delete
+find "$repo/bin" "$repo/herdr-core" "$repo/herdr-app" -name '*.novo' -delete
 # As preferências do Exibir (painel e canvas), guardadas pelo app em shared.json.
 python -c "import json,sys; d=json.load(open(sys.argv[1],encoding='utf-8')).get('orquestracao.prefs'); json.dump(d,open(sys.argv[2],'w',encoding='utf-8'),ensure_ascii=False,indent=2)" \
   "$(cygpath -w "$app/shared.json")" "$(cygpath -w "$repo/herdr-app/prefs.json")"
@@ -31,3 +35,5 @@ git diff --cached --stat
 git commit -q -m "$1"
 git push -q origin HEAD
 echo "Gravado e enviado: $(git log -1 --format='%h %s')"
+# O manifesto desta máquina passa a apontar para o commit novo (o painel não mostra uma atualização que não existe).
+python "$HOME/.local/bin/herdr-atualizar" --instalar "$(cygpath -w "$repo")" >/dev/null
