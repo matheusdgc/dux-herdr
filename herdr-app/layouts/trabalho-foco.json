@@ -81,24 +81,17 @@
           "type": "row",
           "children": [
             {
-              "id": "tabs",
-              "type": "block",
-              "content": {
-                "mod": "tabs"
-              },
-              "window_drag": true
-            },
-            {
               "id": "orquestracao-toggle",
               "type": "block",
               "content": {
                 "mod": "orquestracao",
                 "props": {
-                  "role": "toggle"
+                  "role": "toggle",
+                  "side": "left"
                 }
               },
               "size": {
-                "px": 150
+                "px": 44
               }
             },
             {
@@ -107,12 +100,21 @@
               "content": {
                 "mod": "skillshare",
                 "props": {
-                  "role": "toggle"
+                  "role": "toggle",
+                  "side": "left"
                 }
               },
               "size": {
                 "px": 118
               }
+            },
+            {
+              "id": "tabs",
+              "type": "block",
+              "content": {
+                "mod": "tabs"
+              },
+              "window_drag": true
             }
           ],
           "size": {
@@ -185,6 +187,24 @@
               "min": 280,
               "max": 900,
               "hidden": true
+            },
+            {
+              "id": "skillshare-panel",
+              "type": "column",
+              "children": [
+                {
+                  "id": "skillshare",
+                  "type": "block",
+                  "content": {
+                    "mod": "skillshare"
+                  }
+                }
+              ],
+              "size": {
+                "px": 460
+              },
+              "min": 220,
+              "hidden": true
             }
           ],
           "padding": 8,
@@ -202,24 +222,6 @@
         }
       ],
       "resizable": false
-    },
-    {
-      "id": "skillshare-panel",
-      "type": "column",
-      "children": [
-        {
-          "id": "skillshare",
-          "type": "block",
-          "content": {
-            "mod": "skillshare"
-          }
-        }
-      ],
-      "size": {
-        "px": 460
-      },
-      "min": 220,
-      "hidden": true
     }
   ],
   "background": "canvas",

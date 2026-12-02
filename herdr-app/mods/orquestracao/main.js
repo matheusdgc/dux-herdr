@@ -101,6 +101,13 @@ export function openNewCto() {
 export default class Orquestracao extends View {
   init(_props, cx) {
     this.role = props()?.role ?? "panel";
+    if (this.role === "toggle" && props()?.side === "left" && !checking()) {
+      // Before the tabs (which end in the window buttons), the block is as wide as what it shows: no gap.
+      cx.timer.every(1500, () => {
+        const w = (prefs().buttons === "text" ? 120 : 44) + (waiting(terminals()) ? 80 : 0);
+        if (w !== this.fitW) { this.fitW = w; run("layout.resize", { id: "orquestracao-toggle", px: w }); }
+      });
+    }
     if (this.role === "prefs" || this.role === "toggle") return;
     if (this.role === "newcto") return this.initNewCto(cx);
     this.runs = [];
@@ -821,7 +828,8 @@ export default class Orquestracao extends View {
     const n = waiting(terminals()), c = stateColors(t, prefs());
     const text = prefs().buttons === "text";
     const label = `Goat Herdr: ${on ? "esconder" : "mostrar"} o painel${n ? ` · ${n} esperando você` : ""}`;
-    return h_flex().size_full().pr(6).items_center().justify_end().bg(t.chrome).border_b(1).border_color(t.border)
+    const left = props()?.side === "left";   // before the tabs, like skillshare's "left"
+    return h_flex().size_full().when(left, (el) => el.pl(10)).when(!left, (el) => el.pr(6).justify_end()).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .child(h_flex().id("toggle-orquestracao").h(26).px(text ? 8 : 6).gap(6).flex_none().items_center().rounded(6).cursor_pointer()
         .text_size(12).bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted)
         .hover((s) => s.bg(t.hover)).tooltip(label).accessibility_label(label).on_click(() => {
