@@ -157,7 +157,7 @@ def etapas(d):
 
 
 def agrupar(runs):
-    """Runs da mesma tarefa: na mesma pasta, um nome começa pelo outro (webchat, webchat-deploy).
+    """Runs da mesma tarefa: na mesma pasta, um nome começa pelo outro (login, login-deploy).
     O grupo é o nome mais curto."""
     for r in runs:
         irmaos = [x['run'] for x in runs if x['folder'] == r['folder']
@@ -303,13 +303,13 @@ def self_test():
     with tempfile.TemporaryDirectory() as t:
         runs = Path(t) / 'proj/.herdr/runs'
         arq = {
-            'webchat/po.task.md': 'Você é o PO.\n\n## Tarefa (orquestração "webchat")\n\nSpec da **Fase 32**: o chat no site. Você não escreve código.\n\n## Entrega\nx\n',
-            'webchat/po.md': 'ok',
-            'webchat-deploy/devops.md': 'ok',
-            'webchat-deploy/tarefa.md': '# DevOps: publicar a `Fase 32`\n\nDetalhes.\n',
-            'react-ro/front.task.md': '## Tarefa (orquestração "react-ro")\n\nLeia e execute a tarefa em .herdr/runs/react-router/tarefa-front.md. Avise o CTO.\n',
-            'react-router/tarefa-front.md': '# Front: React Router 7\n',
-            'react-router/front.md': 'ok',
+            'login/po.task.md': 'Você é o PO.\n\n## Tarefa (orquestração "login")\n\nSpec do **login**: dois fatores no app. Você não escreve código.\n\n## Entrega\nx\n',
+            'login/po.md': 'ok',
+            'login-deploy/devops.md': 'ok',
+            'login-deploy/tarefa.md': '# DevOps: publicar o `login`\n\nDetalhes.\n',
+            'pagament/front.task.md': '## Tarefa (orquestração "pagament")\n\nLeia e execute a tarefa em .herdr/runs/pagamentos/tarefa-front.md. Avise o CTO.\n',
+            'pagamentos/tarefa-front.md': '# Front: Pagamentos com Pix\n',
+            'pagamentos/front.md': 'ok',
             'outro/objetivo.md': '\nPágina de suporte do site.\nEtapas: Design, Construção, Revisão\n',
             'outro/uiux.md': 'ok',
             'conteudo/copy.task.md': '## Tarefa\n\nVocê faz o CONTEÚDO desta vez, não QA.\nObjetivo: revise o texto da página de preços.\n',
@@ -318,17 +318,17 @@ def self_test():
             (runs / rel).parent.mkdir(parents=True, exist_ok=True)
             (runs / rel).write_text(txt, encoding='utf-8')
         got = {r['run']: r for r in scan([Path(t) / 'proj'], limit=None) if r['folder'].startswith(t)}
-        assert got['webchat']['objetivo'] == 'Spec da Fase 32: o chat no site', got['webchat']['objetivo']
-        assert got['webchat-deploy']['objetivo'] == 'Publicar a Fase 32', got['webchat-deploy']['objetivo']
-        assert [x['role'] for x in got['webchat-deploy']['roles']] == ['devops'], 'tarefa.md não é papel'
-        assert got['react-ro']['objetivo'] == 'React Router 7', got['react-ro']['objetivo']
+        assert got['login']['objetivo'] == 'Spec do login: dois fatores no app', got['login']['objetivo']
+        assert got['login-deploy']['objetivo'] == 'Publicar o login', got['login-deploy']['objetivo']
+        assert [x['role'] for x in got['login-deploy']['roles']] == ['devops'], 'tarefa.md não é papel'
+        assert got['pagament']['objetivo'] == 'Pagamentos com Pix', got['pagament']['objetivo']
         assert got['outro']['objetivo'] == 'Página de suporte do site', got['outro']['objetivo']
         assert got['outro']['etapas'] == ['Design', 'Construção', 'Revisão'], got['outro']['etapas']
-        assert got['webchat']['etapas'] is None
+        assert got['login']['etapas'] is None
         assert got['conteudo']['objetivo'] == 'Revise o texto da página de preços', got['conteudo']['objetivo']
         grupos = {n: r['grupo'] for n, r in got.items()}
-        assert grupos == {'webchat': 'webchat', 'webchat-deploy': 'webchat', 'react-ro': 'react-ro',
-                          'react-router': 'react-ro', 'outro': 'outro', 'conteudo': 'conteudo'}, grupos
+        assert grupos == {'login': 'login', 'login-deploy': 'login', 'pagament': 'pagament',
+                          'pagamentos': 'pagament', 'outro': 'outro', 'conteudo': 'conteudo'}, grupos
     print('self-test ok')
 
 

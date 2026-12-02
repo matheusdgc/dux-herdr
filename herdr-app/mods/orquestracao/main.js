@@ -344,7 +344,7 @@ export default class Orquestracao extends View {
 
   // The runs the panel shows, in the chosen order and number.
   // One card per task: runs in the same folder whose names start alike (herdr-runs "grupo", e.g.
-  // webchat and webchat-deploy) show as the newest one, with the older ones inside it.
+  // login and login-deploy) show as the newest one, with the older ones inside it.
   visibleRuns(p, all) {
     const groups = new Map();
     for (const r of this.runs.filter((r) => !r.archived)) {
