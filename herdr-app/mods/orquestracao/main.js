@@ -98,6 +98,35 @@ export function openNewCto() {
   return openOverlay({ mod: "orquestracao", props: { role: "newcto" }, kind: "dialog", width: 480, height: 600 });
 }
 
+// Atualização do Goat Herdr: herdr-atualizar --verificar faz git fetch no clone. O resultado fica em
+// shared, para a outra janela e o diálogo Exibir não repetirem o fetch.
+// { em, codigo: 0 versão nova | 1 em dia | 2 erro, atual, nova, mudancas, resumo, erro? }
+const UPDATE = "goat-herdr.update";
+const UPDATE_EVERY = 6 * 3600 * 1000;
+// Due when the last check is older than 6 h; a check in progress (busy) counts for 5 min at most.
+function updateDue() {
+  const u = shared(UPDATE), age = Date.now() - (u?.em ?? 0);
+  return u?.busy ? age > 300000 : age > UPDATE_EVERY;
+}
+async function checkUpdate() {
+  setShared(UPDATE, { ...(shared(UPDATE) ?? {}), em: Date.now(), busy: true });   // the other window skips
+  let info;
+  try {
+    const r = await exec("python", [`${home()}/.local/bin/herdr-atualizar`, "--verificar"], { timeout: 90000 });
+    info = JSON.parse(r.stdout || "null") ?? { erro: (r.stderr || "sem resposta").trim().split("\n").pop() };
+  } catch (e) {
+    info = { erro: String(e?.message ?? e) };
+  }
+  const codigo = info.erro ? 2 : info.mudancas > 0 ? 0 : 1;
+  setShared(UPDATE, { ...info, codigo, em: Date.now() });
+}
+function startUpdate() {
+  // Hide the strip now; check again in 3 min, when the update tab has finished.
+  setShared(UPDATE, { ...(shared(UPDATE) ?? {}), codigo: 1, busy: false, em: Date.now() - UPDATE_EVERY + 180000 });
+  run("tab.new", { name: "Atualizando Goat Herdr", argv: ["C:\\Program Files\\Git\\bin\\bash.exe", "-lc", "herdr-atualizar; exec bash"], focus: true });
+}
+const changes = (n) => `${n} ${n === 1 ? "mudança" : "mudanças"}`;
+
 export default class Orquestracao extends View {
   init(_props, cx) {
     this.role = props()?.role ?? "panel";
@@ -135,6 +164,44 @@ export default class Orquestracao extends View {
     this.usage = null;          // herdr-uso: plan, usage and balance of each model
     this.readUsage(cx);
     cx.timer.every(300000, (cx) => { if (window()?.visible !== false) this.readUsage(cx); });
+    if (!props()?.view) {   // one check per panel, not per block of the layout
+      if (updateDue()) cx.spawn(checkUpdate);
+      cx.timer.every(60000, (cx) => { if (updateDue()) cx.spawn(checkUpdate); });
+    }
+  }
+
+  // "Goat Herdr: atualização disponível": under the header, only when the clone has a new version.
+  updateStrip(t, p) {
+    const u = shared(UPDATE);
+    if (u?.codigo !== 0) return null;
+    const title = `Goat Herdr: atualização disponível · ${changes(u.mudancas)}`;
+    return h_flex().id("update").mx(12).mb(6).pl(10).pr(4).py(4).gap(8).items_center().rounded(8)
+      .border(1).border_color(t.accent).bg(t.background)
+      .child(div().id("update-text").flex_1().min_w(0).truncate().text_size(12 * p.text).text_color(t.foreground)
+        .tooltip([title, ...(u.resumo ?? []).map((s) => `· ${s}`)].join("\n")).child(title))
+      .child(div().id("update-go").px(8).py(3).rounded(6).flex_none().cursor_pointer().border(1).border_color(t.accent)
+        .text_size(12 * p.text).font_semibold().text_color(t.foreground).hover((s) => s.bg(t.hover))
+        .tooltip("Abre uma aba que baixa e instala a versão nova").accessibility_label("Atualizar o Goat Herdr")
+        .on_click(() => startUpdate()).child("Atualizar"));
+  }
+
+  // Exibir → Versão: the installed version, check now and, with a new one, update.
+  versionRows(t, p) {
+    const u = shared(UPDATE) ?? {};
+    const busy = u.busy && Date.now() - (u.em ?? 0) < 300000;
+    const line = busy ? "Procurando atualização…"
+      : u.codigo === 0 ? `${u.atual} · atualização disponível: ${changes(u.mudancas)}`
+      : u.codigo === 1 ? `${u.atual} · em dia` : u.codigo === 2 ? "não foi possível conferir" : "ainda não conferida";
+    const action = (id, label, fn) => div().id(id).px(8).py(3).rounded(5).flex_none().cursor_pointer().text_size(12)
+      .border(1).border_color(t.border).text_color(t.foreground).hover((s) => s.bg(t.hover))
+      .accessibility_label(label).on_click(fn).child(label);
+    return [
+      h_flex().px(10).py(5).gap(8).items_center()
+        .child(div().flex_1().min_w(0).text_size(13).text_color(t.foreground).child(line))
+        .children(busy ? [] : [action("version-check", "Procurar atualização", (_e, cx) => cx.spawn(checkUpdate))])
+        .children(u.codigo === 0 && !busy ? [action("version-go", "Atualizar", () => startUpdate())] : []),
+      ...(u.codigo === 2 && u.erro ? [div().px(10).pb(2).text_size(11).text_color(t.muted).child(u.erro)] : []),
+    ];
   }
 
   // herdr-uso reads the agents' own logs (the first run of the day can take ~30 s) and asks
@@ -730,7 +797,8 @@ export default class Orquestracao extends View {
         ]))
         .child(this.group(t, "Cores de estado", [
           this.seg(t, p, "palette", "Paleta", [["herdr", "Do tema"], ["vivid", "Viva"], ["calm", "Discreta"]]),
-        ])));
+        ]))
+        .child(this.group(t, "Versão do Goat Herdr", this.versionRows(t, p))));
   }
 
   // ---- "Novo CTO" (props.role === "newcto"): pick the project; the CTO interviews you there
@@ -880,6 +948,7 @@ export default class Orquestracao extends View {
           .child(this.iconButton(t, p, "prefs", "sliders", "Exibir: preferências e telas", () => openPrefs(), "Exibir"))
           // Collapse only where the tab bar has the button that brings the panel back.
           .children(findNode(layout(), "orquestracao-toggle") ? [this.iconButton(t, p, "collapse", "panel-right-close", "Recolher o painel", () => run("layout.hide", { id: PANEL }), "Recolher")] : [])))
+      .children([this.updateStrip(t, p)].filter(Boolean))
       .child(div().id("list").flex_1().min_h(0).overflow_y_scrollbar()
         .child(v_flex().max_w(760)
           .children([view !== "tree" && p.showWaiting && this.waitingSection(t, p, all), !p.groupByCto && p.showCtos && this.ctoSection(t, p, all)].filter(Boolean))
