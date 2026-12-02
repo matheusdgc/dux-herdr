@@ -91,16 +91,22 @@ def remover(manifesto_antigo, destinos_novos):
         p = Path(dest)
         if p in destinos_novos or not p.exists():
             continue
-        out.append((p, 'apagar' if sha(p) == h else 'manter'))
+        b = p.read_bytes()
+        if p.parent.name == 'roles' and p.suffix == '.md':
+            b = _sem_cadeia(b)   # papel: o manifesto guarda o hash sem a linha chain:
+        out.append((p, 'apagar' if hashlib.sha256(b).hexdigest() == h else 'manter'))
     return out
 
 
 # ---------- instalar ----------
 
 class FalhaTroca(Exception):
-    def __init__(self, arquivo, backup):
-        super().__init__(f'não consegui trocar {arquivo}; o que já tinha trocado voltou do backup {backup}')
-        self.arquivo, self.backup = str(arquivo), str(backup)
+    def __init__(self, arquivo, backup, nao_voltaram=()):
+        msg = f'não consegui trocar {arquivo}; o que já tinha trocado voltou do backup {backup}'
+        if nao_voltaram:
+            msg += '. Ainda em uso, não voltaram (copie do backup depois): ' + ', '.join(nao_voltaram)
+        super().__init__(msg)
+        self.arquivo, self.backup, self.nao_voltaram = str(arquivo), str(backup), list(nao_voltaram)
 
 
 def manifesto_em(appdata):
@@ -163,17 +169,27 @@ def podar_backups(home, manter=5):
 
 
 def restaurar(backup, home, appdata):
-    """Devolve o que está no backup e apaga o que a instalação tinha criado."""
-    backup = Path(backup)
+    """Devolve o que está no backup e apaga o que a instalação tinha criado. Um arquivo em uso
+    não para a restauração: devolve a lista dos que não voltaram."""
+    backup, falhas = Path(backup), []
     for nome, raiz in (('home', Path(home)), ('appdata', Path(appdata))):
         for p in _arquivos(backup / nome):
             dest = raiz / p.relative_to(backup / nome)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(p, dest)
+            try:
+                if dest.exists() and dest.read_bytes() == p.read_bytes():
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(p, dest)
+            except OSError:
+                falhas.append(str(dest))
     criados = backup / 'criados.json'
     if criados.exists():
         for d in json.loads(criados.read_text(encoding='utf-8')):
-            Path(d).unlink(missing_ok=True)
+            try:
+                Path(d).unlink(missing_ok=True)
+            except OSError:
+                falhas.append(d)
+    return falhas
 
 
 def instalar(clone, home, appdata, anterior_commit=None, primeira=False):
@@ -264,8 +280,7 @@ def instalar(clone, home, appdata, anterior_commit=None, primeira=False):
                 atual = d
                 Path(d).unlink()
         except OSError:
-            restaurar(backup, home, appdata)
-            raise FalhaTroca(atual, backup)
+            raise FalhaTroca(atual, backup, restaurar(backup, home, appdata))
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     podar_backups(home)
@@ -435,6 +450,44 @@ def self_test():
             assert not bin_(h, 'herdr-z').exists()
             assert man_de(a) == antes
 
+        def t_arquivo_travado_restaura_o_resto():
+            # O arquivo travado continua travado na hora de restaurar: o resto volta mesmo assim.
+            c, h, a = cenario('travado')
+            instalar(c, h, a, None, True)
+            (c / 'bin/herdr-x').write_text('x2', encoding='utf-8')
+            (c / 'bin/herdr-y').write_text('y2', encoding='utf-8')
+            (c / 'bin/herdr-z').write_text('z', encoding='utf-8')
+            travado = bin_(h, 'herdr-y')
+            real_replace, real_copy = os.replace, shutil.copy2
+
+            def replace_travado(s, d):
+                if Path(d) == travado:
+                    raise PermissionError('arquivo em uso')
+                return real_replace(s, d)
+
+            def copy_travado(s, d, **kw):
+                if Path(d) == travado:
+                    raise PermissionError('arquivo em uso')
+                return real_copy(s, d, **kw)
+            os.replace, shutil.copy2 = replace_travado, copy_travado
+            try:
+                instalar(c, h, a, None, False)
+                raise AssertionError('devia lançar FalhaTroca')
+            except FalhaTroca as e:
+                assert 'herdr-y' in e.arquivo, vars(e)
+            finally:
+                os.replace, shutil.copy2 = real_replace, real_copy
+            assert bin_(h, 'herdr-x').read_text(encoding='utf-8') == 'x1'
+            assert not bin_(h, 'herdr-z').exists()
+
+        def t_apaga_papel_que_saiu():
+            c, h, a = cenario('papel-saiu')
+            instalar(c, h, a, None, True)
+            (c / 'herdr-core/roles/front.md').unlink()
+            r = instalar(c, h, a, None, False)
+            papel = a / 'herdr-core/roles/front.md'
+            assert not papel.exists() and str(papel) in r['apagados'], r
+
         def t_shared_so_na_primeira():
             c, h, a = cenario('shared')
             s = h / '.config/herdr-app/shared.json'
@@ -460,7 +513,7 @@ def self_test():
         for nome, fn in [('instala_e_grava_manifesto', t_instala_e_grava_manifesto),
                          ('atualiza_respeitando_edicao', t_atualiza_respeitando_edicao),
                          ('papel_mantem_cadeia', t_papel_mantem_cadeia), ('apaga_o_que_saiu', t_apaga_o_que_saiu),
-                         ('falha_no_meio_restaura', t_falha_no_meio_restaura),
+                         ('falha_no_meio_restaura', t_falha_no_meio_restaura), ('arquivo_travado_restaura_o_resto', t_arquivo_travado_restaura_o_resto), ('apaga_papel_que_saiu', t_apaga_papel_que_saiu),
                          ('shared_so_na_primeira', t_shared_so_na_primeira), ('mantem_5_backups', t_mantem_5_backups)]:
             caso(nome, fn)
 
@@ -758,10 +811,11 @@ def atualizar(sim, home=HOME, appdata=APPDATA, entrada=input):
     sync_modelos(home)
     falhou = _self_tests(home)
     if falhou:
-        if r['backup']:
-            restaurar(r['backup'], home, appdata)
+        nao_voltaram = restaurar(r['backup'], home, appdata) if r['backup'] else []
         git(clone, 'reset', '-q', '--keep', anterior)
         print(f'O teste do {falhou} falhou com a versão nova, então voltei tudo como estava ({anterior[:7]}).')
+        if nao_voltaram:
+            print('Ainda em uso, não voltaram (copie do backup ' + r['backup'] + '): ' + ', '.join(nao_voltaram))
         print(f'Para ver o erro: {falhou} --self-test')
         return 4
     _recarregar_layout()

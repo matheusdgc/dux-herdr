@@ -105,13 +105,13 @@ const UPDATE = "goat-herdr.update";
 const UPDATE_EVERY = 6 * 3600 * 1000;
 const MANIFEST = () => `${home()}/AppData/Roaming/herdr-core/goat-herdr-instalacao.json`;
 // Due when the last check is older than 6 h; a check in progress (busy) counts for 5 min at most.
-// With a new version waiting, an update (button, terminal or exportar.sh) changes the installed
-// commit in the manifest: check again then, so the strip goes away.
+// The installed commit in the manifest changed (an update by the button, the terminal or exportar.sh,
+// or one rolled back after a failed self-test): check again, so the strip goes away or comes back.
 async function updateDue() {
   const u = shared(UPDATE), age = Date.now() - (u?.em ?? 0);
   if (u?.busy) return age > 300000;
   if (age > UPDATE_EVERY) return true;
-  if (u?.codigo !== 0) return false;
+  if (!u?.atual) return false;
   try {
     const m = JSON.parse((await readTextFile(MANIFEST())) ?? "null");
     return !!m?.commit && m.commit.slice(0, 7) !== u.atual;
