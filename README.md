@@ -42,6 +42,7 @@ O instalador:
 
 Depois da primeira instalação, não precisa fechar o Herdr nem rodar o instalador de novo.
 
+- **Pela barra de abas:** o ícone de download, ao lado de minimizar, abre uma aba que confere e instala a versão nova, se houver. Funciona em todos os layouts. Quando o painel já sabe que há versão nova, o botão mostra **Atualizar** com borda colorida.
 - **Pelo painel:** quando há versão nova, aparece no topo a faixa **Goat Herdr: atualização disponível**. Clique em **Atualizar**. Abre uma aba que baixa a versão nova, instala, roda os autotestes e mostra o que mudou. Em **Exibir → Versão** dá para procurar atualização na hora.
 - **Pelo Git Bash:** `herdr-atualizar`. Para só ver se há versão nova: `herdr-atualizar --verificar`.
 

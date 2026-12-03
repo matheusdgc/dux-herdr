@@ -29,6 +29,23 @@ function label(tab, lead) {
   return (tab.name === prog || !tab.named) && telling ? live : base;
 }
 
+// goat-abas: "Atualizar" opens a tab running herdr-atualizar (it checks, installs the new version or says it is
+// up to date). The orquestracao panel keeps shared("goat-herdr.update") current: with a new version the
+// button shows its name and the accent border; otherwise it is a quiet icon.
+function updateButton(t, stop) {
+  const u = shared("goat-herdr.update"), novo = u?.codigo === 0;
+  const tip = novo
+    ? `Goat Herdr: atualização disponível (${u.mudancas} ${u.mudancas === 1 ? "mudança" : "mudanças"}). Abre uma aba que baixa e instala.`
+    : "Atualizar o Goat Herdr: abre uma aba que confere e instala a versão nova, se houver.";
+  return h_flex().id("goat-update").h(26).px(novo ? 8 : 6).gap(5).flex_none().items_center().rounded(6).text_size(12)
+    .border(1).border_color(novo ? t.accent : t.chrome).text_color(novo ? t.foreground : t.dim)
+    .hover(s => s.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", stop)
+    .tooltip(tip).accessibility_label("Atualizar o Goat Herdr")
+    .on_click(() => run("tab.new", { name: "Atualizando Goat Herdr", argv: ["C:\\Program Files\\Git\\bin\\bash.exe", "-lc", "herdr-atualizar"], focus: true }))
+    .child(svg("mods/goat-abas/download.svg").size(14))
+    .when(novo, el => el.child("Atualizar"));
+}
+
 export default class Tabs extends View {
   init() {
     this.pressed = null;
@@ -152,6 +169,7 @@ export default class Tabs extends View {
         .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))   // goat-abas: the + right after the last tab
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
+      .child(updateButton(t, stop))   // goat-abas: atualizar o Goat Herdr
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/goat-abas/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/goat-abas/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
         .child(button("close-window", w.platform === "windows" ? svg("mods/goat-abas/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));
