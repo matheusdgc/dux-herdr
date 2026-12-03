@@ -11,7 +11,7 @@ import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
 import { exec, hc, home, spaces, terminals, run, theme, window, readTextFile, checking, props, openOverlay, closeOverlay, pickFolder, layout, shared, setShared, nextCommand } from "herdr";
 import { modelOf, modelTag } from "./model.js";
 import { prefs, setPref, resetPrefs, stateColors, splitArgs, splitCanvas, openCanvas, orderRuns, toggleRole } from "./prefs.js";
-import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName, isCto } from "./team.js";
+import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName, isCto, roleTarget } from "./team.js";
 
 const CHROME = "mods/workspace-chrome";
 const USAGE = "sidebar-usage";   // the limits block in the sidebar (layouts), above Settings
@@ -807,11 +807,12 @@ export default class Orquestracao extends View {
     const v = p.verdict ? info?.verdict : null, oldV = info?.verdict_old;
     const label = p.rounds && info?.rounds ? `${st.label} · refeito ${info.rounds}×` : st.label;
     const lines = p.screen && !dense && live && (st.key === "working" || st.key === "blocked") ? this.screens[live.address] : null;
-    const act = (cx) => {
-      if (live && (st.key === "blocked" || st.key === "working")) run("agent.focus", { terminal: live.address });
-      else if (info?.report || info?.task) this.open(`${roleLabel(info)} · ${runObj.run}`, info.report ?? info.task, cx);
-    };
-    const row = h_flex().id(`${runObj.dir}-${role}`).px(8 * z).py((dense ? 2 : 4) * z).gap(8).rounded(6).items_center().cursor_pointer()
+    const doc = info?.report ?? info?.task;
+    const read = (cx) => doc && this.open(`${roleLabel(info)} · ${runObj.run}`, doc, cx);
+    const go = roleTarget(runObj, info, live, terminals());
+    const act = (cx) => (go ? run("agent.focus", { terminal: go.address }) : read(cx));
+    const main = h_flex().id(`${runObj.dir}-${role}`).flex_1().min_w(0).px(8 * z).py((dense ? 2 : 4) * z).gap(8).rounded(6).items_center().cursor_pointer()
+      .tooltip(go ? go.label : doc ? "Abrir o relatório" : roleLabel(info))
       .when(this.navItem(`${runObj.dir}-${role}`, act), (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => act(cx))
@@ -823,6 +824,11 @@ export default class Orquestracao extends View {
         .children(v ? [div().text_size(11 * k).text_color(oldV ? t.dim : verdictBad(v) ? c.blocked : verdictGood(v) ? c.done : t.muted)
           .child(oldV ? `${v} · rodada anterior` : v)] : []))
       .children([this.roleModel(t, p, runObj, info, live)].filter(Boolean));
+    // With an agent to go to, the report is a click away on its own icon.
+    const row = !go || !doc ? main : h_flex().items_center().gap(2).child(main)
+      .child(div().id(`${runObj.dir}-${role}-doc`).p(4).rounded(5).flex_none().cursor_pointer().hover((s) => s.bg(t.hover))
+        .tooltip("Abrir o relatório").accessibility_label(`Relatório: ${roleLabel(info)}`).on_click((_e, cx) => read(cx))
+        .child(svg(`${CHROME}/file-text.svg`).size(13 * k).text_color(t.muted)));
     if (!lines?.length) return row;
     // "Prévia da tela": the agent's last lines, indented under the role name.
     return v_flex().child(row)

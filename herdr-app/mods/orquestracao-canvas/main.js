@@ -10,7 +10,7 @@ import { v_flex, h_flex, TextView } from "gpui-base";
 import { exec, hc, home, spaces, terminals, panes, focused, run, theme, settings, readTextFile, checking, openOverlay, closeOverlay, props, window as win } from "herdr";
 import { modelOf, modelTag } from "./model.js";
 import { prefs, stateColors, splitArgs, splitCanvas, orderRuns } from "./prefs.js";
-import { screenLines, phases, roleLabel, reworkLine, reviewNote, ctoWorking, ctoKey, PHASE_ORDER, isCto } from "./team.js";
+import { screenLines, phases, roleLabel, reworkLine, reviewNote, ctoWorking, ctoKey, PHASE_ORDER, isCto, roleTarget } from "./team.js";
 
 const CHROME = "mods/workspace-chrome";
 const GAP = 120, ROW_GAP = 90, VGAP = 44, NOTE_W = 260, NOTE_H = 170, DOT = 22, TOOL = 52, HEAD = 46, BAR = TOOL + HEAD;   // BAR: the toolbar plus the run headline
@@ -477,7 +477,7 @@ export default class OrquestracaoCanvas extends View {
       .when(key === "blocked" && p.anim, (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1200 }));
   }
 
-  card(t, p, size, { id, key, run: r, x, y, title, sub, state, agent, guess, model, lines, footer, footerGood, onClick, accent }) {
+  card(t, p, size, { id, key, run: r, x, y, title, sub, state, agent, guess, model, lines, footer, footerGood, onClick, onDoc, tip, accent }) {
     const z = this.zoom, k = p.text, mono = settings().font_family, c = stateColors(t, p);
     const { W, H } = size;
     const tint = state === "blocked" ? c.blocked : state === "working" ? c.working : state === "done" ? c.done : t.dim;
@@ -493,13 +493,20 @@ export default class OrquestracaoCanvas extends View {
       .child(v_flex().id(`${id}-in`).size_full().rounded(10 * z).border(1)
         .border_color(state === "working" ? c.working : accent ? t.input ?? t.border : t.border).bg(t.background)
         .overflow_hidden().cursor_pointer().hover((s) => s.border_color(t.foreground))
+        .when(Boolean(tip), (el) => el.tooltip(tip))
         .on_mouse_down("left", this.grab(r, key))
         .on_click((_e, cx) => { if (this.dragged) { this.dragged = false; return; } onClick?.(cx); })
         .child(div().h(3 * z).w_full().flex_none().bg(tint))
         .child(h_flex().px(12 * z).py(8 * z).gap(8 * z).items_center().bg(t.surface).border_b(1).border_color(t.border)
           .child(this.dot(t, p, state, z))
           .child(div().flex_1().min_w(0).truncate().text_size(15 * z * k).font_semibold().text_color(t.foreground).child(title))
-          .children([p.model && agent && modelTag(t, agent, model, z * k, guess)].filter(Boolean)))
+          .children([p.model && agent && modelTag(t, agent, model, z * k, guess)].filter(Boolean))
+          // The report, when the card itself goes to an agent: its own button, which neither drags nor clicks the card.
+          .children(onDoc ? [div().id(`${id}-doc`).p(3 * z).rounded(5 * z).flex_none().cursor_pointer().hover((s) => s.bg(t.hover))
+            .tooltip("Abrir o relatório").accessibility_label(`Relatório: ${title}`)
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click((_e, cx) => { cx.stop_propagation(); onDoc(cx); })
+            .child(svg(`${CHROME}/file-text.svg`).size(13 * z * k).text_color(t.muted))] : []))
         .child(div().px(12 * z).pt(6 * z).text_size(12 * z * k).text_color(state === "blocked" ? c.blocked : t.muted).truncate().child(sub))
         .children(body)
         .children(foot))
@@ -722,10 +729,11 @@ export default class OrquestracaoCanvas extends View {
         lines: lv && (st === "working" || st === "blocked") ? this.screens[lv.address] : info?.excerpt?.length ? info.excerpt : lv && this.screens[lv.address],
         footer: info?.verdict && (info.verdict_old ? `${info.verdict} · rodada anterior` : info.verdict),
         footerGood: info?.verdict_old ? null : bad(info?.verdict) ? "bad" : good(info?.verdict),
-        onClick: (cx) => {
-          if (lv && (st === "working" || st === "blocked")) run("agent.focus", { terminal: lv.address });
-          else if (info?.report || info?.task) this.open(`${roleLabel(info)} · ${r.run}`, info.report ?? info.task, cx);
-        },
+        ...((go, doc) => ({
+          tip: go ? go.label : doc ? "Abrir o relatório" : null,
+          onClick: (cx) => (go ? run("agent.focus", { terminal: go.address }) : doc && this.open(`${roleLabel(info)} · ${r.run}`, doc, cx)),
+          onDoc: go && doc ? (cx) => this.open(`${roleLabel(info)} · ${r.run}`, doc, cx) : null,
+        }))(roleTarget(r, info, lv, terminals()), info?.report ?? info?.task),
       }));
     }
     return root

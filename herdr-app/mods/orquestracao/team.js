@@ -119,11 +119,23 @@ export function ctoWorking(r, all) {
   return !!r.cto?.address && all.some((x) => x.address === r.cto.address && isCto(x) && x.state === "live" && x.status === "working");
 }
 
+// A review verdict that fails the run ("PRONTO", "CONCLUÍDO" and the like are just a status).
+export const verdictFails = (v) => !/^(APROVADO|SEM BLOQUEIO)/i.test(v ?? "") && /REPROVAD|BLOQUEI|FALHOU|N[ÃA]O APROVADO|NEGAD/i.test(v ?? "");
+
+// Where a click on a role goes: its live terminal; when its current review failed and its terminal
+// already closed, the run's CTO, who asks for the fix. null: no agent to go to (open the report).
+export function roleTarget(r, info, live, all) {
+  if (live) return { address: live.address, label: `Ir ao terminal: ${roleLabel(info ?? { role: "" })}` };
+  if (!info?.verdict || info.verdict_old || !verdictFails(info.verdict)) return null;
+  const cto = (r.cto?.address && all.find((t) => t.address === r.cto.address && t.state === "live" && isCto(t)))
+    || ctoOfProject(all, r.project || r.folder);
+  return cto ? { address: cto.address, label: `O terminal do ${roleLabel(info)} já fechou: ir ao CTO, que pede a correção` } : null;
+}
+
 // A current review failed and no role redoes it: who failed it and whether the CTO is on it.
 // "QA reprovou · o CTO está cuidando da correção" | "QA reprovou: falta corrigir" | null.
 export function reviewNote(r, cto) {
-  const failed = r.roles.filter((x) => x.verdict && !x.verdict_old && !/^(APROVADO|SEM BLOQUEIO)/i.test(x.verdict)
-    && /REPROVAD|BLOQUEI|FALHOU|N[ÃA]O APROVADO|NEGAD/i.test(x.verdict));
+  const failed = r.roles.filter((x) => x.verdict && !x.verdict_old && verdictFails(x.verdict));
   if (!failed.length) return null;
   const who = failed.map((x) => `${roleLabel(x)} ${/BLOQUEI/i.test(x.verdict) ? "bloqueou" : "reprovou"}`).join(" e ");
   return cto ? `${who} · o CTO está cuidando da correção` : `${who}: falta corrigir`;
