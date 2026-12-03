@@ -10,7 +10,7 @@ import { v_flex, h_flex, TextView } from "gpui-base";
 import { exec, hc, home, spaces, terminals, panes, focused, run, theme, settings, readTextFile, checking, openOverlay, closeOverlay, props, window as win } from "herdr";
 import { modelOf, modelTag } from "./model.js";
 import { prefs, stateColors, splitArgs, splitCanvas, orderRuns } from "./prefs.js";
-import { screenLines, phases, roleLabel, reworkLine, reviewNote, ctoWorking, ctoKey, PHASE_ORDER, isCto, roleTarget, failWord, fixRequest } from "./team.js";
+import { screenLines, phases, roleLabel, reworkLine, reviewNote, ctoWorking, ctoKey, PHASE_ORDER, isCto, roleTarget, failWord, fixRequest, readStatus, forHow, nowDoing } from "./team.js";
 
 const ASKED = new Set();   // runs whose failed review was already sent to the CTO (askFix)
 
@@ -112,7 +112,7 @@ function urgency(lives) {
 function cardSize(p) {
   const k = p.text;
   const W = 300 * p.card;
-  if (p.density === "compact") return { W, H: 74 * k };
+  if (p.density === "compact") return { W, H: 90 * k };
   const preview = p.screen ? p.lines * 15 * k + 14 : 0;
   return { W, H: 70 * k + preview + (p.verdict ? 28 * k : 6) };
 }
@@ -130,6 +130,7 @@ export default class OrquestracaoCanvas extends View {
     this.refresh(cx);
     cx.timer.every(5000, (cx) => { if (win()?.visible !== false) this.refresh(cx); });
     cx.timer.every(2500, (cx) => { if (win()?.visible !== false) this.readScreens(cx); });
+    cx.timer.every(3000, (cx) => { if (win()?.visible !== false) this.pollStatus(cx); });
     cx.timer.every(3000, (cx) => cx.spawn(async (cx) => { const n = STUCK.size; await pollStuck(); if (STUCK.size !== n) cx.notify(); }));
   }
 
@@ -256,6 +257,15 @@ export default class OrquestracaoCanvas extends View {
     const mine = want ? runs.filter((r) => ctoKey(r, all) === want) : [];
     const pool = mine.length ? mine : runs;
     return pool.find((r) => Object.values(liveOf(all, r).roles).some((x) => x.status === "working" || x.status === "blocked")) ?? pool[0];
+  }
+
+  // Since when the run's CTO and roles at work (or waiting) are in that state, and what they say they do.
+  pollStatus(cx) {
+    const r = this.current();
+    if (!r) return;
+    const live = liveOf(terminals(), r);
+    const list = [...Object.values(live.roles), live.cto].filter((x) => x && (x.status === "working" || isBlocked(x)));
+    cx.spawn(async (cx) => { if (await readStatus(list)) cx.notify(); });
   }
 
   readScreens(cx) {
@@ -479,7 +489,7 @@ export default class OrquestracaoCanvas extends View {
       .when(key === "blocked" && p.anim, (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1200 }));
   }
 
-  card(t, p, size, { id, key, run: r, x, y, title, sub, state, agent, guess, model, lines, footer, footerGood, onClick, onDoc, tip, accent, failed }) {
+  card(t, p, size, { id, key, run: r, x, y, title, sub, state, agent, guess, model, lines, footer, footerGood, onClick, onDoc, tip, accent, failed, note }) {
     const z = this.zoom, k = p.text, mono = settings().font_family, c = stateColors(t, p);
     const { W, H } = size;
     const tint = state === "blocked" ? c.blocked : state === "working" ? c.working : state === "done" ? c.done : t.dim;
@@ -510,6 +520,7 @@ export default class OrquestracaoCanvas extends View {
             .on_click((_e, cx) => { cx.stop_propagation(); onDoc(cx); })
             .child(svg(`${CHROME}/file-text.svg`).size(13 * z * k).text_color(t.muted))] : []))
         .child(div().px(12 * z).pt(6 * z).text_size(12 * z * k).text_color(state === "blocked" || failed ? c.blocked : t.muted).truncate().child(sub))
+        .children(note && (compact || !p.screen) ? [div().px(12 * z).pt(2 * z).text_size(11 * z * k).text_color(t.muted).truncate().child(note)] : [])
         .children(body)
         .children(foot))
       // The waiting card's border pulses: a ring over the card, since only opacity can loop.
@@ -736,7 +747,8 @@ export default class OrquestracaoCanvas extends View {
       id: "cto", key: "cto", run: r, x: P.x, y: P.y, agent: "claude", accent: true, state: ctoState,
       ...((name) => ({ title: name.replace(/^cto-/i, "") || name, tip: live.cto ? `${name}: ir ao terminal do CTO` : name }))(live.cto?.name ?? r.cto?.name ?? "CTO"),
       model: modelOf("claude", { screen: live.cto && this.screens[live.cto.address], defaults: r.models }),
-      sub: `CTO · ${STATE[ctoState] ?? ctoState} · ${r.folder.split(/[\\/]/).filter(Boolean).pop()} · ${ago(r.mtime * 1000)}`,
+      note: nowDoing(live.cto),
+      sub: `CTO · ${STATE[ctoState] ?? ctoState}${live.cto && (ctoState === "working" || ctoState === "blocked") ? forHow(live.cto) : ""} · ${r.folder.split(/[\\/]/).filter(Boolean).pop()} · ${ago(r.mtime * 1000)}`,
       lines: live.cto ? this.screens[live.cto.address] : ["O terminal do CTO desta orquestração foi fechado."],
       onClick: () => live.cto && run("agent.focus", { terminal: live.cto.address }),
     }));
@@ -747,9 +759,10 @@ export default class OrquestracaoCanvas extends View {
       const agent = lv?.agent ?? info?.agent ?? info?.agent_guess;
       const guess = !lv && !info?.agent && !!info?.agent_guess;
       const fail = st !== "working" && st !== "blocked" && failWord(info);
-      const sub = `${c.phase} · ${fail || STATE[st]}${p.rounds && info?.rounds ? ` · refeito ${info.rounds}×` : ""}`;
+      const when = lv && !fail && (st === "working" || st === "blocked") ? forHow(lv) : "";
+      const sub = `${c.phase} · ${fail || STATE[st]}${when}${p.rounds && info?.rounds ? ` · refeito ${info.rounds}×` : ""}`;
       cards.push(this.card(t, p, size, {
-        id: `role-${k}`, key: k, run: r, x: pos.x, y: pos.y, title: roleLabel(info), agent, guess, sub, failed: !!fail,
+        id: `role-${k}`, key: k, run: r, x: pos.x, y: pos.y, title: roleLabel(info), agent, guess, sub, failed: !!fail, note: nowDoing(lv),
         state: fail && !ctoWorking(r, all) ? "blocked" : st,
         model: modelOf(agent, { screen: lv && this.screens[lv.address], info, defaults: r.models }),
         lines: lv && (st === "working" || st === "blocked") ? this.screens[lv.address] : info?.excerpt?.length ? info.excerpt : lv && this.screens[lv.address],

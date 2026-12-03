@@ -1,7 +1,7 @@
 // The team of a run, shared by the panel and the canvas (the copy in mods/orquestracao-canvas/team.js
 // must stay equal to this one). Roles are whatever the run delegated: the global team or roles the
 // project's CTO created; herdr-runs gives each one its label and phase.
-import { shared, setShared } from "herdr";
+import { shared, setShared, hc } from "herdr";
 
 export const PHASE_ORDER = ["Produto", "Design", "Construção", "Revisão", "Entrega"];
 export const ROLE = { po: "PO", uiux: "UI/UX", back: "Back", front: "Front", qa: "QA", security: "Segurança", devops: "DevOps" };
@@ -118,6 +118,35 @@ export function reworkLine(r, busy) {
 export function ctoWorking(r, all) {
   return !!r.cto?.address && all.some((x) => x.address === r.cto.address && isCto(x) && x.state === "live" && x.status === "working");
 }
+
+// hc get's status of the agents at work or waiting for the person: since when they are in that
+// state (status_ms) and what they say they are doing (status.msg). readStatus refreshes, true when read.
+const STATUS = {};
+let statusBusy = false;
+export async function readStatus(list) {
+  if (statusBusy) return false;
+  statusBusy = true;
+  try {
+    for (const a of Object.keys(STATUS)) if (!list.some((t) => t.address === a)) delete STATUS[a];
+    for (const t of list) {
+      try {
+        const d = JSON.parse((await hc(["get", "--json", t.address])).stdout || "{}");
+        STATUS[t.address] = { since: d.status_ms ?? null, msg: d.status?.msg ?? null };
+      } catch { /* gone between listing and reading */ }
+    }
+  } finally { statusBusy = false; }
+  return true;
+}
+
+// " há 12 min", " há 1 h 5 min": how long it has been in this state ("" when unknown).
+export function since(ms, now = Date.now()) {
+  if (!ms) return "";
+  const m = Math.floor((now - ms) / 60000);
+  return m < 1 ? " há menos de 1 min" : m < 60 ? ` há ${m} min` : ` há ${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+}
+export const forHow = (t) => (t ? since(STATUS[t.address]?.since) : "");
+// What an agent at work says it does now ("Running the tests"); null when it says nothing.
+export const nowDoing = (t) => (t?.status === "working" ? STATUS[t.address]?.msg?.trim() || null : null);
 
 // A review verdict that fails the run ("PRONTO", "CONCLUÍDO" and the like are just a status).
 export const verdictFails = (v) => !/^(APROVADO|SEM BLOQUEIO)/i.test(v ?? "") && /REPROVAD|BLOQUEI|FALHOU|N[ÃA]O APROVADO|NEGAD/i.test(v ?? "");
