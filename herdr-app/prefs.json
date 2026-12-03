@@ -10,6 +10,7 @@
   "note": true,
   "grid": true,
   "anim": true,
+  "usageStyle": "simples",
   "activeOnly": false,
   "runs": 8,
   "fit": "fit",
@@ -19,6 +20,9 @@
   "zoomMin": 0.75,
   "hideRoles": [],
   "showWaiting": true,
+  "groupByCto": true,
   "showCtos": true,
-  "runOrder": "recent"
+  "runOrder": "recent",
+  "buttons": "icons",
+  "showUsage": true
 }

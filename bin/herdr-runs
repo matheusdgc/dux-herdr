@@ -195,11 +195,32 @@ def role_info(d, role):
         info['model'] = a.get('model') or None
     except (OSError, ValueError):
         pass
+    info['_task'] = task.stat().st_mtime if task.exists() else None
+    info['_rep'] = rep.stat().st_mtime if rep.exists() else None
     if rep.exists():
         info['fresh'] = not task.exists() or rep.stat().st_mtime >= task.stat().st_mtime
         info['verdict'] = verdict(rep.read_text(encoding='utf-8', errors='replace'))
         info['excerpt'] = excerpt(rep.read_text(encoding='utf-8', errors='replace'))
     return info
+
+
+BAD = re.compile(r'REPROVAD|BLOQUEI|FALHOU|N[ÃA]O APROVADO|NEGAD', re.I)
+
+
+def rodadas(roles):
+    # A verdict written before a newer task (its own or another role's) is from the previous round.
+    # Who is redoing: roles without a verdict whose newer task, not yet delivered, came after a failed review.
+    for r in roles:
+        if r['verdict']:
+            r['verdict_old'] = not r['fresh'] or any(o['_task'] and o['_task'] > r['_rep'] for o in roles)
+    failed = [r for r in roles if r['verdict'] and r['verdict_old'] and BAD.search(r['verdict'])
+              and not re.match(r'(APROVADO|SEM BLOQUEIO)', r['verdict'], re.I)]
+    quem = [r for r in roles if not r['verdict'] and r['_task'] and not r['fresh']
+            and any(r['_task'] > f['_rep'] for f in failed)]
+    por = [f['role'] for f in failed if any(q['_task'] > f['_rep'] for q in quem)]
+    for r in roles:
+        r.pop('_task'), r.pop('_rep')
+    return {'quem': [q['role'] for q in quem], 'por': por} if quem else None
 
 
 def scan(folders, limit=8):
@@ -238,7 +259,7 @@ def scan(folders, limit=8):
                          'project': project, 'team': str(team) if team.exists() else None,
                          'decisions': str(dec) if dec.exists() else None, 'cto': cto, 'models': here,
                          'decisions_tail': [l for l in dec_text.splitlines() if l.strip()][-6:],
-                         'objetivo': objetivo(d, f), 'etapas': etapas(d)})
+                         'objetivo': objetivo(d, f), 'etapas': etapas(d), 'refazendo': rodadas(roles)})
     agrupar(runs)
     runs.sort(key=lambda r: -r['mtime'])
     live = [r for r in runs if not r['archived']]
@@ -340,6 +361,26 @@ def self_test():
         grupos = {n: r['grupo'] for n, r in got.items()}
         assert grupos == {'login': 'login', 'login-deploy': 'login', 'pagament': 'pagament',
                           'pagamentos': 'pagament', 'outro': 'outro', 'conteudo': 'conteudo'}, grupos
+    # Rodadas: a revisão anterior a uma tarefa nova é da rodada anterior, e quem refaz aparece.
+    with tempfile.TemporaryDirectory() as t:
+        d = Path(t) / 'proj/.herdr/runs/r'
+        d.mkdir(parents=True)
+        def put(n, txt, ts):
+            (d / n).write_text(txt, encoding='utf-8')
+            os.utime(d / n, (ts, ts))
+        def ver():
+            r = next(x for x in scan([Path(t) / 'proj'], limit=None) if x['run'] == 'r')
+            return {x['role']: x.get('verdict_old') for x in r['roles'] if x['verdict']}, r['refazendo']
+        put('back.task.md', 'x', 100); put('back.md', 'ok', 200)
+        put('qa.task.md', 'x', 210); put('qa.md', 'VEREDITO: REPROVADO', 300)
+        put('security.task.md', 'x', 210); put('security.md', 'VEREDITO: BLOQUEIA (3 achados)', 300)
+        assert ver() == ({'qa': False, 'security': False}, None), ver()
+        put('back.task.md', 'refaça', 400)   # o CTO pede a correção depois das revisões
+        assert ver() == ({'qa': True, 'security': True}, {'quem': ['back'], 'por': ['qa', 'security']}), ver()
+        put('back.md', 'refeito', 500); put('qa.task.md', 'revise de novo', 510)
+        assert ver() == ({'qa': True, 'security': True}, None), ver()   # o QA revisando não "refaz" a segurança
+        put('qa.md', 'VEREDITO: APROVADO', 600)
+        assert ver() == ({'qa': False, 'security': True}, None), ver()
     print('self-test ok')
 
 

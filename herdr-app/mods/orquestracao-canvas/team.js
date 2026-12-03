@@ -93,3 +93,17 @@ const CHROME_LINE = /^\[hc\]|^[*·✻✽]?\s*[A-Z][a-z]+ed for \d|^[─━═│
 export function screenLines(text, n = 14) {
   return (text ?? "").split(/\r?\n/).map((l) => l.replace(/\s+$/, "")).filter((l) => l.trim() && !CHROME_LINE.test(l.trim())).slice(-n);
 }
+
+// herdr-runs "refazendo": who redoes work after a failed review, in one line.
+// "Refazendo: Back, porque QA reprovou e Segurança bloqueou". busy(role) says who is at work now;
+// with nobody at work it lists every role the correction went to.
+export function reworkLine(r, busy) {
+  const f = r.refazendo;
+  if (!f?.quem?.length) return null;
+  const by = (id) => r.roles.find((x) => x.role === id) ?? { role: id };
+  const list = (a) => (a.length > 1 ? `${a.slice(0, -1).join(", ")} e ${a.at(-1)}` : a[0]);
+  const now = f.quem.filter(busy);
+  const who = list((now.length ? now : f.quem).map((q) => roleLabel(by(q))));
+  const why = list(f.por.map((q) => `${roleLabel(by(q))} ${/BLOQUEI/i.test(by(q).verdict ?? "") ? "bloqueou" : "reprovou"}`));
+  return `${now.length ? "Refazendo" : "Correção pedida a"}: ${who}${why ? `, porque ${why}` : ""}`;
+}

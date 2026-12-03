@@ -7,15 +7,15 @@
 // terminado, abre o relatório na gaveta da direita. Dados: herdr-runs (disco) e hc read (telas).
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
-import { exec, hc, home, spaces, terminals, run, theme, settings, readTextFile, checking, openOverlay, closeOverlay, props, window as win } from "herdr";
+import { exec, hc, home, spaces, terminals, panes, focused, run, theme, settings, readTextFile, checking, openOverlay, closeOverlay, props, window as win } from "herdr";
 import { modelOf, modelTag } from "./model.js";
 import { prefs, stateColors, splitArgs, splitCanvas, orderRuns } from "./prefs.js";
-import { screenLines, phases, roleLabel, ctoKey, PHASE_ORDER } from "./team.js";
+import { screenLines, phases, roleLabel, reworkLine, ctoKey, PHASE_ORDER } from "./team.js";
 
 const CHROME = "mods/workspace-chrome";
-const GAP = 120, VGAP = 44, NOTE_W = 260, NOTE_H = 170, DOT = 22, TOOL = 52, HEAD = 46, BAR = TOOL + HEAD;   // BAR: the toolbar plus the run headline
+const GAP = 120, ROW_GAP = 90, VGAP = 44, NOTE_W = 260, NOTE_H = 170, DOT = 22, TOOL = 52, HEAD = 46, BAR = TOOL + HEAD;   // BAR: the toolbar plus the run headline
 const ZOOM_MAX = 1.25;   // the fit stays readable: below prefs().zoomMin the canvas scrolls instead
-const STATE = { blocked: "esperando você", working: "trabalhando", done: "entregou", idle: "parado", old: "relatório antigo", none: "sem relatório", gone: "sem CTO aberto", ctoIdle: "parado: veja a resposta" };
+const STATE = { blocked: "esperando você", working: "trabalhando", done: "entregou", idle: "parado", old: "rodada anterior", none: "sem relatório", gone: "sem CTO aberto", ctoIdle: "parado: veja a resposta" };
 
 function ago(ms) {
   const m = Math.floor((Date.now() - ms) / 60000);
@@ -71,7 +71,7 @@ function roleState(info, live) {
 // The run's state in a few words, like the panel's card: [key, label].
 function runHead(r, states) {
   const s = Object.values(states).filter(Boolean);
-  const verdicts = r.roles.map((x) => x.verdict).filter(Boolean);
+  const verdicts = r.roles.filter((x) => x.verdict && !x.verdict_old).map((x) => x.verdict);   // the previous round's no longer count
   return s.includes("blocked") ? ["blocked", "precisa de você"]
     : s.includes("working") ? ["working", "em andamento"]
     : verdicts.some(bad) ? ["blocked", "reprovado na revisão"]
@@ -210,19 +210,37 @@ export default class OrquestracaoCanvas extends View {
     return [...by.entries()].map(([key, runs]) => ({ key, runs, live: runs.map((r) => liveOf(all, r)) }));
   }
 
+  // The CTO of the tab in front: a CTO terminal there, or the CTO of a role terminal there.
+  focusedCto(all, runs) {
+    const f = focused();
+    if (!f?.tab) return null;
+    const ids = new Set(panes().filter((x) => x.tab === f.tab && x.terminal).map((x) => x.terminal));
+    const here = all.filter((x) => x.state === "live" && (ids.has(x.address) || ids.has(x.id)));
+    const cto = here.find((x) => x.template === "cto");
+    if (cto) return runs.map((r) => ctoKey(r, all)).find((k) => k === cto.name) ?? null;
+    const addr = new Set(here.map((x) => x.address));
+    const r = runs.find((r) => Object.values(liveOf(all, r).roles).some((x) => addr.has(x.address)));
+    return r ? ctoKey(r, all) : null;
+  }
+
+  // The CTO shown: the one picked in the menu, else (canvasFollow) the tab in front's, else none.
+  wantedCto(all, runs) {
+    return this.selCto ?? (prefs().canvasFollow ? this.focusedCto(all, runs) : null);
+  }
+
   current() {
     const runs = this.visibleRuns();
     if (!runs.length) return null;
+    const all = terminals(), want = this.wantedCto(all, runs);
     const pick = runs.find((r) => r.dir === this.sel);
-    if (pick) return pick;
+    if (pick && (!want || ctoKey(pick, all) === want)) return pick;
     // An older run of a task, opened from its "Antes" card: shown alone, with a way back.
     for (const g of runs) {
       const e = g.earlier.find((x) => x.dir === this.sel);
-      if (e) return { ...e, earlier: [], titulo: e.objetivo ?? e.run, later: g };
+      if (e && (!want || ctoKey(g, all) === want)) return { ...e, earlier: [], titulo: e.objetivo ?? e.run, later: g };
     }
-    // Default: in the chosen CTO (if any), a run with someone working or waiting, else the newest.
-    const all = terminals();
-    const mine = this.selCto ? runs.filter((r) => ctoKey(r, all) === this.selCto) : [];
+    // Default: in the wanted CTO (if any), a run with someone working or waiting, else the newest.
+    const mine = want ? runs.filter((r) => ctoKey(r, all) === want) : [];
     const pool = mine.length ? mine : runs;
     return pool.find((r) => Object.values(liveOf(all, r).roles).some((x) => x.status === "working" || x.status === "blocked")) ?? pool[0];
   }
@@ -287,9 +305,48 @@ export default class OrquestracaoCanvas extends View {
       return this.withEarlier(r, { cols, pos: vpos, edges, byRole, vertical: true,
         width: Math.max(maxW, vpos.note.x + NOTE_W), height: Math.max((cols.length + 1) * (H + VG) - VG, NOTE_H) }, W, H, moved);
     }
+    const hasNote = prefs().note && r.decisions_tail?.length;
+    const rows = this.rowsFor(cols.length + 1 + (r.earlier?.length ? 1 : 0), W, maxH, hasNote);
+    if (rows > 1) return this.wrapped(r, cols, rows, { W, H, maxH, colH, hasNote, edges, byRole, moved });
     const width = (cols.length + 1) * (W + GAP) - GAP;
-    const height = Math.max(maxH, pos.note.y + NOTE_H);
+    const height = hasNote ? Math.max(maxH, pos.note.y + NOTE_H) : maxH;
     return this.withEarlier(r, { cols, pos, edges, width, height, byRole }, W, H, moved);
+  }
+
+  // How many rows the flow reads best in: the count that lets the fit zoom be largest. One row
+  // when it already fits; more when it is too wide for the stage and there is room below.
+  rowsFor(n, W, maxH, hasNote) {
+    const s = this.size;
+    if (!s || n < 3) return 1;
+    const sw = s.width - 64, sh = s.height - BAR - 64, note = hasNote ? 48 + NOTE_H : 0;
+    const zoomOf = (rows) => {
+      const per = Math.ceil(n / rows);
+      return Math.min(ZOOM_MAX, sw / (per * (W + GAP) - GAP), sh / (rows * maxH + (rows - 1) * ROW_GAP + note));
+    };
+    let best = 1;
+    for (let rows = 2; rows <= Math.ceil(n / 2); rows++) if (zoomOf(rows) > zoomOf(best) * 1.05) best = rows;
+    return best;
+  }
+
+  // The flow in rows, read left to right like text: [Antes,] CTO, then each phase; a row's last
+  // card links down to the next row's first. The decisions note goes under the last row.
+  wrapped(r, cols, rows, { W, H, maxH, colH, hasNote, edges, byRole, moved }) {
+    const units = [...(r.earlier?.length ? ["earlier"] : []), "cto", ...cols];
+    const per = Math.ceil(units.length / rows), pos = {};
+    units.forEach((u, i) => {
+      const x = (i % per) * (W + GAP), top = Math.floor(i / per) * (maxH + ROW_GAP);
+      if (typeof u === "string") pos[u] = { x, y: top + (maxH - H) / 2 };
+      else {
+        u.x = x;
+        u.roles.forEach((k, j) => { pos[k] = { x, y: top + (maxH - colH(u.roles.length)) / 2 + j * (H + VGAP) }; });
+      }
+    });
+    const used = Math.ceil(units.length / per), bottom = used * maxH + (used - 1) * ROW_GAP;
+    pos.note = { x: 0, y: bottom + 48 };
+    for (const [key, o] of Object.entries(moved)) if (pos[key]) pos[key] = { x: pos[key].x + o.dx, y: pos[key].y + o.dy };
+    if (pos.earlier) edges.unshift(["earlier", "cto"]);
+    return { cols, pos, edges, byRole, wrapped: true,
+      width: per * (W + GAP) - GAP, height: hasNote ? pos.note.y + NOTE_H : bottom };
   }
 
   // The older runs of the task: one card before the CTO (left, or above in the vertical layout).
@@ -358,11 +415,11 @@ export default class OrquestracaoCanvas extends View {
     const quiet = [], active = [];
     for (const [a, b] of geo.edges) {
       const A = geo.pos[a], B = geo.pos[b];
-      const v = geo.vertical;
+      const v = geo.vertical || B.x <= A.x;
       const x1 = v ? A.x + W / 2 : A.x + W, y1 = v ? A.y + H : A.y + H / 2, x2 = v ? B.x + W / 2 : B.x - 6, y2 = v ? B.y - 6 : B.y + H / 2;
       const st = states[b];
       const color = st === "blocked" ? c.blocked : st === "working" ? c.working : t.input ?? t.border;
-      const bend = v ? [x1, y1 + 35, x2, y2 - 35] : [x1 + GAP / 2, y1, x2 - GAP / 2, y2];
+      const bend = v ? [x1, y1 + (geo.vertical ? 35 : ROW_GAP), x2, y2 - (geo.vertical ? 35 : ROW_GAP)] : [x1 + GAP / 2, y1, x2 - GAP / 2, y2];
       const line = PathBuilder.stroke(st === "working" || st === "blocked" ? 2 : 1.5).dash_array(st === "done" ? [6, 6] : [3, 7])
         .move_to(x1 * z, y1 * z).cubic_bezier_to(x2 * z, y2 * z, bend[0] * z, bend[1] * z, bend[2] * z, bend[3] * z).build();
       const tip = v ? [[x2 - 5, y2 - 9], [x2, y2 + 1], [x2 + 5, y2 - 9]] : [[x2 - 9, y2 - 5], [x2 + 1, y2], [x2 - 9, y2 + 5]];
@@ -508,8 +565,15 @@ export default class OrquestracaoCanvas extends View {
   // The CTO menu: every CTO with its number of tasks and whether someone there waits for the person.
   ctoMenuView(t, r) {
     const all = terminals(), shown = r ? ctoKey(r.later ?? r, all) : null;
+    const following = !this.selCto && prefs().canvasFollow;
     return v_flex().id("cto-list").absolute().left(12).top(TOOL - 4).w(300).py(4).rounded(8).border(1).border_color(t.border)
       .bg(t.popover ?? t.surface).shadow_lg()
+      .children(prefs().canvasFollow ? [h_flex().id("cto-follow").mx(4).px(8).py(5).gap(8).rounded(6).items_center().cursor_pointer()
+        .text_size(12.5).text_color(t.foreground).when(following, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { this.remember(r); this.selCto = null; this.sel = null; this.placed = null; this.doc = null; this.ctoMenu = false; cx.notify(); })
+        .child(div().flex_1().min_w(0).truncate().child("Seguir a aba em foco"))
+        .child(div().flex_none().text_size(11.5).text_color(t.muted).child(following ? "ligado" : "")),
+        div().mx(8).my(3).h(1).bg(t.border)] : [])
       .children(this.groups().map((g) => h_flex().id(`cto-${g.key}`).mx(4).px(8).py(5).gap(8).rounded(6).items_center().cursor_pointer()
         .text_size(12.5).text_color(t.foreground).when(g.key === shown, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => { this.remember(r); this.selCto = g.key; this.sel = null; this.placed = null; this.doc = null; this.ctoMenu = false; cx.notify(); })
@@ -525,12 +589,21 @@ export default class OrquestracaoCanvas extends View {
       .child(v_flex().flex_1().min_w(0)
         .child(div().id("headline-title").truncate().text_size(13.5).font_semibold().text_color(t.foreground)
           .tooltip(`${r.titulo ?? r.run}\nRun ${r.run} · ${folder} · ${ago(r.mtime * 1000)}`).child(r.titulo ?? r.objetivo ?? r.run))
-        .child(div().truncate().text_size(11.5).text_color(head[0] === "blocked" ? c.blocked : t.muted).child(progressLine(r, geo.cols, states))))
+        .child(this.whereLine(t, c, head, r, geo, states)))
       .children(r.later ? [div().id("back-to-current").px(8).py(3).rounded(6).flex_none().cursor_pointer().border(1).border_color(t.border)
         .text_size(12).text_color(t.foreground).hover((s) => s.bg(t.hover)).accessibility_label("Voltar ao run atual desta tarefa")
         .on_click((_e, cx) => { this.sel = r.later.dir; this.placed = null; this.doc = null; cx.notify(); }).child("Voltar ao atual")] : [])
       .child(h_flex().gap(5).items_center().flex_none().child(this.dot(t, p, head[0], 1))
         .child(div().text_size(12).text_color(head[0] === "blocked" ? c.blocked : t.muted).child(head[1])));
+  }
+
+  // Where the run is and, after a failed review, who redoes what: "Etapa 2 de 3: … · Refazendo: Back, porque QA reprovou".
+  whereLine(t, c, head, r, geo, states) {
+    const where = progressLine(r, geo.cols, states);
+    const redo = reworkLine(r, (q) => states[q] === "working" || states[q] === "blocked");
+    return h_flex().id("headline-where").min_w(0).gap(6).text_size(11.5).tooltip(redo ? `${where}\n${redo}` : where)
+      .child(div().truncate().flex_shrink_1().text_color(head[0] === "blocked" ? c.blocked : t.muted).child(where))
+      .children(redo ? [div().truncate().flex_shrink_1().text_color(c.working).child(`· ${redo}`)] : []);
   }
 
   // A phase the CTO planned that no role started yet: dashed, quiet, centred where a card would be.
@@ -626,7 +699,8 @@ export default class OrquestracaoCanvas extends View {
         id: `role-${k}`, key: k, run: r, x: pos.x, y: pos.y, title: roleLabel(info), agent, guess, state: st, sub,
         model: modelOf(agent, { screen: lv && this.screens[lv.address], info, defaults: r.models }),
         lines: lv && (st === "working" || st === "blocked") ? this.screens[lv.address] : info?.excerpt?.length ? info.excerpt : lv && this.screens[lv.address],
-        footer: info?.verdict, footerGood: bad(info?.verdict) ? "bad" : good(info?.verdict),
+        footer: info?.verdict && (info.verdict_old ? `${info.verdict} · rodada anterior` : info.verdict),
+        footerGood: info?.verdict_old ? null : bad(info?.verdict) ? "bad" : good(info?.verdict),
         onClick: (cx) => {
           if (lv && (st === "working" || st === "blocked")) run("agent.focus", { terminal: lv.address });
           else if (info?.report || info?.task) this.open(`${roleLabel(info)} · ${r.run}`, info.report ?? info.task, cx);

@@ -19,6 +19,7 @@ export const DEFAULTS = {
   usageStyle: "compacta",  // limites na barra lateral: "simples" | "compacta" | "completa"
   activeOnly: false,  // só runs com alguém trabalhando ou esperando
   runs: 5,            // runs no painel: 3, 5, 8
+  canvasFollow: true, // o canvas mostra o CTO da aba em foco (escolher um CTO no menu fixa o canvas nele)
   fit: "fit",         // ao abrir o canvas: "fit" (ajustar à tela) | "keep" (último zoom do run)
   palette: "herdr",   // cores de estado: "herdr" | "vivid" | "calm"
   canvasOpen: "window", // o botão "canvas" abre: "window" (janela) | "split" (tela dividida) | "tab" (aba na área principal)

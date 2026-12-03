@@ -11,7 +11,7 @@ import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
 import { exec, hc, home, spaces, terminals, run, theme, window, readTextFile, checking, props, openOverlay, closeOverlay, pickFolder, layout, shared, setShared, nextCommand } from "herdr";
 import { modelOf, modelTag } from "./model.js";
 import { prefs, setPref, resetPrefs, stateColors, splitArgs, splitCanvas, openCanvas, orderRuns, toggleRole } from "./prefs.js";
-import { screenLines, roleTerminals, phases, roleLabel, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName } from "./team.js";
+import { screenLines, roleTerminals, phases, roleLabel, reworkLine, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName } from "./team.js";
 
 const CHROME = "mods/workspace-chrome";
 const USAGE = "sidebar-usage";   // the limits block in the sidebar (layouts), above Settings
@@ -112,7 +112,7 @@ function roleState(r, live) {
   }
   if (!r) return null;
   if (r.report && r.fresh) return { key: "done", label: "entregou" };
-  return { key: "idle", label: r.report ? "relatório antigo" : "sem relatório" };
+  return { key: "idle", label: r.report ? "rodada anterior" : "sem relatório" };
 }
 
 const verdictGood = (v) => /^(APROVADO|SEM BLOQUEIO)/i.test(v ?? "");
@@ -121,7 +121,8 @@ const verdictBad = (v) => !verdictGood(v) && /REPROVAD|BLOQUEI|FALHOU|N[ÃA]O AP
 
 function runHead(r, live) {
   const states = r.roles.map((x) => roleState(x, live[x.role])?.key).filter(Boolean);
-  const verdicts = r.roles.map((x) => x.verdict).filter(Boolean);   // QA, security or any reviewing role
+  // QA, security or any reviewing role; a verdict from the previous round no longer decides the run.
+  const verdicts = r.roles.filter((x) => x.verdict && !x.verdict_old).map((x) => x.verdict);
   return states.includes("blocked") ? ["blocked", "precisa de você"]
     : states.includes("working") ? ["working", "em andamento"]
     : verdicts.some(verdictBad) ? ["blocked", "reprovado na revisão", "review"]
@@ -784,7 +785,7 @@ export default class Orquestracao extends View {
     const st = roleState(info, live);
     if (!st) return null;
     const c = stateColors(t, p), k = p.text, z = p.card, dense = p.density === "compact";
-    const v = p.verdict ? info?.verdict : null;
+    const v = p.verdict ? info?.verdict : null, oldV = info?.verdict_old;
     const label = p.rounds && info?.rounds ? `${st.label} · refeito ${info.rounds}×` : st.label;
     const lines = p.screen && !dense && live && (st.key === "working" || st.key === "blocked") ? this.screens[live.address] : null;
     const act = (cx) => {
@@ -800,7 +801,8 @@ export default class Orquestracao extends View {
         .tooltip(roleLabel(info)).child(roleLabel(info)))
       .child(v_flex().flex_1().min_w(0)
         .child(div().text_size(12 * k).text_color(st.key === "blocked" ? c.blocked : t.muted).child(label))
-        .children(v ? [div().text_size(11 * k).text_color(verdictBad(v) ? c.blocked : verdictGood(v) ? c.done : t.muted).child(v)] : []))
+        .children(v ? [div().text_size(11 * k).text_color(oldV ? t.dim : verdictBad(v) ? c.blocked : verdictGood(v) ? c.done : t.muted)
+          .child(oldV ? `${v} · rodada anterior` : v)] : []))
       .children([this.roleModel(t, p, runObj, info, live)].filter(Boolean));
     if (!lines?.length) return row;
     // "Prévia da tela": the agent's last lines, indented under the role name.
@@ -819,6 +821,7 @@ export default class Orquestracao extends View {
     const title = r.titulo ?? r.objetivo ?? r.run;
     const runs = [r.run, ...(r.earlier ?? []).map((e) => e.run)].join(" + ");
     const where = progress(r, live, p.hideRoles);
+    const redo = reworkLine(r, (q) => ["working", "blocked"].includes(roleState(r.roles.find((x) => x.role === q), live[q])?.key));
     return v_flex().mx(6).mb(8 * z).rounded(8 * z).border(1).border_color(head[0] === "blocked" ? c.blocked : t.border).bg(t.surface)
       .child(h_flex().id(`run-${r.dir}`).px(10 * z).py((p.density === "compact" ? 5 : 8) * z).gap(8).items_center().cursor_pointer().rounded(8 * z)
         .when(this.navItem(`run-${r.dir}`, (cx) => { this.toggled.set(r.dir, folded); cx.notify(); }), (el) => el.bg(t.selected))
@@ -828,6 +831,7 @@ export default class Orquestracao extends View {
           .child(div().id(`title-${r.dir}`).truncate().text_size(13 * k).font_semibold().text_color(t.foreground)
             .tooltip(`${title}\n${runs} · ${project}`).child(title))
           .child(div().truncate().text_size(11.5 * k).text_color(head[0] === "blocked" ? c.blocked : t.foreground).child(where))
+          .children(redo ? [div().id(`redo-${r.dir}`).truncate().text_size(11 * k).text_color(c.working).tooltip(redo).child(redo)] : [])
           .when(p.density !== "compact", (el) => el.child(div().truncate().text_size(10.5 * k).text_color(t.muted)
             .child(`${runs} · ${project} · ${ago(r.mtime * 1000)}`))))
         .child(h_flex().gap(5).items_center().flex_none()
@@ -992,6 +996,7 @@ export default class Orquestracao extends View {
           this.toggle(t, p, "note", "Decisões do CTO", "nota no canvas e link no painel"),
         ]))
         .child(this.group(t, "Canvas e painel", [
+          this.toggle(t, p, "canvasFollow", "Canvas segue a aba", "mostra o CTO da aba em foco; escolher um CTO no menu fixa o canvas nele"),
           this.toggle(t, p, "grid", "Grade de pontos", "fundo do canvas"),
           this.toggle(t, p, "anim", "Animações", "pulso e spinner; desligue para movimento reduzido"),
           this.toggle(t, p, "activeOnly", "Só runs ativos", "esconde os que terminaram"),
