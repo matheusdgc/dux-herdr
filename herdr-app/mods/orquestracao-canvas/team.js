@@ -20,6 +20,12 @@ export function knownAgents() {
   return [...new Set([...BUILTIN_AGENTS, ...Object.keys(a && typeof a === "object" ? a : {})])];
 }
 
+// A CTO terminal: started from the cto template, or named "cto-..." (after Herdr restarts, the terminal
+// comes back as a plain shell without its template, and the person may start the CTO in it again).
+export function isCto(t) {
+  return t.template === "cto" || (/^cto-/.test(t.name ?? "") && !roleName(t.name));
+}
+
 // A role terminal's name: <run>-<role>-<agent>, with any agent the team knows.
 export function roleName(name) {
   const m = /^([a-z0-9-]+)-([a-z][a-z0-9]{1,10})-([a-z][a-z0-9]*)$/.exec(name ?? "");
@@ -75,7 +81,7 @@ export function ctoKey(r, all) {
 
 // The run's CTO name: the live terminal's own name (cto.json may hold an old or wrong one).
 export function ctoName(r, all) {
-  const live = r.cto?.address && all.find((t) => t.address === r.cto.address && t.template === "cto");
+  const live = r.cto?.address && all.find((t) => t.address === r.cto.address && isCto(t));
   return live?.name || r.cto?.name || null;
 }
 
@@ -83,7 +89,7 @@ const norm = (p) => (p ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCas
 // The live CTO of a project folder: by its herdr.project label, else by where it runs.
 export function ctoOfProject(all, folder) {
   const f = norm(folder);
-  return all.find((t) => t.state === "live" && t.template === "cto"
+  return all.find((t) => t.state === "live" && isCto(t)
     && (norm(t.labels?.["herdr.project"]) === f || (!t.labels?.["herdr.project"] && (norm(t.cwd) === f || norm(t.cwd).startsWith(f + "/")))));
 }
 
@@ -110,7 +116,7 @@ export function reworkLine(r, busy) {
 
 // The run's CTO (cto.json, inherited within the task by herdr-runs) is live and at work.
 export function ctoWorking(r, all) {
-  return !!r.cto?.address && all.some((x) => x.address === r.cto.address && x.template === "cto" && x.state === "live" && x.status === "working");
+  return !!r.cto?.address && all.some((x) => x.address === r.cto.address && isCto(x) && x.state === "live" && x.status === "working");
 }
 
 // A current review failed and no role redoes it: who failed it and whether the CTO is on it.

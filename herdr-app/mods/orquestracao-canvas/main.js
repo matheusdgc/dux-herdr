@@ -10,7 +10,7 @@ import { v_flex, h_flex, TextView } from "gpui-base";
 import { exec, hc, home, spaces, terminals, panes, focused, run, theme, settings, readTextFile, checking, openOverlay, closeOverlay, props, window as win } from "herdr";
 import { modelOf, modelTag } from "./model.js";
 import { prefs, stateColors, splitArgs, splitCanvas, orderRuns } from "./prefs.js";
-import { screenLines, phases, roleLabel, reworkLine, reviewNote, ctoWorking, ctoKey, PHASE_ORDER } from "./team.js";
+import { screenLines, phases, roleLabel, reworkLine, reviewNote, ctoWorking, ctoKey, PHASE_ORDER, isCto } from "./team.js";
 
 const CHROME = "mods/workspace-chrome";
 const GAP = 120, ROW_GAP = 90, VGAP = 44, NOTE_W = 260, NOTE_H = 170, DOT = 22, TOOL = 52, HEAD = 46, BAR = TOOL + HEAD;   // BAR: the toolbar plus the run headline
@@ -39,7 +39,7 @@ function liveOf(all, r) {
     const m = re && t.state === "live" && re.exec(t.name ?? "");
     if (m) roles[m[1]] = { address: t.address, agent: m[2], status: word(t.status), parent: t.parent };
   }
-  const ctos = all.filter((t) => t.state === "live" && t.template === "cto");
+  const ctos = all.filter((t) => t.state === "live" && isCto(t));
   const cto = ctos.find((t) => t.labels?.["herdr.run"] === r.run)
     ?? ctos.find((t) => t.address === r.cto?.address && (!r.cto?.name || t.name === r.cto.name))
     ?? ctos.find((t) => Object.values(roles).some((x) => x.parent === t.address));
@@ -220,11 +220,18 @@ export default class OrquestracaoCanvas extends View {
     if (!f?.tab) return null;
     const ids = new Set(panes().filter((x) => x.tab === f.tab && x.terminal).map((x) => x.terminal));
     const here = all.filter((x) => x.state === "live" && (ids.has(x.address) || ids.has(x.id)));
-    const cto = here.find((x) => x.template === "cto");
-    if (cto) return runs.map((r) => ctoKey(r, all)).find((k) => k === cto.name) ?? null;
+    // After Herdr restarts, a CTO's terminal comes back as a plain shell: it is still known by its name.
+    const names = new Set(runs.map((r) => ctoKey(r, all)));
+    const cto = here.find((x) => isCto(x) || names.has(x.name));
+    if (cto) return names.has(cto.name) ? cto.name : null;
     const addr = new Set(here.map((x) => x.address));
     const r = runs.find((r) => Object.values(liveOf(all, r).roles).some((x) => addr.has(x.address)));
-    return r ? ctoKey(r, all) : null;
+    if (r) return ctoKey(r, all);
+    // No CTO or role in the tab: the CTO of the shown space's project.
+    const norm = (p) => (p ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    const folder = norm(spaces().find((s) => s.id === f.space)?.folder);
+    const mine = folder && runs.find((x) => norm(x.project ?? x.folder) === folder);
+    return mine ? ctoKey(mine, all) : null;
   }
 
   // The CTO shown: the one picked in the menu, else (canvasFollow) the tab in front's, else none.

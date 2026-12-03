@@ -11,7 +11,7 @@ import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
 import { exec, hc, home, spaces, terminals, run, theme, window, readTextFile, checking, props, openOverlay, closeOverlay, pickFolder, layout, shared, setShared, nextCommand } from "herdr";
 import { modelOf, modelTag } from "./model.js";
 import { prefs, setPref, resetPrefs, stateColors, splitArgs, splitCanvas, openCanvas, orderRuns, toggleRole } from "./prefs.js";
-import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName } from "./team.js";
+import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName, isCto } from "./team.js";
 
 const CHROME = "mods/workspace-chrome";
 const USAGE = "sidebar-usage";   // the limits block in the sidebar (layouts), above Settings
@@ -29,7 +29,7 @@ function findNode(node, id) {
 // Claude Code asks some things (trust this folder, MCP servers) before its first turn, while the
 // terminal still has no status: a CTO or role with no status 20 s after it opened waits for the person.
 const STUCK = new Set();
-const unstarted = (t) => t.state === "live" && !t.status && !t.turn && (t.template === "cto" || !!roleName(t.name));
+const unstarted = (t) => t.state === "live" && !t.status && !t.turn && (isCto(t) || !!roleName(t.name));
 async function pollStuck() {
   for (const t of terminals().filter(unstarted)) {
     if (STUCK.has(t.address)) continue;
@@ -43,7 +43,7 @@ async function pollStuck() {
 const isBlocked = (t) => t.status === "blocked" || t.status === "error" || STUCK.has(t.address);
 
 function waitingAgents(all) {
-  return all.filter((t) => t.state === "live" && isBlocked(t) && (t.template === "cto" || !!roleName(t.name)));
+  return all.filter((t) => t.state === "live" && isBlocked(t) && (isCto(t) || !!roleName(t.name)));
 }
 const waiting = (all) => waitingAgents(all).length;
 
@@ -91,6 +91,17 @@ function resetText(w) {
   return `${verb} ${["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][d.getDay()]} ${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")} ${hhmm}`;
 }
 
+// An exhausted window in a few words: "volta às 14:00" today, else "volta sex 14h".
+function backShort(w) {
+  if (!w?.volta) return "esgotado";
+  const d = new Date(w.volta * 1000);
+  if (w.volta - Date.now() / 1000 < 86400) return `volta às ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return `volta ${["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][d.getDay()]} ${d.getHours()}h`;
+}
+
+// herdr-uso states in the person's words: "pulado" alone does not say why the failover skipped it.
+const STATE_WORD = { "sem-login": "sem login", limite: "sem cota" };
+
 // The tightest limit of a model (herdr-uso entry): the window most used, else the balance, else its state.
 // { pct: 0-100 | null, text: "5 h: 40%" | "semana: esgotado" | "ok", bad, w }
 function tightest(e) {
@@ -99,7 +110,7 @@ function tightest(e) {
   if (w) return { pct: w.usado, text: `${w.nome}: ${w.usado >= 100 ? "esgotado" : `${w.usado}%`}`, bad: w.usado > 85 || warn, w };
   if (e.saldo?.usado != null) return { pct: Math.round(e.saldo.usado * 100), text: `saldo ${e.saldo.texto}`, bad: e.saldo.usado > 0.85 || warn };
   // A state like "pulado às 15:01: sem cota": the short word on the right, the reason on the line below.
-  return { pct: null, text: warn ? e.estado.texto.split(/[\s:]/)[0] : "ok", bad: !!warn };
+  return { pct: null, text: warn ? STATE_WORD[e.estado.tipo] ?? e.estado.texto.split(/[\s:]/)[0] : "ok", bad: !!warn };
 }
 
 // What a role shows: a live terminal wins; otherwise its report on disk.
@@ -353,11 +364,12 @@ export default class Orquestracao extends View {
   // Simplificada: a dot, the model and its tightest number.
   usageSimple(t, p, e) {
     const k = p.text, x = tightest(e), c = stateColors(t, p);
-    return h_flex().id(`us-${e.agente}`).px(14).h(22 * k).gap(8).items_center().tooltip(`${e.rotulo}: ${x.text}`)
+    const tip = [`${e.rotulo}: ${x.text}`, x.w && resetText(x.w), e.estado?.tipo !== "ok" && e.estado?.texto, e.limites?.nota].filter(Boolean).join("\n");
+    return h_flex().id(`us-${e.agente}`).px(14).h(22 * k).gap(8).items_center().tooltip(tip)
       .child(div().w(7).h(7).rounded(4).flex_none().bg(x.bad ? c.blocked : c.done))
       .child(div().flex_1().min_w(0).truncate().text_size(12 * k).text_color(t.foreground).child(e.rotulo))
       .child(div().flex_none().max_w(120).truncate().text_size(11.5 * k).text_color(x.bad ? c.blocked : t.muted)
-        .child(x.w ? (x.w.usado >= 100 ? "esgotado" : `${x.w.usado}%`) : x.text));
+        .child(x.w ? (x.w.usado >= 100 ? backShort(x.w) : `${x.w.usado}%`) : x.text));
   }
 
   // Compacta: the model and its tightest limit, a bar, and when it resets (or its state).
@@ -472,8 +484,12 @@ export default class Orquestracao extends View {
 
   // Cards with nobody working or waiting and untouched for 30 min go to "Terminados", folded at the end.
   splitDone(all, runs) {
-    const current = (r) => this.runBusy(r, all) || Date.now() - r.mtime * 1000 < 30 * 60000;
-    return [runs.filter(current), runs.filter((r) => !current(r))];
+    // Still current: someone at work or waiting, touched in the last 30 min, or a failed review nobody fixed yet.
+    const current = (r) => this.runBusy(r, all) || Date.now() - r.mtime * 1000 < 30 * 60000
+      || runHead(r, roleTerminals(all, r.run, r.roles))[2] === "review";
+    const now = runs.filter(current), done = runs.filter((r) => !current(r));
+    // Nothing current: the latest task stays in sight, so each CTO still says where it stopped.
+    return now.length || !done.length ? [now, done] : [[done[0]], done.slice(1)];
   }
 
   doneSection(t, p, key, list, all, inGroup) {
@@ -522,7 +538,7 @@ export default class Orquestracao extends View {
         .child(div().text_size(11 * k).text_color(t.muted).child(String(list.length))))
       .children(list.map(({ t: x, ask }) => {
         const rn = roleName(x.name), role = rn && [null, rn.run, rn.role, rn.agent];
-        const who = x.template === "cto" ? (x.name ?? x.address) : role ? `${knownRoles()[role[2]] ?? role[2]} · ${role[1]}` : (x.name ?? x.address);
+        const who = isCto(x) ? (x.name ?? x.address) : role ? `${knownRoles()[role[2]] ?? role[2]} · ${role[1]}` : (x.name ?? x.address);
         const where = baseName(x.labels?.["herdr.project"] ?? x.cwd);
         const kind = x.status === "error" ? "erro" : STUCK.has(x.address) ? "aviso antes de começar"
           : ask.kind === "question" ? "pergunta" : ask.kind === "permission" ? "permissão" : "esperando";
@@ -650,7 +666,7 @@ export default class Orquestracao extends View {
   // "2 esperando você · 1 trabalhando": what the team needs, read before anything else.
   summary(t, p, all) {
     const c = stateColors(t, p), n = waitingAgents(all).length;
-    const busy = all.filter((x) => x.state === "live" && x.status === "working" && (x.template === "cto" || roleName(x.name))).length;
+    const busy = all.filter((x) => x.state === "live" && x.status === "working" && (isCto(x) || roleName(x.name))).length;
     const parts = [n ? `${n} esperando você` : null, busy ? `${busy} trabalhando` : null].filter(Boolean);
     return div().id("summary").flex_1().min_w(0).truncate().text_size(13 * p.text).font_semibold()
       .text_color(n ? c.blocked : t.foreground).child(parts.length ? parts.join(" · ") : "Ninguém trabalhando agora");
@@ -697,7 +713,7 @@ export default class Orquestracao extends View {
   }
 
   ctoSection(t, p, all) {
-    const ctos = all.filter((x) => x.state === "live" && x.template === "cto");
+    const ctos = all.filter((x) => x.state === "live" && isCto(x));
     if (!ctos.length) return null;
     const c = stateColors(t, p), k = p.text, dense = p.density === "compact";
     return v_flex().gap(2).pb(8)
@@ -723,7 +739,7 @@ export default class Orquestracao extends View {
   // gone, grouped by project. Waiting for you first, then working, then the most recent.
   ctoGroups(all, runs) {
     const groups = new Map();
-    for (const cto of all.filter((x) => x.state === "live" && x.template === "cto")) {
+    for (const cto of all.filter((x) => x.state === "live" && isCto(x))) {
       groups.set(cto.name ?? cto.address, { key: cto.name ?? cto.address, cto, project: cto.labels?.["herdr.project"] ?? cto.cwd, runs: [] });
     }
     for (const r of runs) {
@@ -742,7 +758,7 @@ export default class Orquestracao extends View {
 
   // Whether each live CTO's project has its team (.herdr/team.md, written after the interview).
   readTeams(cx) {
-    const projects = terminals().filter((x) => x.state === "live" && x.template === "cto")
+    const projects = terminals().filter((x) => x.state === "live" && isCto(x))
       .map((x) => x.labels?.["herdr.project"] ?? x.cwd).filter(Boolean);
     cx.spawn(async (cx) => {
       for (const proj of projects) {
@@ -1160,7 +1176,7 @@ export default class Orquestracao extends View {
     const p = prefs();
     const all = terminals();
     const runs = this.visibleRuns(p, all);
-    const empty = this.loaded && !runs.length && !(p.groupByCto && all.some((x) => x.state === "live" && x.template === "cto"));
+    const empty = this.loaded && !runs.length && !(p.groupByCto && all.some((x) => x.state === "live" && isCto(x)));
     this.nav = [];
     return v_flex().id("panel").size_full().bg(t.chrome).track_focus(this.handle).on_key_down((e, cx) => this.onKey(e, cx))
       // Text buttons don't fit beside the title in a narrow panel: they go on a row of their own, wrapping.
