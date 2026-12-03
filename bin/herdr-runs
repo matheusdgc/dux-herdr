@@ -164,6 +164,12 @@ def agrupar(runs):
         irmaos = [x['run'] for x in runs if proj(x) == proj(r)
                   and (x['run'].startswith(r['run']) or r['run'].startswith(x['run']))]
         r['grupo'] = min(irmaos, key=len)
+    # A run the CTO started without cto.json (a follow-up step) belongs to the CTO of its task: the newest sibling's.
+    for r in runs:
+        if not r['cto']:
+            dono = [x for x in runs if x['cto'] and x['grupo'] == r['grupo'] and proj(x) == proj(r)]
+            if dono:
+                r['cto'] = max(dono, key=lambda x: x['mtime'])['cto']
 
 
 def role_meta(role, project):
@@ -361,6 +367,15 @@ def self_test():
         grupos = {n: r['grupo'] for n, r in got.items()}
         assert grupos == {'login': 'login', 'login-deploy': 'login', 'pagament': 'pagament',
                           'pagamentos': 'pagament', 'outro': 'outro', 'conteudo': 'conteudo'}, grupos
+    # CTO do grupo: um run sem cto.json herda o CTO de outro run da mesma tarefa; um run de outra tarefa não.
+    with tempfile.TemporaryDirectory() as t:
+        runs = Path(t) / 'proj/.herdr/runs'
+        for rel, txt in {'chat/back.md': 'ok', 'chat/cto.json': '{"address": "t9", "name": "cto-x"}',
+                         'chat-anexos/back.md': 'ok', 'outra/front.md': 'ok'}.items():
+            (runs / rel).parent.mkdir(parents=True, exist_ok=True)
+            (runs / rel).write_text(txt, encoding='utf-8')
+        got = {r['run']: r['cto'] for r in scan([Path(t) / 'proj'], limit=None) if r['folder'].startswith(t)}
+        assert got == {'chat': {'address': 't9', 'name': 'cto-x'}, 'chat-anexos': {'address': 't9', 'name': 'cto-x'}, 'outra': {}}, got
     # Rodadas: a revisão anterior a uma tarefa nova é da rodada anterior, e quem refaz aparece.
     with tempfile.TemporaryDirectory() as t:
         d = Path(t) / 'proj/.herdr/runs/r'

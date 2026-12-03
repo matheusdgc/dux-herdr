@@ -10,7 +10,7 @@ import { v_flex, h_flex, TextView } from "gpui-base";
 import { exec, hc, home, spaces, terminals, panes, focused, run, theme, settings, readTextFile, checking, openOverlay, closeOverlay, props, window as win } from "herdr";
 import { modelOf, modelTag } from "./model.js";
 import { prefs, stateColors, splitArgs, splitCanvas, orderRuns } from "./prefs.js";
-import { screenLines, phases, roleLabel, reworkLine, ctoKey, PHASE_ORDER } from "./team.js";
+import { screenLines, phases, roleLabel, reworkLine, reviewNote, ctoWorking, ctoKey, PHASE_ORDER } from "./team.js";
 
 const CHROME = "mods/workspace-chrome";
 const GAP = 120, ROW_GAP = 90, VGAP = 44, NOTE_W = 260, NOTE_H = 170, DOT = 22, TOOL = 52, HEAD = 46, BAR = TOOL + HEAD;   // BAR: the toolbar plus the run headline
@@ -74,7 +74,7 @@ function runHead(r, states) {
   const verdicts = r.roles.filter((x) => x.verdict && !x.verdict_old).map((x) => x.verdict);   // the previous round's no longer count
   return s.includes("blocked") ? ["blocked", "precisa de você"]
     : s.includes("working") ? ["working", "em andamento"]
-    : verdicts.some(bad) ? ["blocked", "reprovado na revisão"]
+    : verdicts.some(bad) ? (ctoWorking(r, terminals()) ? ["working", "CTO corrigindo"] : ["blocked", "reprovado na revisão"])
     : verdicts.length ? ["done", "aprovado"]
     : s.length && s.every((x) => x === "done") ? ["done", "entregue"]
     : ["idle", "parado"];
@@ -87,6 +87,8 @@ function progressLine(r, cols, states) {
   const now = real.find((c) => busy(c).length) ?? real.find((c) => c.roles.some((k) => states[k] !== "done"));
   const plan = r.etapas?.length ? r.etapas : real.map((c) => c.phase);
   if (!now) {
+    const note = reviewNote(r, ctoWorking(r, terminals()));   // a failed review, not "all delivered"
+    if (note) return note;
     const last = real.at(-1)?.phase, next = plan[plan.indexOf(last) + 1];
     return next ? `${last} entregue · depois: ${next}` : "Todas as etapas entregues";
   }
@@ -148,10 +150,11 @@ export default class OrquestracaoCanvas extends View {
   }
 
   // One flow per task: runs in the same folder whose names start alike (herdr-runs "grupo") show as
-  // the newest, with the older ones in an "Antes, nesta tarefa" card on its left.
+  // the newest, with the other runs in an "Outros runs desta tarefa" card on its left.
   visibleRuns() {
     const p = prefs(), all = terminals();
     const groups = new Map();
+    const busy = (x) => Object.values(liveOf(all, x).roles).some((y) => y.status === "working" || y.status === "blocked");
     for (const r of this.runs.filter((r) => !r.archived)) {
       // Same task: same project (its folder or a worktree of it) and the same herdr-runs "grupo".
       const key = `${(r.project ?? r.folder).toLowerCase().replaceAll("\\", "/")}|${r.grupo ?? r.run}`;
@@ -159,7 +162,8 @@ export default class OrquestracaoCanvas extends View {
       groups.get(key).push(r);
     }
     const cards = [...groups.values()].map((list) => {
-      list.sort((a, b) => b.mtime - a.mtime);
+      // The main card: the run where someone works or waits for the person, else the newest.
+      list.sort((a, b) => (busy(b) ? 1 : 0) - (busy(a) ? 1 : 0) || b.mtime - a.mtime);
       const base = list.find((x) => x.run === x.grupo) ?? list[0];
       return { ...list[0], earlier: list.slice(1), titulo: base.objetivo ?? list[0].objetivo ?? list[0].run };
     });
@@ -345,7 +349,17 @@ export default class OrquestracaoCanvas extends View {
     pos.note = { x: 0, y: bottom + 48 };
     for (const [key, o] of Object.entries(moved)) if (pos[key]) pos[key] = { x: pos[key].x + o.dx, y: pos[key].y + o.dy };
     if (pos.earlier) edges.unshift(["earlier", "cto"]);
-    return { cols, pos, edges, byRole, wrapped: true,
+    // A row break between two phases draws one link (last card above to first card below), not every pair.
+    const colOf = (k) => cols.find((c) => c.roles.includes(k)) ?? k;
+    const row = (k) => Math.floor(units.indexOf(colOf(k)) / per);
+    const breaks = new Set(), kept = edges.filter(([a, b]) => {
+      if (row(a) === row(b)) return true;
+      const A = colOf(a), B = colOf(b);
+      if (breaks.has(A) || a !== (A.roles?.at(-1) ?? a) || b !== (B.roles?.[0] ?? b)) return false;
+      breaks.add(A);
+      return true;
+    });
+    return { cols, pos, edges: kept, byRole, wrapped: true,
       width: per * (W + GAP) - GAP, height: hasNote ? pos.note.y + NOTE_H : bottom };
   }
 
@@ -623,7 +637,7 @@ export default class OrquestracaoCanvas extends View {
     return v_flex().id("earlier").absolute().left(this.pan.x + pos.x * z).top(this.pan.y + (pos.y + (H - gh) / 2) * z)
       .w(W * z).h(gh * z).rounded(10 * z).border(1).border_color(t.border).bg(t.surface).px(12 * z).py(8 * z).gap(4 * z).overflow_hidden()
       .on_mouse_down("left", this.grab(r, "earlier"))
-      .child(div().text_size(12 * z * k).text_color(t.muted).child("Antes, nesta tarefa"))
+      .child(div().text_size(12 * z * k).text_color(t.muted).child("Outros runs desta tarefa"))
       .children(r.earlier.map((e) => {
         const h = this.headOf(e);
         return h_flex().id(`earlier-${e.dir}`).gap(6 * z).items_center().cursor_pointer().rounded(5 * z).hover((s) => s.bg(t.hover))

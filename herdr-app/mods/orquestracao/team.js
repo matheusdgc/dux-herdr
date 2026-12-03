@@ -107,3 +107,18 @@ export function reworkLine(r, busy) {
   const why = list(f.por.map((q) => `${roleLabel(by(q))} ${/BLOQUEI/i.test(by(q).verdict ?? "") ? "bloqueou" : "reprovou"}`));
   return `${now.length ? "Refazendo" : "Correção pedida a"}: ${who}${why ? `, porque ${why}` : ""}`;
 }
+
+// The run's CTO (cto.json, inherited within the task by herdr-runs) is live and at work.
+export function ctoWorking(r, all) {
+  return !!r.cto?.address && all.some((x) => x.address === r.cto.address && x.template === "cto" && x.state === "live" && x.status === "working");
+}
+
+// A current review failed and no role redoes it: who failed it and whether the CTO is on it.
+// "QA reprovou · o CTO está cuidando da correção" | "QA reprovou: falta corrigir" | null.
+export function reviewNote(r, cto) {
+  const failed = r.roles.filter((x) => x.verdict && !x.verdict_old && !/^(APROVADO|SEM BLOQUEIO)/i.test(x.verdict)
+    && /REPROVAD|BLOQUEI|FALHOU|N[ÃA]O APROVADO|NEGAD/i.test(x.verdict));
+  if (!failed.length) return null;
+  const who = failed.map((x) => `${roleLabel(x)} ${/BLOQUEI/i.test(x.verdict) ? "bloqueou" : "reprovou"}`).join(" e ");
+  return cto ? `${who} · o CTO está cuidando da correção` : `${who}: falta corrigir`;
+}

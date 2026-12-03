@@ -11,7 +11,7 @@ import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
 import { exec, hc, home, spaces, terminals, run, theme, window, readTextFile, checking, props, openOverlay, closeOverlay, pickFolder, layout, shared, setShared, nextCommand } from "herdr";
 import { modelOf, modelTag } from "./model.js";
 import { prefs, setPref, resetPrefs, stateColors, splitArgs, splitCanvas, openCanvas, orderRuns, toggleRole } from "./prefs.js";
-import { screenLines, roleTerminals, phases, roleLabel, reworkLine, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName } from "./team.js";
+import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName } from "./team.js";
 
 const CHROME = "mods/workspace-chrome";
 const USAGE = "sidebar-usage";   // the limits block in the sidebar (layouts), above Settings
@@ -125,7 +125,7 @@ function runHead(r, live) {
   const verdicts = r.roles.filter((x) => x.verdict && !x.verdict_old).map((x) => x.verdict);
   return states.includes("blocked") ? ["blocked", "precisa de você"]
     : states.includes("working") ? ["working", "em andamento"]
-    : verdicts.some(verdictBad) ? ["blocked", "reprovado na revisão", "review"]
+    : verdicts.some(verdictBad) ? (ctoWorking(r, terminals()) ? ["working", "CTO corrigindo"] : ["blocked", "reprovado na revisão", "review"])
     : verdicts.length ? ["done", "aprovado"]
     : states.length && states.every((s) => s === "done") ? ["done", "entregue"]
     : ["idle", "parado"];
@@ -141,6 +141,8 @@ function progress(r, live, hidden) {
   const now = delegated.find(([, roles]) => busy(roles).length) ?? delegated.find(([, roles]) => roles.some((x) => st(x) !== "done"));
   const plan = r.etapas?.length ? r.etapas : delegated.map(([ph]) => ph);
   if (!now) {
+    const note = reviewNote(r, ctoWorking(r, terminals()));   // a failed review, not "all delivered"
+    if (note) return note;
     const last = delegated.at(-1)?.[0], next = plan[plan.indexOf(last) + 1];
     return next ? `${last} entregue · depois: ${next}` : "Todas as etapas entregues";
   }
@@ -450,7 +452,8 @@ export default class Orquestracao extends View {
       groups.get(key).push(r);
     }
     const cards = [...groups.values()].map((list) => {
-      list.sort((a, b) => b.mtime - a.mtime);
+      // The main card: the run where someone works or waits for the person, else the newest.
+      list.sort((a, b) => (this.runBusy(b, all) ? 1 : 0) - (this.runBusy(a, all) ? 1 : 0) || b.mtime - a.mtime);
       const base = list.find((x) => x.run === x.grupo) ?? list[0];
       return { ...list[0], earlier: list.slice(1), titulo: base.objetivo ?? list[0].objetivo ?? list[0].run };
     });
@@ -846,7 +849,7 @@ export default class Orquestracao extends View {
             .children(rows);
         }).filter(Boolean))
         .children((r.earlier ?? []).length ? [v_flex().pt(p.density === "compact" ? 2 : 4)
-          .child(div().px(8).pb(2).text_size(10.5 * k).text_color(t.muted).child("Antes, nesta tarefa"))
+          .child(div().px(8).pb(2).text_size(10.5 * k).text_color(t.muted).child("Outros runs desta tarefa"))
           .children(r.earlier.map((e) => {
             const eh = runHead(e, roleTerminals(all, e.run, e.roles));
             const open = this.toggled.get(e.dir) ?? false;
