@@ -126,17 +126,36 @@ export const verdictFails = (v) => !/^(APROVADO|SEM BLOQUEIO)/i.test(v ?? "") &&
 // already closed, the run's CTO, who asks for the fix. null: no agent to go to (open the report).
 export function roleTarget(r, info, live, all) {
   if (live) return { address: live.address, label: `Ir ao terminal: ${roleLabel(info ?? { role: "" })}` };
-  if (!info?.verdict || info.verdict_old || !verdictFails(info.verdict)) return null;
-  const cto = (r.cto?.address && all.find((t) => t.address === r.cto.address && t.state === "live" && isCto(t)))
-    || ctoOfProject(all, r.project || r.folder);
+  if (!failWord(info)) return null;
+  const cto = runCto(r, all);
   return cto ? { address: cto.address, label: `O terminal do ${roleLabel(info)} já fechou: ir ao CTO, que pede a correção` } : null;
+}
+
+// The run's live CTO: the one that started it (cto.json), else the project's.
+export function runCto(r, all) {
+  return (r.cto?.address && all.find((t) => t.address === r.cto.address && t.state === "live" && isCto(t)))
+    || ctoOfProject(all, r.project || r.folder);
+}
+
+// A role whose current review failed: "reprovou" or "bloqueou"; null otherwise.
+export const failWord = (info) => (info?.verdict && !info.verdict_old && verdictFails(info.verdict)
+  ? (/BLOQUEI/i.test(info.verdict) ? "bloqueou" : "reprovou") : null);
+
+// "Pedir correção ao CTO": { cto, text } when a review failed and the CTO can take a message
+// (live, not waiting for the person); the caller shows it only while nobody works on the run.
+export function fixRequest(r, all) {
+  const failed = r.roles.filter(failWord);
+  const cto = runCto(r, all);
+  if (!failed.length || !cto || cto.status === "blocked") return null;
+  const why = failed.map((x) => `${roleLabel(x)} ${failWord(x)}${x.report ? ` (relatório: ${x.report})` : ""}`).join("; ");
+  return { cto, text: `A revisão do run ${r.run} não passou: ${why}. Leia o relatório e peça a correção aos papéis certos; depois, a revisão de novo.` };
 }
 
 // A current review failed and no role redoes it: who failed it and whether the CTO is on it.
 // "QA reprovou · o CTO está cuidando da correção" | "QA reprovou: falta corrigir" | null.
 export function reviewNote(r, cto) {
-  const failed = r.roles.filter((x) => x.verdict && !x.verdict_old && verdictFails(x.verdict));
+  const failed = r.roles.filter(failWord);
   if (!failed.length) return null;
-  const who = failed.map((x) => `${roleLabel(x)} ${/BLOQUEI/i.test(x.verdict) ? "bloqueou" : "reprovou"}`).join(" e ");
+  const who = failed.map((x) => `${roleLabel(x)} ${failWord(x)}`).join(" e ");
   return cto ? `${who} · o CTO está cuidando da correção` : `${who}: falta corrigir`;
 }

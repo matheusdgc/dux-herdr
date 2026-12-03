@@ -11,7 +11,9 @@ import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
 import { exec, hc, home, spaces, terminals, run, theme, window, readTextFile, checking, props, openOverlay, closeOverlay, pickFolder, layout, shared, setShared, nextCommand } from "herdr";
 import { modelOf, modelTag } from "./model.js";
 import { prefs, setPref, resetPrefs, stateColors, splitArgs, splitCanvas, openCanvas, orderRuns, toggleRole } from "./prefs.js";
-import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName, isCto, roleTarget } from "./team.js";
+import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName, isCto, roleTarget, failWord, fixRequest } from "./team.js";
+
+const ASKED = new Set();   // runs whose failed review was already sent to the CTO (askFix)
 
 const CHROME = "mods/workspace-chrome";
 const USAGE = "sidebar-usage";   // the limits block in the sidebar (layouts), above Settings
@@ -667,9 +669,18 @@ export default class Orquestracao extends View {
   summary(t, p, all) {
     const c = stateColors(t, p), n = waitingAgents(all).length;
     const busy = all.filter((x) => x.state === "live" && x.status === "working" && (isCto(x) || roleName(x.name))).length;
-    const parts = [n ? `${n} esperando você` : null, busy ? `${busy} trabalhando` : null].filter(Boolean);
+    const failed = this.runs.filter((r) => !r.archived && runHead(r, roleTerminals(all, r.run, r.roles))[2] === "review");
+    const f = failed.length;
+    const parts = [n ? `${n} esperando você` : null, busy ? `${busy} trabalhando` : null,
+      f ? `${f} reprovada${f > 1 ? "s" : ""} sem correção` : null].filter(Boolean);
+    const show = (cx) => {
+      const r = failed[0];
+      this.foldCto.set(ctoKey(r, all), false); this.toggled.set(r.dir, true); this.selId = `run-${r.dir}`; cx.notify();
+    };
     return div().id("summary").flex_1().min_w(0).truncate().text_size(13 * p.text).font_semibold()
-      .text_color(n ? c.blocked : t.foreground).child(parts.length ? parts.join(" · ") : "Ninguém trabalhando agora");
+      .text_color(n || f ? c.blocked : t.foreground)
+      .when(f > 0, (el) => el.cursor_pointer().tooltip("Abrir a tarefa reprovada").on_click((_e, cx) => show(cx)))
+      .child(parts.length ? parts.join(" · ") : "Ninguém trabalhando agora");
   }
 
   // Registers an item for the keyboard; true when it is the selected one (drawn with t.selected).
@@ -697,6 +708,26 @@ export default class Orquestracao extends View {
       .tooltip(label).accessibility_label(label).on_click(fn)
       .child(text ? div().text_size(11.5 * p.text).child(short)
         : svg(`mods/orquestracao/icons/${icon}.svg`).size(15 * p.text).text_color(t.muted));
+  }
+
+  // "Pedir correção ao CTO": sends the failed reports to the CTO once; the key changes when the run does.
+  askFix(t, k, r, ask) {
+    const key = `${r.dir}@${r.mtime}`, sent = ASKED.has(key);
+    return h_flex().pt(4).child(div().id(`ask-${r.dir}`).px(8).py(3).rounded(6).flex_none().border(1).border_color(t.border)
+      .text_size(11.5 * k).text_color(sent ? t.muted : t.foreground)
+      .when(!sent, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
+      .tooltip(sent ? "Mensagem enviada: o CTO lê os relatórios e pede a correção" : `Manda ao ${ask.cto.name ?? "CTO"} o que a revisão reprovou e pede a correção`)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        if (sent) return;
+        ASKED.add(key); cx.notify();
+        cx.spawn(async (cx) => {
+          try { const out = await hc(["send", ask.cto.address, ask.text]); if (out.code && out.code !== 0) throw new Error(out.stderr); }
+          catch { ASKED.delete(key); cx.notify(); }
+        });
+      })
+      .child(sent ? "Pedido enviado ao CTO" : "Pedir correção ao CTO"));
   }
 
   button(t, p, id, label, fn) {
@@ -801,8 +832,10 @@ export default class Orquestracao extends View {
   }
 
   roleRow(t, p, runObj, role, info, live) {
-    const st = roleState(info, live);
-    if (!st) return null;
+    const raw = roleState(info, live);
+    if (!raw) return null;
+    const fail = raw.key !== "working" && raw.key !== "blocked" && failWord(info);
+    const st = fail ? { key: ctoWorking(runObj, terminals()) ? raw.key : "blocked", label: fail } : raw;
     const c = stateColors(t, p), k = p.text, z = p.card, dense = p.density === "compact";
     const v = p.verdict ? info?.verdict : null, oldV = info?.verdict_old;
     const label = p.rounds && info?.rounds ? `${st.label} · refeito ${info.rounds}×` : st.label;
@@ -820,7 +853,7 @@ export default class Orquestracao extends View {
       .child(div().id(`${runObj.dir}-${role}-name`).min_w(64 * k).max_w(112 * k).flex_none().truncate().text_size(13 * k).text_color(t.foreground)
         .tooltip(roleLabel(info)).child(roleLabel(info)))
       .child(v_flex().flex_1().min_w(0)
-        .child(div().text_size(12 * k).text_color(st.key === "blocked" ? c.blocked : t.muted).child(label))
+        .child(div().text_size(12 * k).text_color(st.key === "blocked" || fail ? c.blocked : t.muted).child(label))
         .children(v ? [div().text_size(11 * k).text_color(oldV ? t.dim : verdictBad(v) ? c.blocked : verdictGood(v) ? c.done : t.muted)
           .child(oldV ? `${v} · rodada anterior` : v)] : []))
       .children([this.roleModel(t, p, runObj, info, live)].filter(Boolean));
@@ -857,6 +890,7 @@ export default class Orquestracao extends View {
             .tooltip(`${title}\n${runs} · ${project}`).child(title))
           .child(div().truncate().text_size(11.5 * k).text_color(head[0] === "blocked" ? c.blocked : t.foreground).child(where))
           .children(redo ? [div().id(`redo-${r.dir}`).truncate().text_size(11 * k).text_color(c.working).tooltip(redo).child(redo)] : [])
+          .children(((ask) => (ask ? [this.askFix(t, k, r, ask)] : []))(head[2] === "review" && fixRequest(r, all)))
           .when(p.density !== "compact", (el) => el.child(div().truncate().text_size(10.5 * k).text_color(t.muted)
             .child(`${runs} · ${project} · ${ago(r.mtime * 1000)}`))))
         .child(h_flex().gap(5).items_center().flex_none()

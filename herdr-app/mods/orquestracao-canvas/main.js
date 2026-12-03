@@ -10,7 +10,9 @@ import { v_flex, h_flex, TextView } from "gpui-base";
 import { exec, hc, home, spaces, terminals, panes, focused, run, theme, settings, readTextFile, checking, openOverlay, closeOverlay, props, window as win } from "herdr";
 import { modelOf, modelTag } from "./model.js";
 import { prefs, stateColors, splitArgs, splitCanvas, orderRuns } from "./prefs.js";
-import { screenLines, phases, roleLabel, reworkLine, reviewNote, ctoWorking, ctoKey, PHASE_ORDER, isCto, roleTarget } from "./team.js";
+import { screenLines, phases, roleLabel, reworkLine, reviewNote, ctoWorking, ctoKey, PHASE_ORDER, isCto, roleTarget, failWord, fixRequest } from "./team.js";
+
+const ASKED = new Set();   // runs whose failed review was already sent to the CTO (askFix)
 
 const CHROME = "mods/workspace-chrome";
 const GAP = 120, ROW_GAP = 90, VGAP = 44, NOTE_W = 260, NOTE_H = 170, DOT = 22, TOOL = 52, HEAD = 46, BAR = TOOL + HEAD;   // BAR: the toolbar plus the run headline
@@ -74,7 +76,7 @@ function runHead(r, states) {
   const verdicts = r.roles.filter((x) => x.verdict && !x.verdict_old).map((x) => x.verdict);   // the previous round's no longer count
   return s.includes("blocked") ? ["blocked", "precisa de você"]
     : s.includes("working") ? ["working", "em andamento"]
-    : verdicts.some(bad) ? (ctoWorking(r, terminals()) ? ["working", "CTO corrigindo"] : ["blocked", "reprovado na revisão"])
+    : verdicts.some(bad) ? (ctoWorking(r, terminals()) ? ["working", "CTO corrigindo"] : ["blocked", "reprovado na revisão", "review"])
     : verdicts.length ? ["done", "aprovado"]
     : s.length && s.every((x) => x === "done") ? ["done", "entregue"]
     : ["idle", "parado"];
@@ -477,7 +479,7 @@ export default class OrquestracaoCanvas extends View {
       .when(key === "blocked" && p.anim, (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1200 }));
   }
 
-  card(t, p, size, { id, key, run: r, x, y, title, sub, state, agent, guess, model, lines, footer, footerGood, onClick, onDoc, tip, accent }) {
+  card(t, p, size, { id, key, run: r, x, y, title, sub, state, agent, guess, model, lines, footer, footerGood, onClick, onDoc, tip, accent, failed }) {
     const z = this.zoom, k = p.text, mono = settings().font_family, c = stateColors(t, p);
     const { W, H } = size;
     const tint = state === "blocked" ? c.blocked : state === "working" ? c.working : state === "done" ? c.done : t.dim;
@@ -507,7 +509,7 @@ export default class OrquestracaoCanvas extends View {
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .on_click((_e, cx) => { cx.stop_propagation(); onDoc(cx); })
             .child(svg(`${CHROME}/file-text.svg`).size(13 * z * k).text_color(t.muted))] : []))
-        .child(div().px(12 * z).pt(6 * z).text_size(12 * z * k).text_color(state === "blocked" ? c.blocked : t.muted).truncate().child(sub))
+        .child(div().px(12 * z).pt(6 * z).text_size(12 * z * k).text_color(state === "blocked" || failed ? c.blocked : t.muted).truncate().child(sub))
         .children(body)
         .children(foot))
       // The waiting card's border pulses: a ring over the card, since only opacity can loop.
@@ -618,11 +620,32 @@ export default class OrquestracaoCanvas extends View {
         .child(div().id("headline-title").truncate().text_size(13.5).font_semibold().text_color(t.foreground)
           .tooltip(`${r.titulo ?? r.run}\nRun ${r.run} · ${folder} · ${ago(r.mtime * 1000)}`).child(r.titulo ?? r.objetivo ?? r.run))
         .child(this.whereLine(t, c, head, r, geo, states)))
+      .children(((ask) => (ask ? [this.askFix(t, 1, r, ask)] : []))(head[2] === "review" && fixRequest(r, terminals())))
       .children(r.later ? [div().id("back-to-current").px(8).py(3).rounded(6).flex_none().cursor_pointer().border(1).border_color(t.border)
         .text_size(12).text_color(t.foreground).hover((s) => s.bg(t.hover)).accessibility_label("Voltar ao run atual desta tarefa")
         .on_click((_e, cx) => { this.sel = r.later.dir; this.placed = null; this.doc = null; cx.notify(); }).child("Voltar ao atual")] : [])
       .child(h_flex().gap(5).items_center().flex_none().child(this.dot(t, p, head[0], 1))
         .child(div().text_size(12).text_color(head[0] === "blocked" ? c.blocked : t.muted).child(head[1])));
+  }
+
+  // "Pedir correção ao CTO": sends the failed reports to the CTO once; the key changes when the run does.
+  askFix(t, k, r, ask) {
+    const key = `${r.dir}@${r.mtime}`, sent = ASKED.has(key);
+    return h_flex().child(div().id(`ask-${r.dir}`).px(8).py(3).rounded(6).flex_none().border(1).border_color(t.border)
+      .text_size(11.5 * k).text_color(sent ? t.muted : t.foreground)
+      .when(!sent, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
+      .tooltip(sent ? "Mensagem enviada: o CTO lê os relatórios e pede a correção" : `Manda ao ${ask.cto.name ?? "CTO"} o que a revisão reprovou e pede a correção`)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        if (sent) return;
+        ASKED.add(key); cx.notify();
+        cx.spawn(async (cx) => {
+          try { const out = await hc(["send", ask.cto.address, ask.text]); if (out.code && out.code !== 0) throw new Error(out.stderr); }
+          catch { ASKED.delete(key); cx.notify(); }
+        });
+      })
+      .child(sent ? "Pedido enviado ao CTO" : "Pedir correção ao CTO"));
   }
 
   // Where the run is and, after a failed review, who redoes what: "Etapa 2 de 3: … · Refazendo: Back, porque QA reprovou".
@@ -710,7 +733,8 @@ export default class OrquestracaoCanvas extends View {
     const cards = [];
     const P = geo.pos.cto;
     cards.push(this.card(t, p, size, {
-      id: "cto", key: "cto", run: r, x: P.x, y: P.y, title: live.cto?.name ?? r.cto?.name ?? "CTO", agent: "claude", accent: true, state: ctoState,
+      id: "cto", key: "cto", run: r, x: P.x, y: P.y, agent: "claude", accent: true, state: ctoState,
+      ...((name) => ({ title: name.replace(/^cto-/i, "") || name, tip: live.cto ? `${name}: ir ao terminal do CTO` : name }))(live.cto?.name ?? r.cto?.name ?? "CTO"),
       model: modelOf("claude", { screen: live.cto && this.screens[live.cto.address], defaults: r.models }),
       sub: `CTO · ${STATE[ctoState] ?? ctoState} · ${r.folder.split(/[\\/]/).filter(Boolean).pop()} · ${ago(r.mtime * 1000)}`,
       lines: live.cto ? this.screens[live.cto.address] : ["O terminal do CTO desta orquestração foi fechado."],
@@ -722,9 +746,11 @@ export default class OrquestracaoCanvas extends View {
       const info = geo.byRole[k], lv = live.roles[k], st = states[k], pos = geo.pos[k];
       const agent = lv?.agent ?? info?.agent ?? info?.agent_guess;
       const guess = !lv && !info?.agent && !!info?.agent_guess;
-      const sub = `${c.phase} · ${STATE[st]}${p.rounds && info?.rounds ? ` · refeito ${info.rounds}×` : ""}`;
+      const fail = st !== "working" && st !== "blocked" && failWord(info);
+      const sub = `${c.phase} · ${fail || STATE[st]}${p.rounds && info?.rounds ? ` · refeito ${info.rounds}×` : ""}`;
       cards.push(this.card(t, p, size, {
-        id: `role-${k}`, key: k, run: r, x: pos.x, y: pos.y, title: roleLabel(info), agent, guess, state: st, sub,
+        id: `role-${k}`, key: k, run: r, x: pos.x, y: pos.y, title: roleLabel(info), agent, guess, sub, failed: !!fail,
+        state: fail && !ctoWorking(r, all) ? "blocked" : st,
         model: modelOf(agent, { screen: lv && this.screens[lv.address], info, defaults: r.models }),
         lines: lv && (st === "working" || st === "blocked") ? this.screens[lv.address] : info?.excerpt?.length ? info.excerpt : lv && this.screens[lv.address],
         footer: info?.verdict && (info.verdict_old ? `${info.verdict} · rodada anterior` : info.verdict),
