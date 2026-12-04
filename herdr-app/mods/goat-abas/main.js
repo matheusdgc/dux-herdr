@@ -67,17 +67,17 @@ export default class Tabs extends View {
     this.scroll = ScrollHandle.new();
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
     if (!this.panels || typeof this.panels !== "object" || Array.isArray(this.panels)) this.panels = {};
-    this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
     try { this.open = new Set(JSON.parse(localStorage.getItem("groups-open") ?? "[]")); } catch { this.open = new Set(); }
   }
 
-  // goat-abas: the chip after a group's first tab: "+6 abas" hides the team's tabs, a click shows them.
+  // goat-abas: the button right after a group's first tab: "+6 abas" shows the team's tabs, "Esconder" hides them.
+  // It stays in the same place either way, so the same click undoes it.
   groupChip(t, root, kids, open, stop) {
     const hidden = kids.filter((k) => !k.active);
     const busy = hidden.some((k) => k.status === "working"), waiting = hidden.some((k) => k.status === "blocked");
     const names = kids.map((k) => k.name).join(", ");
-    return h_flex().id(`group-${root.id}`).h(26).px(7).gap(5).rounded(6).items_center().flex_none().text_size(12)
-      .text_color(waiting ? t.blocked : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+    return h_flex().id(`group-${root.id}`).h(26).px(8).gap(5).rounded(6).items_center().flex_none().text_size(12)
+      .border(1).border_color(t.border).text_color(waiting ? t.blocked : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
       .tooltip(open ? `Esconder as abas do time de ${root.name}` : `Abas do time de ${root.name}: ${names}. Clique para mostrar.`)
       .accessibility_label(open ? "Esconder as abas do time" : "Mostrar as abas do time")
       .on_mouse_down("left", stop)
@@ -87,32 +87,9 @@ export default class Tabs extends View {
         localStorage.setItem("groups-open", JSON.stringify([...this.open]));
         cx.notify();
       })
-      .child(open || !hidden.length ? "‹" : `+${hidden.length} ${hidden.length === 1 ? "aba" : "abas"}`)
+      .child(open ? "Esconder" : `+${hidden.length} ${hidden.length === 1 ? "aba" : "abas"}`)
       .when(!open && busy, (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
       .when(!open && waiting, (el) => el.child(div().size(6).rounded(3).bg(t.blocked)));
-  }
-
-  // One tab per wheel notch. A touchpad or smooth-scrolling mouse sends many
-  // small events per gesture: a short swipe or one smoothed notch (about
-  // 25 px) switches one tab, a longer swipe keeps going a tab per 60 px, at
-  // most one every 100 ms so each shows.
-  wheel(e) {
-    if (e.delta_lines) {
-      if (e.delta_lines.y) run(e.delta_lines.y > 0 ? "tab.prev" : "tab.next");
-      return;
-    }
-    const s = this.swipe, now = Date.now();
-    // Phases often arrive only as moves (a macOS touchpad included): a pause
-    // or a turn starts a new gesture.
-    if (e.touch_phase === "started" || now - s.at > 250 || e.delta.y * s.acc < 0) Object.assign(s, { acc: 0, steps: 0 });
-    s.at = now;
-    s.acc += e.delta.y;
-    const need = s.steps ? 60 : 20;
-    if (Math.abs(s.acc) < need || now - s.last < 100) return;
-    s.acc -= Math.sign(s.acc) * need;
-    s.steps++;
-    s.last = now;
-    run(e.delta.y > 0 ? "tab.prev" : "tab.next");
   }
 
   // The side panel is remembered per space: switching shows that space's choice
@@ -149,7 +126,7 @@ export default class Tabs extends View {
     const shown = space?.tabs ?? [];
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
-    // goat-abas: a team's tabs follow its first tab; a closed group shows only that tab, the active one and a chip.
+    // goat-abas: a team's tabs follow its first tab; then its button; a closed group shows only the active one of the rest.
     const rootOf = groupTabs(shown, panes(), terminals());
     const kidsOf = {};
     for (const c of shown) if (rootOf[c.id]) (kidsOf[rootOf[c.id]] ??= []).push(c);
@@ -160,8 +137,8 @@ export default class Tabs extends View {
       const kids = kidsOf[c.id];
       if (!kids) return;
       const open = this.open.has(c.id);
-      for (const k of kids) if (open || k.active) slots.push([k, shown.indexOf(k)]);
       slots.push([c, i, kids, open]);
+      for (const k of kids) if (open || k.active) slots.push([k, shown.indexOf(k)]);
     });
     const activeSlot = slots.findIndex(([c, , kids]) => !kids && c.active);
     if (selected !== this.selected || activeSlot !== this.selectedIndex) {
@@ -214,7 +191,6 @@ export default class Tabs extends View {
     };
     return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .on_mouse_up("left", () => { this.pressed = null; })
-      .on_scroll_wheel(e => this.wheel(e))
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (activeSlot >= 0) { this.scroll.scroll_to_item(activeSlot); cx.notify(); } })
         .children(slots.map(([c, i, kids, open]) => (kids ? this.groupChip(t, c, kids, open, stop) : item(c, i))))
