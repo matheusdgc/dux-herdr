@@ -104,6 +104,14 @@ function backShort(w) {
 
 // herdr-uso states in the person's words: "pulado" alone does not say why the failover skipped it.
 const STATE_WORD = { "sem-login": "sem login", limite: "sem cota" };
+const USO = "goat-herdr.uso";   // agent -> { rotulo, why }, from herdr-uso
+
+// "Claude no lugar de DeepSeek (sem cota)": the role's first agent was skipped and another one took the task.
+export function swapNote(first, agent, uso = {}) {
+  if (!first || !agent || first === agent) return null;
+  const name = (a) => uso[a]?.rotulo || a[0].toUpperCase() + a.slice(1);
+  return `${name(agent)} no lugar de ${name(first)}${uso[first]?.why ? ` (${uso[first].why})` : ""}`;
+}
 
 // The tightest limit of a model (herdr-uso entry): the window most used, else the balance, else its state.
 // { pct: 0-100 | null, text: "5 h: 40%" | "semana: esgotado" | "ok", bad, w }
@@ -325,7 +333,11 @@ export default class Orquestracao extends View {
     cx.spawn(async (cx) => {
       try {
         const r = await exec("python", [`${home()}/.local/bin/herdr-uso`], { timeout: 120000 });
-        if (r.stdout) { this.usage = JSON.parse(r.stdout); this.usageAt = Date.now(); this.usageError = null; }
+        if (r.stdout) {
+          this.usage = JSON.parse(r.stdout); this.usageAt = Date.now(); this.usageError = null;
+          // Each agent's name and, when skipped, why: the role rows say who took a task in its place.
+          setShared(USO, Object.fromEntries(this.usage.map((e) => [e.agente, { rotulo: e.rotulo, why: e.estado?.tipo && e.estado.tipo !== "ok" ? STATE_WORD[e.estado.tipo] ?? e.estado.tipo : null }])));
+        }
         else this.usageError = (r.stderr || "sem resposta").trim().split("\n").pop();
       } catch (e) {
         this.usageError = String(e?.message ?? e);
@@ -937,6 +949,7 @@ export default class Orquestracao extends View {
     const label = p.rounds && info?.rounds ? `${st.label}${when} · refeito ${info.rounds}×` : `${st.label}${when}`;
     const lines = p.screen && !dense && live && (st.key === "working" || st.key === "blocked") ? this.screens[live.address] : null;
     const doing = lines?.length ? null : nowDoing(live);
+    const swap = swapNote(info?.agent_first, live?.agent, shared(USO) ?? {});
     const doc = info?.report ?? info?.task;
     const read = (cx) => doc && this.open(`${roleLabel(info)} · ${runObj.run}`, doc, cx);
     const go = roleTarget(runObj, info, live, terminals());
@@ -951,6 +964,7 @@ export default class Orquestracao extends View {
         .tooltip(roleLabel(info)).child(roleLabel(info)))
       .child(v_flex().flex_1().min_w(0)
         .child(div().text_size(12 * k).text_color(st.key === "blocked" || fail ? c.blocked : t.muted).child(label))
+        .children(swap ? [div().id(`${runObj.dir}-${role}-swap`).truncate().text_size(11 * k).text_color(t.muted).tooltip(swap).child(swap)] : [])
         .children(doing ? [div().id(`${runObj.dir}-${role}-doing`).truncate().text_size(11 * k).text_color(t.muted).tooltip(doing).child(doing)] : [])
         .children(v ? [div().text_size(11 * k).text_color(oldV ? t.dim : verdictBad(v) ? c.blocked : verdictGood(v) ? c.done : t.muted)
           .child(oldV ? `${v} · rodada anterior` : v)] : []))

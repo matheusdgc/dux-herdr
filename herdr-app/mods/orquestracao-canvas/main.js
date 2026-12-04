@@ -33,6 +33,9 @@ const bad = (v) => !good(v) && /REPROVAD|BLOQUEI|FALHOU|N[ÃA]O APROVADO|NEGAD/i
 
 // The run's live terminals: roles by name (<run>-<role>-<agent>), the CTO by its herdr.run label
 // (herdr-role sets it), else the address saved in cto.json, else the parent of a live role.
+// Someone of the run works or waits for the person.
+const busyRun = (all, r) => Object.values(liveOf(all, r).roles).some((y) => y.status === "working" || y.status === "blocked");
+
 function liveOf(all, r) {
   const names = r.roles.map((x) => x.role).filter((n) => /^[a-z][a-z0-9]{1,10}$/.test(n));
   const re = names.length && new RegExp(`^${r.run.replace(/[^a-z0-9-]/g, "")}-(${names.join("|")})-([a-z][a-z0-9]*)$`);
@@ -157,7 +160,7 @@ export default class OrquestracaoCanvas extends View {
   visibleRuns() {
     const p = prefs(), all = terminals();
     const groups = new Map();
-    const busy = (x) => Object.values(liveOf(all, x).roles).some((y) => y.status === "working" || y.status === "blocked");
+    const busy = (x) => busyRun(all, x);
     for (const r of this.runs.filter((r) => !r.archived)) {
       // Same task: same project (its folder or a worktree of it) and the same herdr-runs "grupo".
       const key = `${(r.project ?? r.folder).toLowerCase().replaceAll("\\", "/")}|${r.grupo ?? r.run}`;
@@ -242,10 +245,19 @@ export default class OrquestracaoCanvas extends View {
     return this.selCto ?? (prefs().canvasFollow ? this.focusedCto(all, runs) : null);
   }
 
+  // A run picked by hand, with the runs at work at that moment: the pick holds until another one starts working.
+  choose(dir) {
+    const all = terminals();
+    this.sel = dir;
+    this.selBusy = new Set(this.visibleRuns().filter((r) => busyRun(all, r)).map((r) => r.dir));
+  }
+
   current() {
     const runs = this.visibleRuns();
     if (!runs.length) return null;
     const all = terminals(), want = this.wantedCto(all, runs);
+    const scope = want ? runs.filter((r) => ctoKey(r, all) === want) : runs;
+    if (this.sel && scope.some((r) => busyRun(all, r) && !this.selBusy?.has(r.dir))) { this.sel = null; this.selBusy = null; }
     const pick = runs.find((r) => r.dir === this.sel);
     if (pick && (!want || ctoKey(pick, all) === want)) return pick;
     // An older run of a task, opened from its "Antes" card: shown alone, with a way back.
@@ -584,7 +596,7 @@ export default class OrquestracaoCanvas extends View {
     const shown = r ? ctoKey(r.later ?? r, all) : null;
     const group = groups.find((g) => g.key === shown);
     const elsewhere = groups.filter((g) => g.key !== shown).flatMap((g) => g.live);
-    const pick = (x) => (_e, cx) => { this.remember(r); this.sel = x.dir; this.placed = null; this.doc = null; cx.notify(); };
+    const pick = (x) => (_e, cx) => { this.remember(r); this.choose(x.dir); this.placed = null; this.doc = null; cx.notify(); };
     const menuLabel = `CTO ${shown ?? ""}: trocar de CTO${urgency(elsewhere) === "blocked" ? " (outro CTO espera você)" : ""}`;
     return h_flex().flex_1().min_w(0).gap(6).items_center()
       .child(h_flex().id("cto-menu").px(9).py(3).gap(6).rounded(8).flex_none().items_center().cursor_pointer().text_size(12)
@@ -636,7 +648,7 @@ export default class OrquestracaoCanvas extends View {
       .children(((ask) => (ask ? [this.askFix(t, 1, r, ask)] : []))(head[2] === "review" && fixRequest(r, terminals())))
       .children(r.later ? [div().id("back-to-current").px(8).py(3).rounded(6).flex_none().cursor_pointer().border(1).border_color(t.border)
         .text_size(12).text_color(t.foreground).hover((s) => s.bg(t.hover)).accessibility_label("Voltar ao run atual desta tarefa")
-        .on_click((_e, cx) => { this.sel = r.later.dir; this.placed = null; this.doc = null; cx.notify(); }).child("Voltar ao atual")] : [])
+        .on_click((_e, cx) => { this.choose(r.later.dir); this.placed = null; this.doc = null; cx.notify(); }).child("Voltar ao atual")] : [])
       .child(h_flex().gap(5).items_center().flex_none().child(this.dot(t, p, head[0], 1))
         .child(div().text_size(12).text_color(head[0] === "blocked" ? c.blocked : t.muted).child(head[1])));
   }
@@ -692,7 +704,7 @@ export default class OrquestracaoCanvas extends View {
         const h = this.headOf(e);
         return h_flex().id(`earlier-${e.dir}`).gap(6 * z).items_center().cursor_pointer().rounded(5 * z).hover((s) => s.bg(t.hover))
           .tooltip(`${e.objetivo ?? e.run}\nRun ${e.run}: abrir aqui`)
-          .on_click((_e, cx) => { if (this.dragged) { this.dragged = false; return; } this.remember(r); this.sel = e.dir; this.placed = null; this.doc = null; cx.notify(); })
+          .on_click((_e, cx) => { if (this.dragged) { this.dragged = false; return; } this.remember(r); this.choose(e.dir); this.placed = null; this.doc = null; cx.notify(); })
           .child(this.dot(t, p, h[0], z))
           .child(div().flex_1().min_w(0).truncate().text_size(12.5 * z * k).text_color(t.foreground).child(e.objetivo ?? e.run))
           .child(div().flex_none().text_size(11 * z * k).text_color(h[0] === "blocked" ? c.blocked : t.muted).child(`${h[1]} · ${ago(e.mtime * 1000)}`));

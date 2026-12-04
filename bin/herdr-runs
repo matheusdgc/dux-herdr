@@ -112,6 +112,7 @@ def role_names(d, project):
 
 
 PREFIXO = re.compile(r'^(?:Objetivo|Tarefa|[A-ZÀ-Ú][\w/-]{0,11})\s*:\s+')   # "Front: ", "DevOps: ", "Objetivo: "
+REGRA = re.compile(r'^[A-ZÀ-Ú]{2,}(?: [A-ZÀ-Ú]{2,})*\s*:')   # "MODO ANÁLISE: não edite nada" é regra, não objetivo
 
 
 def _frase(texto):
@@ -119,7 +120,7 @@ def _frase(texto):
     linhas que falam com o agente ("Você ..."), até o fim da primeira frase (máx. 140 caracteres)."""
     for linha in texto.splitlines():
         linha = re.sub(r'[*`]+', '', linha.strip().lstrip('#').strip())
-        if not linha or linha.startswith('Você '):
+        if not linha or linha.startswith('Você ') or REGRA.match(linha):
             continue
         linha = PREFIXO.sub('', linha, count=1)
         linha = re.split(r'(?<=[^.])\.(\s|$)', linha, maxsplit=1)[0].rstrip('.: ')
@@ -145,8 +146,8 @@ def objetivo(d, folder):
     for f in tasks:
         m = re.search(r'^## Tarefa[^\n]*\n(.*?)(?=^## |\Z)', _ler(f), re.M | re.S)
         frase = _frase(m.group(1)) if m else None
-        ref = re.search(r'tarefa em `?(\.herdr/runs/[^\s`]+?\.md)', m.group(1) if m else '')
-        if ref:   # "Leia e execute a tarefa em .herdr/runs/<run>/tarefa-x.md": a frase está lá
+        ref = re.search(r'(\.herdr/runs/[^\s`]+?\.md)', frase or '')
+        if ref:   # "Leia .herdr/runs/<run>/tarefa-x.md e siga": a frase está lá
             frase = _frase(_ler(Path(folder) / ref.group(1))) or frase
         if frase:
             return frase
@@ -194,7 +195,7 @@ def role_meta(role, project):
     # The role's first agent: who most likely did the work in runs older than <role>.agent.json.
     first = (meta.get('chain') or '').split()
     guess = re.sub(r'(-pro)?-dev$', '', first[0]) if first else None
-    return {'label': meta.get('label') or role.capitalize(), 'phase': meta.get('phase') or 'Outros', 'agent_guess': guess}
+    return {'label': meta.get('label') or role.capitalize(), 'phase': meta.get('phase') or 'Outros', 'agent_guess': guess, 'agent_first': guess}
 
 
 def role_info(d, role):
@@ -304,6 +305,9 @@ def self_test():
     assert pretty('opencode/deepseek-v4.1-flash-free') == 'DeepSeek V4.1 Flash Free'
     assert pretty('opencode/deepseek-v4-pro') == 'DeepSeek V4 Pro'
     assert pretty('opus') == 'Opus'
+    # Título: uma regra em maiúsculas ("MODO ANÁLISE:") não é o objetivo.
+    got = _frase('MODO ANÁLISE: não edite nada. Só meça.\n\nPedido do dono: antes de subir o zip, análise de peso.')
+    assert got == 'Pedido do dono: antes de subir o zip, análise de peso', got
     import tempfile
     global CLAUDE_PROJECTS
     with tempfile.TemporaryDirectory() as t:
@@ -317,16 +321,22 @@ def self_test():
         for n in ('po.task.md', 'po.md', 'po-v1.md', 'dados.task.md', 'decisoes.md', 'Bad.md', 'cto.json', 'volta2.md'):
             (d / n).write_text('x', encoding='utf-8')
         assert role_names(d, t) == ['po', 'dados'], role_names(d, t)   # volta2.md: sem tarefa nem papel, é anotação
+        # "Leia .herdr/runs/<run>/x.md e siga": o título vem do arquivo apontado.
+        ia = Path(t) / '.herdr/runs/ia'
+        ia.mkdir(parents=True)
+        (ia / 'back.task.md').write_text('# Papel\n\n## Tarefa\nLeia `.herdr/runs/ia/tarefa-back.md` e siga.\n', encoding='utf-8')
+        (ia / 'tarefa-back.md').write_text('# Back: IA e captcha no chat (Fase 32)\n\nPasta do projeto.\n', encoding='utf-8')
+        assert objetivo(ia, t) == 'IA e captcha no chat (Fase 32)', objetivo(ia, t)
         wt = Path(t) / 'wt'
         wt.mkdir()
         (wt / '.git').write_text('gitdir: C:/r/proj/.git/worktrees/wt\n', encoding='utf-8')
         assert project_of(wt).replace('\\', '/') == 'C:/r/proj', project_of(wt)
         (Path(t) / '.herdr/roles').mkdir(parents=True)
         (Path(t) / '.herdr/roles/dados.md').write_text('---\nname: dados\nlabel: Dados\nphase: Construção\n---\nx', encoding='utf-8')
-        assert role_meta('dados', t) == {'label': 'Dados', 'phase': 'Construção', 'agent_guess': None}
-        assert role_meta('zzz', t) == {'label': 'Zzz', 'phase': 'Outros', 'agent_guess': None}
+        assert role_meta('dados', t) == {'label': 'Dados', 'phase': 'Construção', 'agent_guess': None, 'agent_first': None}
+        assert role_meta('zzz', t) == {'label': 'Zzz', 'phase': 'Outros', 'agent_guess': None, 'agent_first': None}
         (Path(t) / '.herdr/roles/dados.md').write_text('---\nname: dados\nchain: deepseek-pro-dev claude-dev\n---\nx', encoding='utf-8')
-        assert role_meta('dados', t)['agent_guess'] == 'deepseek'
+        assert role_meta('dados', t)['agent_guess'] == role_meta('dados', t)['agent_first'] == 'deepseek'
         runs = Path(t) / 'proj/.herdr/runs'
         (runs / 'velho').mkdir(parents=True)
         (runs / 'velho/qa.md').write_text('VEREDITO: APROVADO', encoding='utf-8')
