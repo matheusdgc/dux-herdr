@@ -84,13 +84,13 @@ export default class Tabs extends View {
     try { this.open = new Set(JSON.parse(localStorage.getItem("groups-open") ?? "[]")); } catch { this.open = new Set(); }
   }
 
-  // goat-abas: the button right after a group's first tab: "+6 abas" shows the team's tabs, "Esconder" hides them.
+  // goat-abas: the button right after a group's first tab: "+6 abas" shows the team's tabs, a fold icon («) hides them.
   // It stays in the same place either way, so the same click undoes it.
   groupChip(t, root, kids, open, stop) {
     const hidden = kids.filter((k) => !k.active);
     const busy = hidden.some((k) => k.status === "working"), waiting = hidden.some((k) => k.status === "blocked");
     const names = kids.map((k) => k.name).join(", ");
-    return h_flex().id(`group-${root.id}`).h(26).px(8).gap(5).rounded(6).items_center().flex_none().text_size(12)
+    return h_flex().id(`group-${root.id}`).h(26).px(open ? 5 : 8).gap(5).rounded(6).items_center().flex_none().text_size(12)
       .border(1).border_color(t.border).text_color(waiting ? t.blocked : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
       .tooltip(`${open ? `Esconder as abas do time de ${root.name}` : `Abas do time de ${root.name}: ${names}. Clique para mostrar.`}\nBotão direito: fechar as abas de quem já entregou.`)
       .accessibility_label(open ? "Esconder as abas do time" : "Mostrar as abas do time")
@@ -102,7 +102,7 @@ export default class Tabs extends View {
         localStorage.setItem("groups-open", JSON.stringify([...this.open]));
         cx.notify();
       })
-      .child(open ? "Esconder" : `+${hidden.length} ${hidden.length === 1 ? "aba" : "abas"}`)
+      .child(open ? svg("mods/goat-abas/fold.svg").size(14) : `+${hidden.length} ${hidden.length === 1 ? "aba" : "abas"}`)
       .when(!open && busy, (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
       .when(!open && waiting, (el) => el.child(div().size(6).rounded(3).bg(t.blocked)));
   }
