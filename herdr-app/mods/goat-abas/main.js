@@ -2,7 +2,22 @@
 // (inside the tab strip). Everything else is unchanged.
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings } from "herdr";
+import { spaces, panes, terminals, run, openOverlay, theme, window, shared, layout, settings } from "herdr";
+
+// goat-abas: a tab whose terminal was started by a terminal in another tab of this space (the CTO starts
+// each role) joins that tab's group. Returns { child tab id: root tab id }.
+export function groupTabs(tabs, paneList, termList) {
+  const parent = new Map(termList.map((x) => [x.address, x.parent]));
+  const tabOf = new Map(paneList.filter((p) => p.terminal).map((p) => [p.terminal, p.tab]));
+  const ids = new Set(tabs.map((c) => c.id)), up = {};
+  for (const c of tabs) {
+    const term = paneList.find((p) => p.tab === c.id && p.terminal)?.terminal;
+    const pt = term && tabOf.get(parent.get(term));
+    if (pt && pt !== c.id && ids.has(pt)) up[c.id] = pt;
+  }
+  const root = (id, seen = new Set()) => (up[id] && !seen.has(id) ? root(up[id], seen.add(id)) : id);
+  return Object.fromEntries(Object.keys(up).map((id) => [id, root(id)]).filter(([id, r]) => id !== r));
+}
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -53,6 +68,28 @@ export default class Tabs extends View {
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
     if (!this.panels || typeof this.panels !== "object" || Array.isArray(this.panels)) this.panels = {};
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
+    try { this.open = new Set(JSON.parse(localStorage.getItem("groups-open") ?? "[]")); } catch { this.open = new Set(); }
+  }
+
+  // goat-abas: the chip after a group's first tab: "+6 abas" hides the team's tabs, a click shows them.
+  groupChip(t, root, kids, open, stop) {
+    const hidden = kids.filter((k) => !k.active);
+    const busy = hidden.some((k) => k.status === "working"), waiting = hidden.some((k) => k.status === "blocked");
+    const names = kids.map((k) => k.name).join(", ");
+    return h_flex().id(`group-${root.id}`).h(26).px(7).gap(5).rounded(6).items_center().flex_none().text_size(12)
+      .text_color(waiting ? t.blocked : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .tooltip(open ? `Esconder as abas do time de ${root.name}` : `Abas do time de ${root.name}: ${names}. Clique para mostrar.`)
+      .accessibility_label(open ? "Esconder as abas do time" : "Mostrar as abas do time")
+      .on_mouse_down("left", stop)
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        if (open) this.open.delete(root.id); else this.open.add(root.id);
+        localStorage.setItem("groups-open", JSON.stringify([...this.open]));
+        cx.notify();
+      })
+      .child(open || !hidden.length ? "‹" : `+${hidden.length} ${hidden.length === 1 ? "aba" : "abas"}`)
+      .when(!open && busy, (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
+      .when(!open && waiting, (el) => el.child(div().size(6).rounded(3).bg(t.blocked)));
   }
 
   // One tab per wheel notch. A touchpad or smooth-scrolling mouse sends many
@@ -112,10 +149,25 @@ export default class Tabs extends View {
     const shown = space?.tabs ?? [];
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
-    if (selected !== this.selected || active !== this.selectedIndex) {
+    // goat-abas: a team's tabs follow its first tab; a closed group shows only that tab, the active one and a chip.
+    const rootOf = groupTabs(shown, panes(), terminals());
+    const kidsOf = {};
+    for (const c of shown) if (rootOf[c.id]) (kidsOf[rootOf[c.id]] ??= []).push(c);
+    const slots = [];   // [tab, index] for a tab, [root, index, kids, open] for a chip
+    shown.forEach((c, i) => {
+      if (rootOf[c.id]) return;
+      slots.push([c, i]);
+      const kids = kidsOf[c.id];
+      if (!kids) return;
+      const open = this.open.has(c.id);
+      for (const k of kids) if (open || k.active) slots.push([k, shown.indexOf(k)]);
+      slots.push([c, i, kids, open]);
+    });
+    const activeSlot = slots.findIndex(([c, , kids]) => !kids && c.active);
+    if (selected !== this.selected || activeSlot !== this.selectedIndex) {
       this.selected = selected;
-      this.selectedIndex = active;
-      if (active >= 0) this.scroll.scroll_to_item(active);
+      this.selectedIndex = activeSlot;
+      if (activeSlot >= 0) this.scroll.scroll_to_item(activeSlot);
     }
     const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -126,7 +178,7 @@ export default class Tabs extends View {
       const name = label(c, lead);
       return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
         // A rename or status dot on this or an earlier tab can push the active one out.
-        .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
+        .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(activeSlot); cx.notify(); }))
         .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover))
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
@@ -164,8 +216,8 @@ export default class Tabs extends View {
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel(e => this.wheel(e))
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
-        .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
-        .children(shown.map(item))
+        .on_size_change((_size, cx) => { if (activeSlot >= 0) { this.scroll.scroll_to_item(activeSlot); cx.notify(); } })
+        .children(slots.map(([c, i, kids, open]) => (kids ? this.groupChip(t, c, kids, open, stop) : item(c, i))))
         .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))   // goat-abas: the + right after the last tab
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))

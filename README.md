@@ -101,6 +101,7 @@ herdr-models remove qwen
 - **Outros CTOs:** cada CTO roda `herdr-ctos` para ver o que os outros estão fazendo: projeto, estado, time, orquestrações e decisões. Ele lê os outros projetos, mas não edita nenhum.
 - **Instruções:** ficam em `herdr-core/prompts/cto.md` e entram como prompt de sistema (`claude --append-system-prompt-file`). A conversa começa só com a tarefa, e as regras continuam valendo depois de um `/clear` ou de uma compactação.
 - **Trabalho do time:** o CTO delega com `herdr-role <papel> <run> <pasta> "<tarefa>"`. Cada papel abre como aba com o nome `<run>-<papel>-<agente>`, escreve o relatório em `.herdr/runs/<run>/<papel>.md` e segue a cadeia de modelos do papel. Perguntas na tela de um agente geram uma notificação do Windows. O agente retoma sozinho quando você responde.
+- **Abas do time:** na barra de abas, as abas dos papéis ficam escondidas atrás da aba do CTO que os abriu, num botão como **+6 abas**. O botão mostra o ícone de trabalhando, ou um ponto vermelho quando algum papel escondido espera você. O clique mostra as abas logo depois do CTO, e o **‹** no fim do grupo esconde de novo. A aba ativa aparece sempre, mesmo com o grupo escondido. Cada grupo lembra se estava aberto.
 
 ## Painel e canvas
 
@@ -205,7 +206,7 @@ Com duas telas, a outra tela recebe uma segunda instância do Herdr, com a pasta
 |---|---|---|
 | `bin/` | `~\.local\bin` | `herdr-atualizar` (instala e atualiza o Goat Herdr sem trocar o que você configurou), `herdr-models` (cadastro de modelos de qualquer provedor), `herdr-uso` (plano, consumo e saldo de cada modelo), `herdr-statusline` (linha de status do Claude Code e do Antigravity com o % do limite), `herdr-delegate` (roda um agente com a cadeia de modelos e o failover), `herdr-role` (um papel do time), `herdr-runs` (os runs em JSON, arquivar e restaurar), `herdr-ctos` (o que cada CTO faz), `herdr-watch` (notifica quando um CTO espera você), `herdr-preflight` (confere o projeto antes do time começar), `herdr-notify.ps1` (notificação do Windows), `herdr-telas.ps1` (as opções de telas) |
 | `herdr-core/` | `%APPDATA%\herdr-core` | templates dos agentes, `prompts/cto.md` (instruções do CTO), papéis globais e `roles/workflows.md`, `config.toml` (Git Bash como shell) |
-| `herdr-app/mods/` | `~\.config\herdr-app\mods` | `orquestracao` (painel, Exibir, Novo CTO), `orquestracao-canvas` `goat-abas` e `goat-chrome` (cópias da barra de abas e do topo da barra lateral do Herdr, licença Apache-2.0: o + logo depois da última aba e o logo do Goat Herdr no lugar do do Herdr) |
+| `herdr-app/mods/` | `~\.config\herdr-app\mods` | `orquestracao` (painel, Exibir, Novo CTO), `orquestracao-canvas` `goat-abas` e `goat-chrome` (cópias da barra de abas e do topo da barra lateral do Herdr, licença Apache-2.0: o + logo depois da última aba, as abas dos papéis agrupadas atrás do CTO e o logo do Goat Herdr no lugar do do Herdr) |
 | `herdr-app/layouts/` | `~\.config\herdr-app\layouts` | `orquestra`, `tela-unica`, `tela-unica-foco`, `tela-vertical`, `trabalho`, `trabalho-foco` (os da segunda tela, o `herdr-telas.ps1` cria) |
 | `herdr-app/prefs.json` | `~\.config\herdr-app\shared.json` | preferências do Exibir (só na primeira instalação) |
 | `instalar.ps1`, `configurar.ps1`, `respostas-exemplo.json` | — | instalar, o menu de configuração e um exemplo de respostas para ele |
