@@ -29,6 +29,13 @@ function findNode(node, id) {
   return null;
 }
 
+// A layout's fixed canvas block (tela-vertical). It hides while the tab in front has its own canvas pane, so the
+// same canvas never shows twice.
+const DOCK = "canvas";
+export function tabHasCanvas(paneList, tab) {
+  return !!tab && paneList.some((x) => x.tab === tab && x.mod === "orquestracao-canvas");
+}
+
 // Agents waiting for the person: CTOs and role terminals (<run>-<role>-<agent>) that are blocked.
 // Claude Code asks some things (trust this folder, MCP servers) before its first turn, while the
 // terminal still has no status: a CTO or role with no status 20 s after it opened waits for the person.
@@ -287,6 +294,12 @@ export default class Orquestracao extends View {
     if (auto) cx.timer.every(2000, () => {
       const n = waitingAgents(terminals()).length;
       if (n !== this.autoN) { this.autoN = n; run("layout.resize", { id: auto, px: n ? Math.min(440, 46 + 80 * n) : 44 }); }
+    });
+    if (props()?.view === "tree") cx.timer.every(1000, () => {   // one block keeps the fixed canvas in step (DOCK)
+      const node = findNode(layout(), DOCK);
+      if (!node) return;
+      const tab = spaces().find((s) => s.active)?.tabs?.find((x) => x.active)?.id;
+      if (!!node.hidden !== tabHasCanvas(panes(), tab)) run("layout.toggle", { id: DOCK });
     });
     this.usage = null;          // herdr-uso: plan, usage and balance of each model
     this.readUsage(cx);

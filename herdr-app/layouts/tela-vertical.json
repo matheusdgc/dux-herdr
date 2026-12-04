@@ -119,15 +119,27 @@
                 }
               },
               "size": {
-                "weight": 6
+                "weight": 5
               }
+            },
+            {
+              "id": "canvas",
+              "type": "block",
+              "content": {
+                "mod": "orquestracao-canvas"
+              },
+              "size": {
+                "weight": 3
+              },
+              "min": 200,
+              "radius": 10
             },
             {
               "id": "bottom",
               "type": "row",
               "gap": 8,
               "size": {
-                "weight": 4
+                "weight": 3
               },
               "min": 220,
               "children": [
