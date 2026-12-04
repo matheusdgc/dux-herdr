@@ -64,6 +64,7 @@ function updateButton(t, stop) {
 export default class Tabs extends View {
   init() {
     this.pressed = null;
+    this.widths = [];   // goat-abas: each slot's width in the strip, for wheel()
     this.scroll = ScrollHandle.new();
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
     if (!this.panels || typeof this.panels !== "object" || Array.isArray(this.panels)) this.panels = {};
@@ -90,6 +91,32 @@ export default class Tabs extends View {
       .child(open ? "Esconder" : `+${hidden.length} ${hidden.length === 1 ? "aba" : "abas"}`)
       .when(!open && busy, (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
       .when(!open && waiting, (el) => el.child(div().size(6).rounded(3).bg(t.blocked)));
+  }
+
+  // goat-abas: the wheel scrolls the strip without switching tabs (GPUI does not turn a vertical wheel into a
+  // sideways scroll here): each notch, or 40 px of a touchpad, reveals the next tab hidden on that side.
+  wheel(e, cx, count) {
+    this.acc = (this.acc ?? 0) + (e.delta_lines ? e.delta_lines.x || e.delta_lines.y : (e.delta.x || e.delta.y) / 40);
+    let steps = Math.trunc(this.acc);
+    if (!steps) return;
+    this.acc -= steps;
+    // The offset moves only after layout: notches that come before it start from the last target.
+    const now = Date.now(), vw = this.scroll.viewport_size().width;
+    let off = this.virt && now - this.virt.at < 300 ? this.virt.off : this.scroll.offset().x, target = -1;
+    for (; steps; steps -= Math.sign(steps)) {
+      const left = steps > 0, pos = [];
+      let x = 0, k = -1;
+      for (let j = 0; j < count; j++) { pos.push(x); x += (this.widths[j] ?? 0) + 3; }
+      if (left) for (let j = 0; j < count; j++) { if (pos[j] < off - 1) k = j; }
+      else for (let j = 0; j < count; j++) if (pos[j] + (this.widths[j] ?? 0) > off + vw + 1) { k = j; break; }
+      if (k < 0) break;
+      target = k;
+      off = left ? pos[k] : pos[k] + (this.widths[k] ?? 0) - vw;
+    }
+    if (target < 0) return;
+    this.virt = { off, at: now };
+    this.scroll.scroll_to_item(target);
+    cx.notify();
   }
 
   // The side panel is remembered per space: switching shows that space's choice
@@ -140,6 +167,7 @@ export default class Tabs extends View {
       slots.push([c, i, kids, open]);
       for (const k of kids) if (open || k.active) slots.push([k, shown.indexOf(k)]);
     });
+    this.widths[slots.length] = 26;   // the + button
     const activeSlot = slots.findIndex(([c, , kids]) => !kids && c.active);
     if (selected !== this.selected || activeSlot !== this.selectedIndex) {
       this.selected = selected;
@@ -193,7 +221,10 @@ export default class Tabs extends View {
       .on_mouse_up("left", () => { this.pressed = null; })
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (activeSlot >= 0) { this.scroll.scroll_to_item(activeSlot); cx.notify(); } })
-        .children(slots.map(([c, i, kids, open]) => (kids ? this.groupChip(t, c, kids, open, stop) : item(c, i))))
+        .on_scroll_wheel((e, cx) => this.wheel(e, cx, slots.length + 1))
+        .children(slots.map(([c, i, kids, open], n) => h_flex().flex_none()
+          .on_size_change((size) => { this.widths[n] = size.width / settings().zoom; })
+          .child(kids ? this.groupChip(t, c, kids, open, stop) : item(c, i))))
         .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))   // goat-abas: the + right after the last tab
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
