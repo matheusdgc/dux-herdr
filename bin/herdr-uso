@@ -402,6 +402,17 @@ def state_of(tpl, events):
 RESERVA = {'claude': 80, 'antigravity': 90}
 
 
+def team_models():
+    """Os modelos que algum papel global tem no chain:, mais o Claude (o CTO roda nele).
+    shortcut: só os papéis globais (CORE/roles); um .herdr/roles de projeto que use outro modelo não conta."""
+    out = {'claude'}
+    for f in (CORE / 'roles').glob('*.md'):
+        head = f.read_text(encoding='utf-8', errors='replace').split('\n---', 1)[0]
+        for chain in re.findall(r'^chain:\s*(.+?)\s*$', head, re.M):
+            out |= {re.sub(r'(-pro)?-dev$', '', t) for t in chain.split()}
+    return out
+
+
 def limits_of(nome, cache):
     if nome == 'claude':
         return claude_limits()
@@ -446,6 +457,7 @@ def entries():
     plans = jload(CORE / 'planos.json', {})
     models = jload(CORE / 'models.json', {}).get('models', {})
     events = last_events()
+    team = team_models()
     week = days7()
     today = week[0]
     out = []
@@ -456,7 +468,7 @@ def entries():
             'nome': nome, 'rotulo': rotulo, 'agente': agente, 'plano': plans.get(nome) or plano,
             'unidade': unidade, 'hoje': porDia.get(today, 0), 'semana': sum(porDia.get(k, 0) for k in week),
             'dias': [porDia.get(k, 0) for k in reversed(week)] if serie else None, 'custo': custo, 'saldo': saldo,
-            'estado': state_of(f'{nome}-dev', events), 'limites': limites,
+            'estado': state_of(f'{nome}-dev', events), 'limites': limites, 'time': nome in team,
         })
 
     if shutil.which('claude'):
@@ -610,6 +622,12 @@ def self_test():
         (CORE / 'models.json').write_text(json.dumps({'models': {'gpt': {'comando': 'codex --no-daemon', 'label': 'GPT'}}}), encoding='utf-8')
         if can_use('gpt-dev')[0] != 4:
             print('modelo cadastrado com o comando codex devia usar a cota do Codex', can_use('gpt-dev')); ok = False
+        # No time: os modelos que algum papel global tem no chain: (o CTO roda no Claude, que conta sempre).
+        (CORE / 'roles').mkdir()
+        (CORE / 'roles/back.md').write_text('---\nname: back\nchain: qwen-dev deepseek-pro-dev claude-dev\n---\nx', encoding='utf-8')
+        (CORE / 'roles/qa.md').write_text('---\nname: qa\n---\nsem cadeia', encoding='utf-8')
+        if team_models() != {'qwen', 'deepseek', 'claude'}:
+            print('modelos do time:', team_models()); ok = False
         for v in ('XDG_DATA_HOME', 'LOCALAPPDATA', 'APPDATA'):
             os.environ[v] = tmp
         if (balance('openrouter', {}) or {}).get('texto') != 'sem login no provedor':

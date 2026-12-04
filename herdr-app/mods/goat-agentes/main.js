@@ -37,6 +37,12 @@ function find(node, id) {
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
 
+// The Spaces block above this list, as tall as its rows (header 48 + 30 per space), so the agents get the rest.
+// shortcut: the row height is measured from the shipped spaces mod; if it changes, the list scrolls or leaves a gap.
+export function spacesHeight(n) {
+  return Math.min(340, Math.max(90, 48 + 30 * n));
+}
+
 // To the rail (on macOS wide enough for the traffic lights), or back to the width it had.
 function toggleSidebar() {
   const width = find(layout(), "sidebar")?.size?.px;
@@ -114,6 +120,12 @@ export default class Agents extends View {
     if (!this.pendingPins.length) localStorage.removeItem("pins");
     this.migratingPins = new Set();
     cx.timer.every(30000, (cx) => cx.notify());
+    // Only when the space count changes, so a drag of the divider stays until a space is added or closed.
+    cx.timer.every(2000, () => {
+      if (narrow() || !find(layout(), "spaces")) return;
+      const n = spaces().length;
+      if (n !== this.spacesN) { this.spacesN = n; run("layout.resize", { id: "spaces", px: spacesHeight(n) }); }
+    });
   }
 
   // Stamps agents whose state changed. Done and idle count as one: looking at a

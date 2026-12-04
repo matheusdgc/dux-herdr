@@ -120,6 +120,27 @@ function cardSize(p) {
   return { W, H: 70 * k + preview + (p.verdict ? 28 * k : 6) };
 }
 
+// A run tab's width in the toolbar: its title (12 px text, at most `max`) plus padding, border and gap.
+// shortcut: 6.4 px per letter is an average; a title of wide letters may be cut by a few pixels.
+export function chipWidth(title, max = 240) {
+  return Math.min(max, Math.ceil((title ?? "").length * 6.4)) + 22;
+}
+
+// Which run tabs fit in `avail` px, in order; the rest go to the "+N" button (`more` px). The selected one
+// always shows, taking the place of the last that fits; with no room at all, one tab still shows.
+export function visibleChips(widths, avail, sel = -1, more = 44) {
+  const sum = (l) => l.reduce((a, i) => a + widths[i], 0);
+  const all = widths.map((_w, i) => i);
+  if (sum(all) <= avail) return all;
+  const shown = [];
+  for (const i of all) { if (sum(shown) + widths[i] > avail - more) break; shown.push(i); }
+  if (sel >= 0 && !shown.includes(sel)) {
+    while (shown.length && sum(shown) + widths[sel] > avail - more) shown.pop();
+    shown.push(sel);
+  }
+  return shown.length ? shown : all.length ? [Math.max(sel, 0)] : [];
+}
+
 export default class OrquestracaoCanvas extends View {
   init(_props, cx) {
     this.runs = [];
@@ -602,19 +623,51 @@ export default class OrquestracaoCanvas extends View {
       .child(h_flex().id("cto-menu").px(9).py(3).gap(6).rounded(8).flex_none().items_center().cursor_pointer().text_size(12)
         .border(1).border_color(t.border).bg(t.surface).text_color(t.foreground).hover((s) => s.bg(t.hover))
         .tooltip(menuLabel).accessibility_label(menuLabel)
-        .on_click((_e, cx) => { this.ctoMenu = !this.ctoMenu; cx.notify(); })
+        .on_click((_e, cx) => { this.ctoMenu = !this.ctoMenu; this.runsMenu = false; cx.notify(); })
         .child(div().max_w(180).truncate().child(shown ?? "Escolher CTO"))
         .children(urgency(elsewhere) === "blocked" ? [div().w(6).h(6).rounded(3).flex_none().bg(c.blocked)] : [])
         .child(svg(`${CHROME}/chevron-down.svg`).size(11).flex_none().text_color(t.muted)))
-      .child(h_flex().id("runs").flex_1().min_w(0).gap(4).items_center().overflow_x_scroll()
-        .children((group?.runs ?? []).slice(0, 8).map((x, i) => {
-          const on = x.dir === (r?.later ?? r)?.dir, what = `${x.titulo}. Run ${x.run} · ${x.folder.split(/[\\/]/).filter(Boolean).pop()}`;
-          return h_flex().id(`chip-${x.dir}`).px(9).py(3).gap(6).rounded(12).flex_none().items_center().cursor_pointer().text_size(12)
-            .border(1).border_color(on ? t.input ?? t.border : t.border).bg(on ? t.selected : t.surface)
-            .text_color(on ? t.foreground : t.muted).hover((s) => s.text_color(t.foreground)).on_click(pick(x))
-            .tooltip(what).accessibility_label(what)
-            .child(div().max_w(240).truncate().child(x.titulo)).children(this.mark(t, [group.live[i]]));
-        })));
+      .child(h_flex().id("runs").flex_1().min_w(0).gap(4).items_center().overflow_hidden()
+        .children(this.runChips(t, r, group, shown, pick)));
+  }
+
+  // The run tabs that fit, then "+N" with the others (runsMenuView). Widths are estimated (chipWidth): the
+  // toolbar's own buttons take about 190 px as icons, 300 as text. Only the selected tab gets 240 px; the others 160.
+  runChips(t, r, group, shown, pick) {
+    const list = group?.runs ?? [], sel = list.findIndex((x) => x.dir === (r?.later ?? r)?.dir);
+    const markW = (i) => ({ blocked: 86, working: 17 }[urgency([group.live[i]])] ?? 0);
+    const ctoW = Math.min(180, Math.ceil((shown ?? "Escolher CTO").length * 6.4)) + 47;
+    const avail = (this.size?.width ?? 900) - 24 - ctoW - (prefs().buttons === "text" ? 300 : 190);
+    const widths = list.map((x, i) => chipWidth(x.titulo, i === sel ? 240 : 160) + markW(i));
+    const vis = visibleChips(widths, avail, sel), hidden = list.filter((_x, i) => !vis.includes(i));
+    this.hiddenRuns = { runs: hidden, live: list.map((_x, i) => i).filter((i) => !vis.includes(i)).map((i) => group.live[i]),
+      left: Math.min(24 + ctoW + vis.reduce((a, i) => a + widths[i], 0), Math.max(12, (this.size?.width ?? 900) - 340)), pick };
+    if (!hidden.length) this.runsMenu = false;
+    return vis.map((i) => {
+      const x = list[i], on = i === sel, what = `${x.titulo}. Run ${x.run} · ${x.folder.split(/[\\/]/).filter(Boolean).pop()}`;
+      return h_flex().id(`chip-${x.dir}`).px(9).py(3).gap(6).rounded(12).flex_none().items_center().cursor_pointer().text_size(12)
+        .border(1).border_color(on ? t.input ?? t.border : t.border).bg(on ? t.selected : t.surface)
+        .text_color(on ? t.foreground : t.muted).hover((s) => s.text_color(t.foreground)).on_click(pick(x))
+        .tooltip(what).accessibility_label(what)
+        .child(div().max_w(on ? 240 : 160).truncate().child(x.titulo)).children(this.mark(t, [group.live[i]]));
+    }).concat(hidden.length ? [h_flex().id("runs-more").px(9).py(3).gap(4).rounded(12).flex_none().items_center().cursor_pointer()
+      .text_size(12).border(1).border_color(t.border).bg(t.surface).text_color(t.muted).hover((s) => s.text_color(t.foreground))
+      .tooltip(`Mais ${hidden.length} tarefa${hidden.length === 1 ? "" : "s"} deste CTO`).accessibility_label(`Mais ${hidden.length} tarefas`)
+      .on_click((_e, cx) => { this.runsMenu = !this.runsMenu; this.ctoMenu = false; cx.notify(); })
+      .child(`+${hidden.length}`).children(this.mark(t, this.hiddenRuns.live).slice(0, 1))] : []);
+  }
+
+  // The runs that did not fit in the toolbar, as a list under "+N".
+  runsMenuView(t) {
+    const h = this.hiddenRuns;
+    if (!h?.runs.length) return div();
+    return v_flex().id("runs-list").absolute().left(h.left).top(TOOL - 4).w(320).py(4).rounded(8).border(1).border_color(t.border)
+      .bg(t.popover ?? t.surface).shadow_lg()
+      .children(h.runs.map((x, i) => h_flex().id(`more-${x.dir}`).mx(4).px(8).py(5).gap(8).rounded(6).items_center().cursor_pointer()
+        .text_size(12.5).text_color(t.foreground).hover((s) => s.bg(t.hover))
+        .on_click((e, cx) => { this.runsMenu = false; h.pick(x)(e, cx); })
+        .child(div().flex_1().min_w(0).truncate().child(x.titulo))
+        .children(this.mark(t, [h.live[i]]))));
   }
 
   // The CTO menu: every CTO with its number of tasks and whether someone there waits for the person.
@@ -792,7 +845,7 @@ export default class OrquestracaoCanvas extends View {
     return root
       .when(Boolean(this.press), (el) => el.cursor_grabbing())
       .on_mouse_down("left", (e, cx) => {
-        if (this.ctoMenu) { this.ctoMenu = false; cx.notify(); }
+        if (this.ctoMenu || this.runsMenu) { this.ctoMenu = false; this.runsMenu = false; cx.notify(); }
         const k = settings().zoom || 1; this.press = { x: e.position.x / k, y: e.position.y / k, px: this.pan.x, py: this.pan.y };
       })
       .on_mouse_move((e, cx) => {
@@ -840,7 +893,7 @@ export default class OrquestracaoCanvas extends View {
         .tooltip("Parte do fluxo está fora da tela: arraste o canvas, ou clique para ver tudo").on_click((_e, cx) => { this.showAll(geo); cx.notify(); })
         .child("Ver o fluxo inteiro")] : [])
       .child(div().id("toolbar-wrap").absolute().left(0).top(0).right(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_scroll_wheel((_e, cx) => cx.stop_propagation()).child(this.toolbar(t, r)).child(this.headline(t, p, r, geo, states))
-        .children(this.ctoMenu ? [this.ctoMenuView(t, r)] : []))
+        .children(this.ctoMenu ? [this.ctoMenuView(t, r)] : []).children(this.runsMenu ? [this.runsMenuView(t)] : []))
       .children(this.doc ? [this.drawer(t, p)] : []);
   }
 }

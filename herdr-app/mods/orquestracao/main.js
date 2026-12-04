@@ -411,12 +411,21 @@ export default class Orquestracao extends View {
   }
 
   // Simplificada: a dot, the model and its tightest number.
+  // "fora do time": a model no role has in its chain (herdr-uso `time`), so the CTO never hands it a task.
+  outTag(t, k, e) {
+    if (e.time !== false) return [];
+    return [div().flex_none().text_size(10.5 * k).text_color(t.dim)
+      .tooltip(`Nenhum papel usa o ${e.rotulo}: o CTO não delega para ele. Para usar, cadastre em Modelos do time e ponha no chain: de um papel.`)
+      .child("fora do time")];
+  }
+
   usageSimple(t, p, e) {
     const k = p.text, x = tightest(e), c = stateColors(t, p);
     const tip = [`${e.rotulo}: ${x.text}`, x.w && resetText(x.w), e.estado?.tipo !== "ok" && e.estado?.texto, e.limites?.nota].filter(Boolean).join("\n");
     return h_flex().id(`us-${e.agente}`).px(14).h(22 * k).gap(8).items_center().tooltip(tip)
       .child(div().w(7).h(7).rounded(4).flex_none().bg(x.bad ? c.blocked : c.done))
       .child(div().flex_1().min_w(0).truncate().text_size(12 * k).text_color(t.foreground).child(e.rotulo))
+      .children(this.outTag(t, k, e))
       .child(div().flex_none().max_w(120).truncate().text_size(11.5 * k).text_color(x.bad ? c.blocked : t.muted)
         .child(x.w ? (x.w.usado >= 100 ? backShort(x.w) : `${x.w.usado}%`) : x.text));
   }
@@ -428,6 +437,7 @@ export default class Orquestracao extends View {
     return v_flex().id(`uc-${e.agente}`).px(14).py(3).gap(3).tooltip([e.rotulo, x.text, under].filter(Boolean).join(" · "))
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(12 * k).text_color(t.foreground).child(e.rotulo))
+        .children(this.outTag(t, k, e))
         .child(div().flex_none().text_size(11.5 * k).text_color(x.bad ? c.blocked : t.foreground).child(x.text)))
       .children(x.pct != null ? [div().h(3).w_full().rounded(2).bg(t.border)
         .child(div().h(3).rounded(2).w(`${Math.min(100, x.pct)}%`).bg(x.bad ? c.blocked : c.working))] : [])
@@ -470,7 +480,7 @@ export default class Orquestracao extends View {
     };
     return v_flex().mx(6).pl(12).pr(8).py(5).gap(3)
       .child(h_flex().gap(8).items_center()
-        .child(h_flex().flex_1().min_w(0).child(modelTag(t, e.agente, e.rotulo, k)))
+        .child(h_flex().flex_1().min_w(0).gap(6).items_center().child(modelTag(t, e.agente, e.rotulo, k)).children(this.outTag(t, k, e)))
         // With the plan's % (Claude), the headline is the 5-hour window; tokens go to the line below.
         .child(div().flex_none().text_size(11.5 * k).text_color(lim?.[0]?.usado > 85 ? c.blocked : t.foreground)
           .child(lim?.length ? `${lim[0].nome}: ${lim[0].usado}%` : `hoje ${amount(e.hoje)}`)))
