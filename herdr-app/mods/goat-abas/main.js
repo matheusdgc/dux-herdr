@@ -2,7 +2,20 @@
 // (inside the tab strip). Everything else is unchanged.
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, terminals, run, openOverlay, theme, window, shared, layout, settings } from "herdr";
+import { spaces, panes, terminals, run, openOverlay, theme, window, shared, layout, settings, hc } from "herdr";
+
+// goat-abas: a team tab named <run>-<role>-<agent> (herdr-role) shows its role, as "Segurança", and the agent
+// only when the role repeats in the team ("Front · DeepSeek"); "(saiu)" when only a shell is left.
+const ROLE = { po: "PO", uiux: "UI/UX", back: "Back", front: "Front", qa: "QA", security: "Segurança", devops: "DevOps" };
+const AGENT = { claude: "Claude", deepseek: "DeepSeek", antigravity: "Antigravity" };
+const parseRole = (name) => /^([a-z0-9-]+)-([a-z][a-z0-9]{1,10})-([a-z][a-z0-9]*)$/.exec(name ?? "");
+export function teamLabel(name, siblings, labels = {}, gone = false) {
+  const m = parseRole(name);
+  if (!m) return null;
+  const twice = siblings.filter((n) => parseRole(n)?.[2] === m[2]).length > 1;
+  const role = labels?.[m[2]] || ROLE[m[2]] || m[2];
+  return `${role}${twice ? ` · ${AGENT[m[3]] ?? m[3]}` : ""}${gone ? " (saiu)" : ""}`;
+}
 
 // goat-abas: a tab whose terminal was started by a terminal in another tab of this space (the CTO starts
 // each role) joins that tab's group. Returns { child tab id: root tab id }.
@@ -79,9 +92,10 @@ export default class Tabs extends View {
     const names = kids.map((k) => k.name).join(", ");
     return h_flex().id(`group-${root.id}`).h(26).px(8).gap(5).rounded(6).items_center().flex_none().text_size(12)
       .border(1).border_color(t.border).text_color(waiting ? t.blocked : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .tooltip(open ? `Esconder as abas do time de ${root.name}` : `Abas do time de ${root.name}: ${names}. Clique para mostrar.`)
+      .tooltip(`${open ? `Esconder as abas do time de ${root.name}` : `Abas do time de ${root.name}: ${names}. Clique para mostrar.`}\nBotão direito: fechar as abas de quem já entregou.`)
       .accessibility_label(open ? "Esconder as abas do time" : "Mostrar as abas do time")
       .on_mouse_down("left", stop)
+      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.closing = root.id; cx.notify(); })
       .on_click((_e, cx) => {
         cx.stop_propagation();
         if (open) this.open.delete(root.id); else this.open.add(root.id);
@@ -91,6 +105,28 @@ export default class Tabs extends View {
       .child(open ? "Esconder" : `+${hidden.length} ${hidden.length === 1 ? "aba" : "abas"}`)
       .when(!open && busy, (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
       .when(!open && waiting, (el) => el.child(div().size(6).rounded(3).bg(t.blocked)));
+  }
+
+  // goat-abas: right click on a group's button: "Fechar N abas de quem entregou?" with Fechar / Cancelar, beside it.
+  // The panel publishes who already delivered (goat-herdr.leftovers); the close re-reads it, so one back at work stays.
+  closeAsk(t, root, kids, stop) {
+    const done = new Set(shared("goat-herdr.leftovers") ?? []);
+    const termOf = (k) => panes().find((p) => p.tab === k.id && p.terminal)?.terminal;
+    const list = kids.filter((k) => done.has(termOf(k)));
+    const btn = (id, text, fn, strong) => div().id(id).h(24).px(8).flex().items_center().rounded(6).flex_none().text_size(12)
+      .border(1).border_color(strong ? t.blocked : t.border).text_color(strong ? t.blocked : t.foreground)
+      .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); fn(cx); }).child(text);
+    const cancel = (cx) => { this.closing = null; cx.notify(); };
+    return h_flex().id(`close-ask-${root.id}`).h(29).px(6).gap(6).items_center().flex_none().text_size(12).text_color(t.foreground)
+      .tooltip(list.map((k) => k.name).join("\n") || "Ninguém deste time terminou ainda.")
+      .child(list.length ? `Fechar ${list.length} ${list.length === 1 ? "aba" : "abas"} de quem entregou?` : "Ninguém deste time terminou ainda.")
+      .when(list.length > 0, (el) => el.child(btn(`close-yes-${root.id}`, "Fechar", (cx) => {
+        const now = new Set(shared("goat-herdr.leftovers") ?? []);
+        const addrs = list.map(termOf).filter((a) => now.has(a));
+        this.closing = null; cx.notify();
+        cx.spawn(async () => { for (const a of addrs) { try { await hc(["kill", a]); await hc(["rm", a]); } catch { /* already gone */ } } });
+      }, true)))
+      .child(btn(`close-no-${root.id}`, list.length ? "Cancelar" : "Ok", cancel));
   }
 
   // goat-abas: the wheel scrolls the strip without switching tabs (GPUI does not turn a vertical wheel into a
@@ -106,7 +142,7 @@ export default class Tabs extends View {
     for (; steps; steps -= Math.sign(steps)) {
       const left = steps > 0, pos = [];
       let x = 0, k = -1;
-      for (let j = 0; j < count; j++) { pos.push(x); x += (this.widths[j] ?? 0) + 3; }
+      for (let j = 0; j < count; j++) { pos.push(x); x += this.widths[j] ?? 0; }
       if (left) for (let j = 0; j < count; j++) { if (pos[j] < off - 1) k = j; }
       else for (let j = 0; j < count; j++) if (pos[j] + (this.widths[j] ?? 0) > off + vw + 1) { k = j; break; }
       if (k < 0) break;
@@ -157,18 +193,25 @@ export default class Tabs extends View {
     const rootOf = groupTabs(shown, panes(), terminals());
     const kidsOf = {};
     for (const c of shown) if (rootOf[c.id]) (kidsOf[rootOf[c.id]] ??= []).push(c);
-    const slots = [];   // [tab, index] for a tab, [root, index, kids, open] for a chip
+    // A slot is a tab, a group's button or its close question; g is the group's root id, for the shared background.
+    const slots = [];
     shown.forEach((c, i) => {
       if (rootOf[c.id]) return;
-      slots.push([c, i]);
-      const kids = kidsOf[c.id];
+      const kids = kidsOf[c.id], g = kids ? c.id : null;
+      slots.push({ c, i, g });
       if (!kids) return;
       const open = this.open.has(c.id);
-      slots.push([c, i, kids, open]);
-      for (const k of kids) if (open || k.active) slots.push([k, shown.indexOf(k)]);
+      slots.push({ c, i, g, kids, open });
+      if (this.closing === c.id) slots.push({ c, i, g, kids, ask: true });
+      const names = kids.map((k) => k.name), labels = shared("orquestracao.roles");
+      for (const k of kids) if (open || k.active) {
+        const lead = panes().find((p) => p.tab === k.id && p.terminal);
+        slots.push({ c: k, i: shown.indexOf(k), g, short: teamLabel(k.name, names, labels, !!lead && !lead.program?.agent) });
+      }
     });
+    if (this.closing && !kidsOf[this.closing]) this.closing = null;
     this.widths[slots.length] = 26;   // the + button
-    const activeSlot = slots.findIndex(([c, , kids]) => !kids && c.active);
+    const activeSlot = slots.findIndex((x) => !x.kids && x.c.active);
     if (selected !== this.selected || activeSlot !== this.selectedIndex) {
       this.selected = selected;
       this.selectedIndex = activeSlot;
@@ -177,15 +220,16 @@ export default class Tabs extends View {
     const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(label);
-    const item = (c, i) => {
+    const groupBg = t.surface;
+    const item = (c, i, short, inGroup) => {
       const lead = panes().find(p => p.tab === c.id && p.program?.agent) ?? panes().find(p => p.tab === c.id);
       const program = lead?.program;
-      const name = label(c, lead);
+      const name = short ?? label(c, lead);
       return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
         // A rename or status dot on this or an earlier tab can push the active one out.
         .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(activeSlot); cx.notify(); }))
-        .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
-        .hover(s => s.bg(t.hover))
+        .border(1).border_color(c.active ? t.border : inGroup ? groupBg : t.chrome).bg(c.active ? t.raised : inGroup ? groupBg : t.chrome).text_color(c.active ? t.foreground : t.muted)
+        .hover(s => s.bg(t.hover)).when(Boolean(short), el => el.tooltip(c.name))
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_up("left", () => {
           const from = this.pressed; this.pressed = null;
@@ -219,12 +263,18 @@ export default class Tabs extends View {
     };
     return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .on_mouse_up("left", () => { this.pressed = null; })
-      .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
+      .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (activeSlot >= 0) { this.scroll.scroll_to_item(activeSlot); cx.notify(); } })
         .on_scroll_wheel((e, cx) => this.wheel(e, cx, slots.length + 1))
-        .children(slots.map(([c, i, kids, open], n) => h_flex().flex_none()
-          .on_size_change((size) => { this.widths[n] = size.width / settings().zoom; })
-          .child(kids ? this.groupChip(t, c, kids, open, stop) : item(c, i))))
+        .children(slots.map((x, n) => {
+          // A group's slots touch, so their background reads as one block, rounded at its ends.
+          const first = x.g && slots[n - 1]?.g !== x.g, last = x.g && slots[n + 1]?.g !== x.g;
+          return h_flex().flex_none().h(33).items_center().px(1.5).when(Boolean(x.g), (el) => el.bg(groupBg))
+            .when(first, (el) => el.rounded_l(9).pl(2)).when(last, (el) => el.rounded_r(9).pr(2).mr(3))
+            .when(Boolean(x.g) && first && n > 0, (el) => el.ml(3))
+            .on_size_change((size) => { this.widths[n] = size.width / settings().zoom; })
+            .child(x.ask ? this.closeAsk(t, x.c, x.kids, stop) : x.kids ? this.groupChip(t, x.c, x.kids, x.open, stop) : item(x.c, x.i, x.short, Boolean(x.g)));
+        }))
         .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))   // goat-abas: the + right after the last tab
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))

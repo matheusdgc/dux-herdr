@@ -8,7 +8,7 @@
 // "toggle" da barra de abas, que mostra ou recolhe o painel (nó PANEL do layout).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
-import { exec, hc, home, spaces, terminals, run, theme, window, readTextFile, checking, props, openOverlay, closeOverlay, pickFolder, layout, shared, setShared, nextCommand } from "herdr";
+import { exec, hc, home, spaces, panes, terminals, run, theme, window, readTextFile, checking, props, openOverlay, closeOverlay, pickFolder, layout, shared, setShared, nextCommand } from "herdr";
 import { modelOf, modelTag } from "./model.js";
 import { prefs, setPref, resetPrefs, stateColors, splitArgs, splitCanvas, openCanvas, orderRuns, toggleRole } from "./prefs.js";
 import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName, isCto, roleTarget, failWord, fixRequest, readStatus, forHow, nowDoing } from "./team.js";
@@ -638,6 +638,9 @@ export default class Orquestracao extends View {
   // "Fechar N terminais de quem já entregou": lists them and asks before closing (the screen history goes too).
   leftoverSection(t, p, all) {
     const list = this.leftovers(all), k = p.text;
+    // The tab bar (goat-abas) closes a team's finished tabs from its group button with this list.
+    const addrs = list.map((x) => x.address);
+    if (JSON.stringify(addrs) !== JSON.stringify(shared("goat-herdr.leftovers") ?? [])) setShared("goat-herdr.leftovers", addrs);
     if (!list.length) { this.closing = null; return null; }
     if (!this.closing) {
       const label = `Fechar ${list.length} termina${list.length > 1 ? "is" : "l"} de quem já entregou`;
@@ -844,7 +847,12 @@ export default class Orquestracao extends View {
       return st === "blocked" || heads.includes("blocked") ? 0 : st === "working" || heads.includes("working") ? 1 : g.cto ? 2 : 3;
     };
     const newest = (g) => Math.max(0, ...g.runs.map((r) => r.mtime));
-    return [...groups.values()].sort((a, b) => rank(a) - rank(b) || newest(b) - newest(a));
+    // The CTO of the space on screen comes first: its terminal has a tab there, or it works in that space's folder.
+    const space = spaces().find((s) => s.active), tabs = new Set((space?.tabs ?? []).map((x) => x.id));
+    const norm = (f) => (f ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    const here = (g) => (g.cto && panes().some((x) => x.terminal === g.cto.address && tabs.has(x.tab)))
+      || (!!space?.folder && norm(g.project) === norm(space.folder)) ? 0 : 1;
+    return [...groups.values()].sort((a, b) => here(a) - here(b) || rank(a) - rank(b) || newest(b) - newest(a));
   }
 
   // Whether each live CTO's project has its team (.herdr/team.md, written after the interview).
