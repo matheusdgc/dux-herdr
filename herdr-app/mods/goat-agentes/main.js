@@ -12,6 +12,9 @@ import { agents, terminals, panes, focused, spaces, run, theme, shared, setShare
 const ROLE = { po: "PO", uiux: "UI/UX", back: "Back", front: "Front", qa: "QA", security: "Segurança", devops: "DevOps" };
 const AGENT = { claude: "Claude", deepseek: "DeepSeek", antigravity: "Antigravity" };
 const parseRole = (name) => /^([a-z0-9-]+)-([a-z][a-z0-9]{1,10})-([a-z][a-z0-9]*)$/.exec(name ?? "");
+// The panel's report and verdict for a role terminal (goat-herdr.reports), as an extra tooltip line.
+const reportHint = (addr) => { const r = (shared("goat-herdr.reports") ?? {})[addr]; return r ? `\nRelatório: ${r.report}${r.verdict ? ` · ${r.verdict}` : ""}` : ""; };
+
 export function teamLabel(name, siblings, labels = {}, gone = null) {
   const m = parseRole(name);
   if (!m) return null;
@@ -225,7 +228,7 @@ export default class Agents extends View {
       .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted)
         .child(teamLabel(k.name, terminals().filter((x) => x.parent === k.parent && x.state === "live").map((x) => x.name), shared("orquestracao.roles"), k.program?.agent ? null : "saiu")
           || k.name || k.template || k.program?.name || k.address))
-      .when(Boolean(k.name), (el) => el.tooltip(k.name))
+      .when(Boolean(k.name), (el) => el.tooltip(k.name + reportHint(k.address)))
       .child(this.status(t, { status: st }, compact));
   }
 

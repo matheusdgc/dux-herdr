@@ -95,12 +95,18 @@ def project_of(folder):
     return str(folder)
 
 
-def role_names(d):
-    # Every role this run delegated: <role>.task.md or <role>.md (not rounds, decisions or the CTO).
+def role_file(role, project):
+    # The role's definition: the project's own, else the global one.
+    return next((f for f in (Path(project) / '.herdr/roles' / f'{role}.md', GLOBAL_ROLES / f'{role}.md') if f.is_file()), None)
+
+
+def role_names(d, project):
+    # Every role this run delegated: <role>.task.md, or <role>.md of a known role (a loose note.md is not a role).
     names = set()
     for f in d.glob('*.md'):
         n = f.name[:-len('.task.md')] if f.name.endswith('.task.md') else f.stem
-        if ROLE_NAME.match(n) and n not in ('decisoes', 'tarefa', 'objetivo'):
+        if ROLE_NAME.match(n) and n not in ('decisoes', 'tarefa', 'objetivo') \
+                and ((d / f'{n}.task.md').exists() or n in ROLES or role_file(n, project)):
             names.add(n)
     return sorted(names, key=lambda n: (ROLES.index(n) if n in ROLES else len(ROLES), n))
 
@@ -170,18 +176,21 @@ def agrupar(runs):
             dono = [x for x in runs if x['cto'] and x['grupo'] == r['grupo'] and proj(x) == proj(r)]
             if dono:
                 r['cto'] = max(dono, key=lambda x: x['mtime'])['cto']
+    # A role with no agent.json: the agent the newest run of the same task recorded for that role beats the chain head.
+    for r in runs:
+        for role in r['roles']:
+            seen = [(x['mtime'], y['agent']) for x in runs if x['grupo'] == r['grupo'] and proj(x) == proj(r)
+                    for y in x['roles'] if y['role'] == role['role'] and y.get('agent')]
+            if not role.get('agent') and seen:
+                role['agent_guess'] = max(seen)[1]
 
 
 def role_meta(role, project):
     # label and phase from the role's file: the project's own, else the global one.
-    meta = {}
-    for f in (Path(project) / '.herdr/roles' / f'{role}.md', GLOBAL_ROLES / f'{role}.md'):
-        try:
-            head = f.read_text(encoding='utf-8').split('\n---', 1)[0]
-        except OSError:
-            continue
+    meta, f = {}, role_file(role, project)
+    if f:
+        head = f.read_text(encoding='utf-8').split('\n---', 1)[0]
         meta = dict(re.findall(r'^(label|phase|chain):\s*(.+?)\s*$', head, re.M))
-        break
     # The role's first agent: who most likely did the work in runs older than <role>.agent.json.
     first = (meta.get('chain') or '').split()
     guess = re.sub(r'(-pro)?-dev$', '', first[0]) if first else None
@@ -250,7 +259,7 @@ def scan(folders, limit=8):
             files = list(d.iterdir())
             mtime = max([p.stat().st_mtime for p in files] or [d.stat().st_mtime])
             project = project_of(f)
-            roles = [{**r, **role_meta(r['role'], project)} for r in (role_info(d, n) for n in role_names(d)) if r]
+            roles = [{**r, **role_meta(r['role'], project)} for r in (role_info(d, n) for n in role_names(d, project)) if r]
             if not roles:
                 continue
             team = Path(project) / '.herdr/team.md' 
@@ -305,9 +314,9 @@ def self_test():
         assert claude_now('H:/R/none') is None
         d = Path(t) / 'run'
         d.mkdir()
-        for n in ('po.task.md', 'po.md', 'po-v1.md', 'dados.task.md', 'decisoes.md', 'Bad.md', 'cto.json'):
+        for n in ('po.task.md', 'po.md', 'po-v1.md', 'dados.task.md', 'decisoes.md', 'Bad.md', 'cto.json', 'volta2.md'):
             (d / n).write_text('x', encoding='utf-8')
-        assert role_names(d) == ['po', 'dados'], role_names(d)
+        assert role_names(d, t) == ['po', 'dados'], role_names(d, t)   # volta2.md: sem tarefa nem papel, é anotação
         wt = Path(t) / 'wt'
         wt.mkdir()
         (wt / '.git').write_text('gitdir: C:/r/proj/.git/worktrees/wt\n', encoding='utf-8')
@@ -371,11 +380,15 @@ def self_test():
     with tempfile.TemporaryDirectory() as t:
         runs = Path(t) / 'proj/.herdr/runs'
         for rel, txt in {'chat/back.md': 'ok', 'chat/cto.json': '{"address": "t9", "name": "cto-x"}',
+                         'chat/back.agent.json': '{"agent": "claude"}',
                          'chat-anexos/back.md': 'ok', 'outra/front.md': 'ok'}.items():
             (runs / rel).parent.mkdir(parents=True, exist_ok=True)
             (runs / rel).write_text(txt, encoding='utf-8')
         got = {r['run']: r['cto'] for r in scan([Path(t) / 'proj'], limit=None) if r['folder'].startswith(t)}
         assert got == {'chat': {'address': 't9', 'name': 'cto-x'}, 'chat-anexos': {'address': 't9', 'name': 'cto-x'}, 'outra': {}}, got
+        # Palpite de modelo: o papel sem agent.json usa o agente do mesmo papel em outro run da mesma tarefa.
+        back = {r['run']: r['roles'][0] for r in scan([Path(t) / 'proj'], limit=None) if r['folder'].startswith(t) and r['run'] != 'outra'}
+        assert back['chat'].get('agent') == 'claude' and back['chat-anexos'].get('agent_guess') == 'claude', back
     # Rodadas: a revisão anterior a uma tarefa nova é da rodada anterior, e quem refaz aparece.
     with tempfile.TemporaryDirectory() as t:
         d = Path(t) / 'proj/.herdr/runs/r'

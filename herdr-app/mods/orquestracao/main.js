@@ -656,6 +656,14 @@ export default class Orquestracao extends View {
     // The tab bar (goat-abas) closes a team's finished tabs from its group button with this list.
     const addrs = list.map((x) => x.address);
     if (JSON.stringify(addrs) !== JSON.stringify(shared("goat-herdr.leftovers") ?? [])) setShared("goat-herdr.leftovers", addrs);
+    // The tab bar and the Agents list show each role terminal's report and verdict on hover.
+    const runs = [...this.runs, ...this.runs.flatMap((r) => r.earlier ?? [])], reports = {};
+    for (const x of all) {
+      const rn = x.state === "live" && roleName(x.name);
+      const info = rn && runs.find((r) => r.run === rn.run)?.roles.find((y) => y.role === rn.role);
+      if (info?.report) reports[x.address] = { report: info.report.replace(/\\/g, "/").replace(/^.*?(?=\.herdr\/)/, ""), verdict: info.verdict ? `${info.verdict}${info.verdict_old ? " (rodada anterior)" : ""}` : null };
+    }
+    if (JSON.stringify(reports) !== JSON.stringify(shared("goat-herdr.reports") ?? {})) setShared("goat-herdr.reports", reports);
     if (!list.length) { this.closing = null; return null; }
     if (!this.closing) {
       const label = `Fechar ${list.length} termina${list.length > 1 ? "is" : "l"} de quem já entregou`;

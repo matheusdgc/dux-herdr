@@ -10,6 +10,9 @@ import { spaces, panes, terminals, run, openOverlay, theme, window, shared, layo
 const ROLE = { po: "PO", uiux: "UI/UX", back: "Back", front: "Front", qa: "QA", security: "Segurança", devops: "DevOps" };
 const AGENT = { claude: "Claude", deepseek: "DeepSeek", antigravity: "Antigravity" };
 const parseRole = (name) => /^([a-z0-9-]+)-([a-z][a-z0-9]{1,10})-([a-z][a-z0-9]*)$/.exec(name ?? "");
+// The panel's report and verdict for a role terminal (goat-herdr.reports), as an extra tooltip line.
+const reportHint = (addr) => { const r = (shared("goat-herdr.reports") ?? {})[addr]; return r ? `\nRelatório: ${r.report}${r.verdict ? ` · ${r.verdict}` : ""}` : ""; };
+
 export function teamLabel(name, siblings, labels = {}, gone = null) {
   const m = parseRole(name);
   if (!m) return null;
@@ -240,7 +243,7 @@ export default class Tabs extends View {
         // A rename or status dot on this or an earlier tab can push the active one out.
         .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(activeSlot); cx.notify(); }))
         .border(1).border_color(c.active ? t.border : inGroup ? groupBg : t.chrome).bg(c.active ? t.raised : inGroup ? groupBg : t.chrome).text_color(c.active ? t.foreground : t.muted)
-        .hover(s => s.bg(t.hover)).when(Boolean(short), el => el.tooltip(c.name))
+        .hover(s => s.bg(t.hover)).when(Boolean(short), el => el.tooltip(c.name + reportHint(lead?.terminal)))
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_up("left", () => {
           const from = this.pressed; this.pressed = null;
