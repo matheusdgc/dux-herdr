@@ -11,7 +11,7 @@ que os papéis usam na cadeia (chain:) e o herdr-delegate roda com failover.
 Os cadastros ficam em %APPDATA%/herdr-core/models.json; os templates, em templates/.
 
 Uso:
-  herdr-models list
+  herdr-models list [--json]       --json: para o painel, com os papéis que usam cada modelo
   herdr-models add <nome> <provedor/modelo> [--label "Nome na tela"] [--descricao "..."]
   herdr-models add <nome> --comando "<linha de comando>" [--label ...] [--descricao ...]
   herdr-models remove <nome>
@@ -113,6 +113,20 @@ def add(args, models):
     print(f'{name}-dev: {m["label"]} ({m.get("comando") or m["model"]}). Use "{name}-dev" no chain: dos papéis.')
 
 
+def listing(models):
+    """Os modelos para o menu do painel: os prontos e os cadastrados, com os papéis (globais) que os têm na cadeia."""
+    uso = {}
+    for f in sorted((CORE / 'roles').glob('*.md')):
+        head = f.read_text(encoding='utf-8', errors='replace').split('\n---', 1)[0]
+        meta = dict(re.findall(r'^(label|chain):\s*(.+?)\s*$', head, re.M))
+        for t in meta.get('chain', '').split():
+            uso.setdefault(re.sub(r'(-pro)?-dev$', '', t), []).append(meta.get('label') or f.stem.capitalize())
+    out = [{'name': n, 'template': f'{n}-dev', 'label': title, 'model': None, 'comando': None, 'builtin': True, 'roles': uso.get(n, [])}
+           for n, title in BUILTIN.items() if n != 'cto']
+    return out + [{'name': n, 'template': f'{n}-dev', 'label': m['label'], 'model': m.get('model'), 'comando': m.get('comando'),
+                   'builtin': False, 'roles': uso.get(n, [])} for n, m in models.items()]
+
+
 def show(models):
     print(f'{"template":<16}{"modelo":<34}{"na tela"}')
     for name, title in BUILTIN.items():
@@ -146,6 +160,16 @@ def self_test():
             except SystemExit:
                 pass
         assert pretty('openrouter/deepseek/deepseek-chat-v3:free') == 'Deepseek Chat V3 Free'
+        # list --json (o menu de modelos do painel): os prontos, os cadastrados e os papéis que usam cada um.
+        (CORE / 'roles').mkdir()
+        (CORE / 'roles/back.md').write_text('---\nname: back\nlabel: Back\nchain: gpt55-dev claude-dev\n---\nx', encoding='utf-8')
+        (CORE / 'roles/qa.md').write_text('---\nname: qa\nchain: claude-dev\n---\nx', encoding='utf-8')
+        got = {m['name']: m for m in listing(load())}
+        assert list(got) == ['claude', 'deepseek', 'antigravity', 'gpt55', 'codex'], list(got)
+        assert got['claude']['builtin'] and got['claude']['roles'] == ['Back', 'Qa'], got['claude']
+        assert got['gpt55'] == {'name': 'gpt55', 'template': 'gpt55-dev', 'label': 'GPT-5.5', 'model': 'openai/gpt-5.5',
+                                'comando': None, 'builtin': False, 'roles': ['Back']}, got['gpt55']
+        assert got['codex']['comando'] == 'codex --no-daemon -m gpt-5.5' and got['codex']['roles'] == []
     print('self-test ok')
 
 
@@ -157,7 +181,7 @@ if __name__ == '__main__':
     if cmd == '--self-test':
         self_test()
     elif cmd == 'list':
-        show(models)
+        print(json.dumps(listing(models), ensure_ascii=False)) if '--json' in a else show(models)
     elif cmd == 'add':
         add(a[1:], models)
     elif cmd == 'remove' and len(a) == 2:

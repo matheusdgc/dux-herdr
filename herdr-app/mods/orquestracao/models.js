@@ -1,0 +1,131 @@
+// "Modelos do time" (props.role "models"): the models the team can use, from herdr-models. Lists each one with its
+// state (herdr-uso) and the roles that have it in their chain; removes one after a confirmation; adds one from a
+// provider (the model list comes from `opencode models`) or another program. API keys are never typed here: the
+// provider's login opens `opencode auth login` in a tab, where the person types it.
+import { div } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { exec, home, run, props, closeOverlay, shared, setShared } from "herdr";
+
+export const PROVIDERS = [["openrouter", "OpenRouter"], ["openai", "OpenAI"], ["anthropic", "Anthropic"], ["google", "Google"],
+  ["groq", "Groq"], ["mistral", "Mistral"], ["xai", "xAI"], ["deepseek", "DeepSeek API"], ["ollama", "Ollama"],
+  ["opencode", "OpenCode Zen"], ["programa", "Outro programa"]];
+const NO_LOGIN = new Set(["ollama", "opencode", "programa"]);
+export const CHANGED = "goat-herdr.models-changed";   // the limits block reads herdr-uso again when this changes
+
+// The short name of a model, as configurar.ps1 suggests it: "openrouter/qwen/qwen3-coder" -> "qwen3coder".
+export function shortName(model) {
+  let s = (model ?? "").split("/").pop().toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (s && !/^[a-z]/.test(s)) s = `m${s}`;
+  return s.slice(0, 11);
+}
+
+const tool = (args) => exec("python", [`${home()}/.local/bin/herdr-models`, ...args], { timeout: 30000 });
+const ok = (r) => r.code === 0 || r.exit_code === 0;
+
+export function initModels(v, cx) {
+  v.models = null; v.mMsg = null; v.removing = null; v.adding = false; v.prov = "openrouter"; v.catalog = null;
+  v.mModel = InputState.new({ placeholder: "provedor/modelo, ex.: openrouter/qwen/qwen3-coder" });
+  v.mCmd = InputState.new({ placeholder: "ex.: codex --no-daemon" });
+  v.mLabel = InputState.new({ placeholder: "Nome na tela (vazio: automático)" });
+  v.mName = InputState.new({ placeholder: "Nome curto (vazio: automático)" });
+  v.mModel.on("change", (_e, cx) => cx.notify());
+  loadModels(v, cx);
+}
+
+function loadModels(v, cx) {
+  cx.spawn(async (cx) => {
+    try {
+      const r = await tool(["list", "--json"]);
+      v.models = JSON.parse(r.stdout || "[]");
+    } catch (e) { v.mMsg = `Não deu para ler os modelos: ${e?.message ?? e}`; }
+    cx.notify();
+  });
+}
+
+// `opencode models` once: every "provider/model" the OpenCode can reach (a provider without login is missing).
+function loadCatalog(v, cx) {
+  if (v.catalog) return;
+  v.catalog = "lendo";
+  cx.spawn(async (cx) => {
+    try {
+      const r = await exec("opencode", ["models"], { timeout: 60000 });
+      v.catalog = (r.stdout || "").split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[\w.-]+\/\S+$/.test(l));
+    } catch { v.catalog = []; }
+    cx.notify();
+  });
+}
+
+function act(v, cx, args, done) {
+  v.mMsg = "Gravando…"; cx.notify();
+  cx.spawn(async (cx) => {
+    const r = await tool(args);
+    v.mMsg = ok(r) ? done : (r.stderr || r.stdout || "falhou").trim().split("\n").pop();
+    if (ok(r)) { v.removing = null; v.adding = false; setShared(CHANGED, Date.now()); for (const i of [v.mModel, v.mCmd, v.mLabel, v.mName]) i.set_value(""); }
+    loadModels(v, cx);
+  });
+}
+
+function add(v, cx) {
+  const model = v.mModel.value().trim(), cmd = v.mCmd.value().trim(), label = v.mLabel.value().trim();
+  const program = v.prov === "programa";
+  if (program ? !cmd : !model) { v.mMsg = program ? "Falta o comando do programa." : "Falta o modelo."; return cx.notify(); }
+  const name = v.mName.value().trim() || shortName(program ? cmd.split(" ")[0] : model);
+  const args = ["add", name, ...(program ? ["--comando", cmd] : [model]), ...(label ? ["--label", label] : [])];
+  act(v, cx, args, `${label || name} adicionado. Ele entra na cadeia de um papel pelo configurar.ps1 (passo 7) ou no "chain:" do papel.`);
+}
+
+export function modelsView(v, t) {
+  const uso = shared("goat-herdr.uso") ?? {};
+  const btn = (id, label, onClick, strong = false) => div().id(id).flex_none().px(9).py(3).rounded(6).cursor_pointer().text_size(12)
+    .border(1).border_color(t.border).bg(strong ? t.selected : t.surface).text_color(strong ? t.foreground : t.muted)
+    .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(label);
+  const field = (state) => Input.new(state).h(32).px(10).rounded(8).border_1().border_color(t.input ?? t.border).bg(t.background).text_size(12.5).text_color(t.foreground);
+  const row = (m) => {
+    const why = uso[m.name]?.why, confirm = v.removing === m.name;
+    return v_flex().id(`m-${m.name}`).px(10).py(7).gap(4).rounded(7).hover((s) => s.bg(t.hover))
+      .child(h_flex().gap(8).items_center()
+        .child(div().size(7).flex_none().rounded(4).bg(why ? t.blocked : t.done))
+        .child(div().flex_1().min_w(0).truncate().text_size(13).child(m.label))
+        .child(div().flex_none().text_size(11).text_color(why ? t.blocked : t.muted).child(why ?? "ok"))
+        .children(m.builtin || confirm ? [] : [btn(`rm-${m.name}`, "Remover", (cx) => { v.removing = m.name; v.mMsg = null; cx.notify(); })]))
+      .child(div().truncate().text_size(11).text_color(t.muted)
+        .child(`${m.builtin ? "pronto" : m.comando ?? m.model} · ${m.roles.length ? `usado por ${m.roles.join(", ")}` : "nenhum papel usa"}`))
+      .children(confirm ? [v_flex().gap(6).pt(2)
+        .child(div().text_size(11.5).text_color(t.blocked)
+          .child(`Remover ${m.label}?${m.roles.length ? ` ${m.roles.join(", ")} passam para o próximo da cadeia.` : ""}`))
+        .child(h_flex().gap(6).justify_end()
+          .child(btn(`rm-no-${m.name}`, "Cancelar", (cx) => { v.removing = null; cx.notify(); }))
+          .child(btn(`rm-yes-${m.name}`, "Remover", (cx) => act(v, cx, ["remove", m.name], `${m.label} removido.`), true)))] : []);
+  };
+  const program = v.prov === "programa";
+  const typed = v.mModel.value().trim().toLowerCase();
+  const hints = Array.isArray(v.catalog) ? v.catalog.filter((x) => x.startsWith(`${v.prov}/`) && x.toLowerCase().includes(typed)).slice(0, 8) : [];
+  const form = !v.adding ? [] : [v_flex().id("m-form").mx(10).my(6).p(10).gap(6).rounded(8).border(1).border_color(t.border)
+    .child(div().text_size(11.5).text_color(t.muted).child("Provedor"))
+    .child(h_flex().flex_wrap().gap(4).children(PROVIDERS.map(([id, name]) =>
+      btn(`prov-${id}`, name, (cx) => { v.prov = id; if (id !== "programa") loadCatalog(v, cx); cx.notify(); }, v.prov === id))))
+    .children(program ? [field(v.mCmd)] : [field(v.mModel)])
+    .children(program ? [] : v.catalog === "lendo" ? [div().text_size(11).text_color(t.muted).child("Lendo os modelos do OpenCode…")]
+      : Array.isArray(v.catalog) && !v.catalog.some((x) => x.startsWith(`${v.prov}/`)) && !NO_LOGIN.has(v.prov)
+        ? [v_flex().gap(4).items_start()
+          .child(div().text_size(11).text_color(t.blocked).child("O OpenCode não lista modelos deste provedor: falta o login (a chave você digita lá, não aqui)."))
+          .child(btn("login", "Abrir login do provedor", () => run("tab.new", { name: "Login do provedor", argv: ["opencode", "auth", "login"] })))]
+        : [v_flex().children(hints.map((x) => div().id(`h-${x}`).px(6).py(2).rounded(5).cursor_pointer().text_size(11.5).text_color(t.muted)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { v.mModel.set_value(x); cx.notify(); }).child(x)))])
+    .child(field(v.mLabel))
+    .child(field(v.mName))
+    .child(h_flex().gap(6).justify_end()
+      .child(btn("m-cancel", "Cancelar", (cx) => { v.adding = false; v.mMsg = null; cx.notify(); }))
+      .child(btn("m-add", "Adicionar", (cx) => add(v, cx), true)))];
+  return v_flex().id("models").size_full().bg(t.popover ?? t.surface).text_color(t.foreground)
+    .child(h_flex().px(14).py(10).gap(8).items_center().border_b(1).border_color(t.border)
+      .child(div().flex_1().text_size(14).font_semibold().child("Modelos do time"))
+      .children(v.adding ? [] : [btn("m-new", "+ Adicionar", (cx) => { v.adding = true; v.mMsg = null; loadCatalog(v, cx); cx.notify(); }, true)])
+      .child(btn("close", "Fechar", () => closeOverlay(props().overlay))))
+    .child(div().px(14).pt(8).text_size(12).text_color(t.muted)
+      .child("Cada modelo vira um agente que os papéis usam na ordem da cadeia. Um modelo sem cota ou sem login é pulado, e o próximo assume."))
+    .child(div().id("m-list").flex_1().min_h(0).overflow_y_scrollbar().px(4).py(6)
+      .children(form)
+      .children(v.models ? v.models.map(row) : [div().px(10).text_size(12).text_color(t.muted).child("Lendo…")]))
+    .children(v.mMsg ? [div().px(14).py(8).border_t(1).border_color(t.border).text_size(12).text_color(t.muted).child(v.mMsg)] : []);
+}

@@ -10,6 +10,17 @@ import { spaces, panes, terminals, run, openOverlay, theme, window, shared, layo
 const ROLE = { po: "PO", uiux: "UI/UX", back: "Back", front: "Front", qa: "QA", security: "Segurança", devops: "DevOps" };
 const AGENT = { claude: "Claude", deepseek: "DeepSeek", antigravity: "Antigravity" };
 const parseRole = (name) => /^([a-z0-9-]+)-([a-z][a-z0-9]{1,10})-([a-z][a-z0-9]*)$/.exec(name ?? "");
+// A team's tabs in state order: waiting for you, working, the rest, then "saiu" (only a shell left) and "encerrada"
+// (no terminal). Returns [{ c: tab, gone: "saiu" | "encerrada" | null }]; the sort keeps the tab order within a state.
+export function teamOrder(kids, paneList) {
+  const rank = { blocked: 0, working: 1 };
+  return kids.map((c) => {
+    const lead = paneList.find((p) => p.tab === c.id && p.terminal);
+    const gone = !lead ? "encerrada" : !lead.program?.agent ? "saiu" : null;
+    return { c, gone, r: gone === "encerrada" ? 4 : gone ? 3 : rank[lead.status] ?? 2 };
+  }).sort((a, b) => a.r - b.r).map(({ c, gone }) => ({ c, gone }));
+}
+
 // The panel's report and verdict for a role terminal (goat-herdr.reports), as an extra tooltip line.
 const reportHint = (addr) => { const r = (shared("goat-herdr.reports") ?? {})[addr]; return r ? `\nRelatório: ${r.report}${r.verdict ? ` · ${r.verdict}` : ""}` : ""; };
 
@@ -209,7 +220,10 @@ export default class Tabs extends View {
     for (const c of shown) if (rootOf[c.id]) (kidsOf[rootOf[c.id]] ??= []).push(c);
     // A slot is a tab, a group's button or its close question; g is the group's root id, for the shared background.
     const slots = [];
-    shown.forEach((c, i) => {
+    // The team canvas tabs come first, apart from the teams' tabs.
+    const isCanvas = (c) => { const ps = panes().filter((p) => p.tab === c.id); return ps.length > 0 && ps.every((p) => !p.terminal) && ps.some((p) => p.mod === "orquestracao-canvas"); };
+    [...shown.filter(isCanvas), ...shown.filter((c) => !isCanvas(c))].forEach((c) => {
+      const i = shown.indexOf(c);
       if (rootOf[c.id]) return;
       const kids = kidsOf[c.id], g = kids ? c.id : null;
       slots.push({ c, i, g });
@@ -218,9 +232,8 @@ export default class Tabs extends View {
       slots.push({ c, i, g, kids, open });
       if (this.closing === c.id) slots.push({ c, i, g, kids, ask: true });
       const names = kids.map((k) => k.name), labels = shared("orquestracao.roles");
-      for (const k of kids) if (open || k.active) {
-        const lead = panes().find((p) => p.tab === k.id && p.terminal);
-        slots.push({ c: k, i: shown.indexOf(k), g, short: teamLabel(k.name, names, labels, !lead ? "encerrada" : !lead.program?.agent ? "saiu" : null) });
+      for (const { c: k, gone } of teamOrder(kids, panes())) if (open || k.active) {
+        slots.push({ c: k, i: shown.indexOf(k), g, gone, short: teamLabel(k.name, names, labels, gone) });
       }
     });
     if (this.closing && !kidsOf[this.closing]) this.closing = null;
@@ -235,14 +248,14 @@ export default class Tabs extends View {
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(label);
     const groupBg = t.surface;
-    const item = (c, i, short, inGroup) => {
+    const item = (c, i, short, inGroup, gone) => {
       const lead = panes().find(p => p.tab === c.id && p.program?.agent) ?? panes().find(p => p.tab === c.id);
-      const program = lead?.program;
+      const program = lead?.program, canvas = lead?.mod === "orquestracao-canvas";
       const name = short ?? label(c, lead);
       return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
         // A rename or status dot on this or an earlier tab can push the active one out.
         .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(activeSlot); cx.notify(); }))
-        .border(1).border_color(c.active ? t.border : inGroup ? groupBg : t.chrome).bg(c.active ? t.raised : inGroup ? groupBg : t.chrome).text_color(c.active ? t.foreground : t.muted)
+        .border(1).border_color(c.active ? t.border : inGroup ? groupBg : t.chrome).bg(c.active ? t.raised : inGroup ? groupBg : t.chrome).text_color(c.active ? t.foreground : gone ? t.dim : t.muted)
         .hover(s => s.bg(t.hover)).when(Boolean(short), el => el.tooltip(c.name + reportHint(lead?.terminal)))
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_up("left", () => {
@@ -251,6 +264,7 @@ export default class Tabs extends View {
           else run("tab.select", { id: c.id });
         })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
+        .when(canvas, el => el.child(svg("mods/orquestracao/icons/workflow.svg").size(14).text_color(t.muted)))
         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
         .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
@@ -287,7 +301,7 @@ export default class Tabs extends View {
             .when(first, (el) => el.rounded_l(9).pl(2)).when(last, (el) => el.rounded_r(9).pr(2).mr(3))
             .when(Boolean(x.g) && first && n > 0, (el) => el.ml(3))
             .on_size_change((size) => { this.widths[n] = size.width / settings().zoom; })
-            .child(x.ask ? this.closeAsk(t, x.c, x.kids, stop) : x.kids ? this.groupChip(t, x.c, x.kids, x.open, stop) : item(x.c, x.i, x.short, Boolean(x.g)));
+            .child(x.ask ? this.closeAsk(t, x.c, x.kids, stop) : x.kids ? this.groupChip(t, x.c, x.kids, x.open, stop) : item(x.c, x.i, x.short, Boolean(x.g), x.gone));
         }))
         .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))   // goat-abas: the + right after the last tab
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))

@@ -77,13 +77,15 @@ No fim, ele mostra um resumo e só aplica depois do seu sim. As respostas ficam 
 
 ## Modelos de qualquer provedor
 
-O `herdr-models` cadastra modelos e cria para cada um um template `<nome>-dev`, que os papéis usam na cadeia (`chain:`):
+No painel, o ícone ao lado de **Limites dos modelos** (ou **Exibir → Modelos…**) abre **Modelos do time**: cada modelo com o estado (ok, sem cota, sem login) e os papéis que o usam na cadeia. **+ Adicionar** escolhe o provedor e sugere os modelos que o OpenCode lista; "Outro programa" pede a linha de comando. Quando o provedor ainda não tem login, **Abrir login do provedor** abre o `opencode auth login` numa aba, onde você digita a chave: ela nunca passa pelo painel. **Remover** pede confirmação e diz quais papéis passam para o próximo da cadeia. Os modelos prontos (Claude, DeepSeek, Antigravity) não saem.
+
+Pelo terminal, o `herdr-models` faz o mesmo: cadastra modelos e cria para cada um um template `<nome>-dev`, que os papéis usam na cadeia (`chain:`):
 
 ```bash
 herdr-models add qwen openrouter/qwen/qwen3-coder --label "Qwen3 Coder"
 herdr-models add gpt55 openai/gpt-5.5
 herdr-models add codex --comando "codex --no-daemon" --label "Codex"
-herdr-models list
+herdr-models list            # --json: com os papéis que usam cada modelo
 herdr-models remove qwen
 ```
 
@@ -101,7 +103,7 @@ herdr-models remove qwen
 - **Outros CTOs:** cada CTO roda `herdr-ctos` para ver o que os outros estão fazendo: projeto, estado, time, orquestrações e decisões. Ele lê os outros projetos, mas não edita nenhum.
 - **Instruções:** ficam em `herdr-core/prompts/cto.md` e entram como prompt de sistema (`claude --append-system-prompt-file`). A conversa começa só com a tarefa, e as regras continuam valendo depois de um `/clear` ou de uma compactação.
 - **Trabalho do time:** o CTO delega com `herdr-role <papel> <run> <pasta> "<tarefa>"`. Cada papel abre como aba com o nome `<run>-<papel>-<agente>`, escreve o relatório em `.herdr/runs/<run>/<papel>.md` e segue a cadeia de modelos do papel. Perguntas na tela de um agente geram uma notificação do Windows. O agente retoma sozinho quando você responde.
-- **Abas do time:** na barra de abas, as abas dos papéis ficam atrás da aba do CTO que os abriu, com o nome curto do papel ("Segurança", "QA"). O agente só aparece quando o papel se repete ("Front · DeepSeek"), "(saiu)" marca a aba em que o agente saiu e sobrou só o terminal, e "(encerrada)" a aba que ficou sem terminal; o nome inteiro aparece com o mouse em cima. Um fundo comum mostra onde o time começa e termina. O botão logo depois do CTO, como **+6 abas**, mostra as abas; aberto, ele vira o ícone **«** no mesmo lugar, que esconde de novo. Fechado, ele mostra o ícone de trabalhando, ou um ponto vermelho quando algum papel escondido espera você. A aba ativa aparece sempre, e cada grupo lembra se estava aberto. O botão direito nele pergunta "Fechar N abas de quem entregou?", com **Fechar** e **Cancelar**, só para esse time; as abas encerradas fecham junto. Na barra lateral **Agents**, os papéis de cada CTO aparecem com os mesmos nomes curtos. Um papel repetido em tarefas diferentes mostra a tarefa ("QA · supvis"). A rodinha do mouse sobre a barra rola as abas, uma por clique da rodinha, sem trocar a aba aberta. Com o mouse em cima de um papel, na barra ou na lista **Agents**, aparece onde está o relatório e o veredito ("Relatório: .herdr/runs/<run>/security.md · BLOQUEIA"), com "(rodada anterior)" quando já houve tarefa nova depois.
+- **Abas do time:** na barra de abas, as abas dos papéis ficam atrás da aba do CTO que os abriu, com o nome curto do papel ("Segurança", "QA"). O agente só aparece quando o papel se repete ("Front · DeepSeek"), "(saiu)" marca a aba em que o agente saiu e sobrou só o terminal, e "(encerrada)" a aba que ficou sem terminal; o nome inteiro aparece com o mouse em cima. Um fundo comum mostra onde o time começa e termina. O botão logo depois do CTO, como **+6 abas**, mostra as abas; aberto, ele vira o ícone **«** no mesmo lugar, que esconde de novo. Fechado, ele mostra o ícone de trabalhando, ou um ponto vermelho quando algum papel escondido espera você. A aba ativa aparece sempre, e cada grupo lembra se estava aberto. O botão direito nele pergunta "Fechar N abas de quem entregou?", com **Fechar** e **Cancelar**, só para esse time; as abas encerradas fecham junto. Na barra lateral **Agents**, os papéis de cada CTO aparecem com os mesmos nomes curtos. Um papel repetido em tarefas diferentes mostra a tarefa ("QA · supvis"). Dentro do grupo, as abas seguem o estado: quem espera você, quem trabalha, o resto, e por último as "(saiu)" e "(encerrada)", apagadas. As abas só de canvas vêm antes de todas, com o ícone do fluxo. A rodinha do mouse sobre a barra rola as abas, uma por clique da rodinha, sem trocar a aba aberta. Com o mouse em cima de um papel, na barra ou na lista **Agents**, aparece onde está o relatório e o veredito ("Relatório: .herdr/runs/<run>/security.md · BLOQUEIA"), com "(rodada anterior)" quando já houve tarefa nova depois.
 
 ## Painel e canvas
 

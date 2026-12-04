@@ -10,6 +10,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
 import { exec, hc, home, spaces, panes, terminals, run, theme, window, readTextFile, checking, props, openOverlay, closeOverlay, pickFolder, layout, shared, setShared, nextCommand } from "herdr";
 import { modelOf, modelTag } from "./model.js";
+import { initModels, modelsView, CHANGED } from "./models.js";
 import { prefs, setPref, resetPrefs, stateColors, splitArgs, splitCanvas, openCanvas, orderRuns, toggleRole } from "./prefs.js";
 import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName, isCto, roleTarget, failWord, fixRequest, readStatus, forHow, nowDoing, readQuestions, proseAsk, dismissAsk } from "./team.js";
 
@@ -179,6 +180,11 @@ export function openPrefs() {
   return openOverlay({ mod: "orquestracao", props: { role: "prefs" }, kind: "dialog", width: 440, height: 720 });
 }
 
+// "Modelos do time": add or remove the models the roles use (herdr-models).
+export function openModels() {
+  return openOverlay({ mod: "orquestracao", props: { role: "models" }, kind: "dialog", width: 520, height: 680 });
+}
+
 export function openNewCto() {
   return openOverlay({ mod: "orquestracao", props: { role: "newcto" }, kind: "dialog", width: 480, height: 600 });
 }
@@ -236,6 +242,7 @@ export default class Orquestracao extends View {
     }
     if (this.role === "prefs" || this.role === "toggle") return;
     if (this.role === "newcto") return this.initNewCto(cx);
+    if (this.role === "models") return initModels(this, cx);
     if (props()?.view === "usage") {
       this.usage = null;
       if (checking()) return;
@@ -244,6 +251,8 @@ export default class Orquestracao extends View {
       cx.timer.every(1500, () => {
         const px = this.usageHeight();
         if (px !== this.fitUsage) { this.fitUsage = px; run("layout.resize", { id: USAGE, px }); }
+        const changed = shared(CHANGED);   // a model was added or removed: read the limits again
+        if (changed && changed !== this.seenChange) { this.seenChange = changed; this.readUsage(cx); }
       });
       return;
     }
@@ -373,7 +382,11 @@ export default class Orquestracao extends View {
     const head = h_flex().px(14).pt(8).pb(4).gap(6).items_center()
       .child(svg("mods/orquestracao/icons/gauge.svg").size(12 * k).flex_none().text_color(t.dim))
       .child(div().flex_1().text_size(11 * k).text_color(t.muted).child("Limites dos modelos"))
-      .children(this.usageBusy ? [div().text_size(10.5 * k).text_color(t.muted).child("lendo…")] : []);
+      .children(this.usageBusy ? [div().text_size(10.5 * k).text_color(t.muted).child("lendo…")] : [])
+      .child(div().id("manage-models").p(3).rounded(5).flex_none().cursor_pointer().text_color(t.dim)
+        .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Gerenciar modelos: adicionar ou remover")
+        .accessibility_label("Gerenciar modelos").on_click(() => openModels())
+        .child(svg("mods/orquestracao/icons/sliders.svg").size(12 * k)));
     if (!p.showUsage) return box.child(head.child(div().text_size(10.5 * k).text_color(t.muted).child("desligado em Exibir")));
     const body = this.usageError && !list.length
       ? [div().px(14).text_size(11 * k).text_color(c.blocked).child(`Não deu para ler: ${this.usageError}`)]
@@ -1144,6 +1157,9 @@ export default class Orquestracao extends View {
           .tooltip("Volta todas as preferências ao padrão")
           .on_click((_e, cx) => { if (this.confirmReset) { resetPrefs(); this.confirmReset = false; } else this.confirmReset = true; cx.notify(); })
           .child(this.confirmReset ? "Confirmar: voltar ao padrão" : "Padrão"))
+        .child(div().id("models").px(8).py(3).rounded(5).cursor_pointer().text_size(12).text_color(t.muted)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Adicionar ou remover os modelos que os papéis usam")
+          .on_click(() => { closeOverlay(props().overlay); openModels(); }).child("Modelos…"))
         .child(div().id("close").px(8).py(3).rounded(5).cursor_pointer().text_size(12).text_color(t.muted)
           .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => closeOverlay(props().overlay)).child("Fechar")))
       .child(div().id("prefs").flex_1().min_h(0).overflow_y_scrollbar().px(4).pb(10)
@@ -1318,6 +1334,7 @@ export default class Orquestracao extends View {
     const t = theme();
     if (this.role === "prefs") return this.prefsView(t);
     if (this.role === "newcto") return this.newCtoView(t);
+    if (this.role === "models") return modelsView(this, t);
     if (this.role === "toggle") return this.toggleView(t);
     if (this.doc) return this.docView(t);
     // Layout blocks can ask for one part: props.view "waiting" (only "Esperando você") or "tree"
