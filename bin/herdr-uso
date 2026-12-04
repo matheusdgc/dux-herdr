@@ -149,6 +149,45 @@ def agy_limits():
     return lim
 
 
+def codex_limits():
+    """% da cota do Codex (CLI ou app), do evento token_count mais recente em ~/.codex/sessions."""
+    files = sorted(glob.glob(str(HOME / '.codex/sessions/**/rollout-*.jsonl'), recursive=True), key=os.path.getmtime)[-5:]
+    best, best_ts = None, 0
+    for f in files:
+        try:
+            with open(f, 'rb') as fh:   # shortcut: só o fim de cada arquivo (registros longos passam de 50 MB)
+                fh.seek(max(0, os.path.getsize(f) - 4_000_000))
+                tail = fh.read().decode('utf-8', 'replace').splitlines()
+        except OSError:
+            continue
+        for line in reversed(tail):
+            if '"rate_limits"' not in line:
+                continue
+            try:
+                d = json.loads(line)
+                rl = d['payload']['rate_limits']
+                ts = datetime.fromisoformat(d['timestamp'].replace('Z', '+00:00')).timestamp()
+            except (ValueError, KeyError, TypeError):
+                continue
+            if rl and rl.get('primary'):
+                if ts > best_ts:
+                    best, best_ts = rl, ts
+                break
+    if not best:
+        return None
+    now = time.time()
+    out = []
+    for key, nome in (('primary', '5 horas'), ('secondary', 'semana')):
+        w = best.get(key)
+        if not w:
+            continue
+        volta = w.get('resets_at')
+        zerou = bool(volta) and volta < now
+        out.append({'nome': nome, 'usado': 0 if zerou else round(w.get('used_percent') or 0), 'volta': None if zerou else volta})
+    plano = (best.get('plan_type') or '').capitalize() or None
+    return {'em': int(best_ts), 'janelas': out, 'plano': plano}
+
+
 def opencode_free_limit(db=None):
     """O plano grátis do OpenCode não diz quanto falta: só avisa quando acaba (provider.free-limit)
     e quanto esperar (retryAfterMs). Daqui sai "esgotado, volta às HH:MM" ou quando acabou da última vez."""
@@ -371,6 +410,8 @@ def limits_of(nome, cache):
     if nome == 'deepseek':
         return opencode_free_limit()
     m = jload(CORE / 'models.json', {}).get('models', {}).get(nome) or {}
+    if nome == 'codex' or (m.get('comando') or '').split()[:1] == ['codex']:
+        return codex_limits()
     if (m.get('model') or '').startswith('openrouter/'):
         return openrouter_limits(m['model'], cache)
     return None
@@ -449,9 +490,16 @@ def entries():
         lim = agy_limits()
         add('antigravity', 'Antigravity', 'antigravity', (lim or {}).get('plano') or 'Conta Google', agy_prompts(), unidade='pedidos', limites=lim)
 
-    for nome, m in models.items():   # programas cadastrados por comando: sem fonte de consumo
+    codex_cmd = {n for n, m in models.items() if (m.get('comando') or '').split()[:1] == ['codex']}
+    if not codex_cmd and (shutil.which('codex') or (HOME / '.codex/sessions').is_dir()):
+        lim = codex_limits()
+        add('codex', 'Codex', 'codex', f"ChatGPT {lim['plano']}" if (lim or {}).get('plano') else 'Conta ChatGPT', serie=False, limites=lim)
+
+    for nome, m in models.items():   # programas cadastrados por comando: sem fonte de consumo (o Codex tem a cota)
         if m.get('comando'):
-            add(nome, m.get('label') or nome, nome, plans.get(nome) or 'plano não informado')
+            lim = codex_limits() if nome in codex_cmd else None
+            add(nome, m.get('label') or nome, nome, f"ChatGPT {lim['plano']}" if (lim or {}).get('plano') else 'plano não informado',
+                limites=lim)
 
     jsave(CACHE, cache)
     return out
@@ -540,6 +588,28 @@ def self_test():
             print('antigravity 100% devia ser pulado', can_use('antigravity-dev')); ok = False
         if can_use('qwen-dev')[0] != 0:
             print('modelo sem dados de limite devia passar'); ok = False
+        # Codex: a cota vem do evento token_count mais recente dos registros dele (~/.codex/sessions).
+        if codex_limits() is not None:
+            print('codex sem registros devia ser None'); ok = False
+        rl = lambda p5, p7, v5, v7: {'limit_id': 'codex', 'plan_type': 'plus',
+                                     'primary': {'used_percent': p5, 'window_minutes': 300, 'resets_at': v5},
+                                     'secondary': {'used_percent': p7, 'window_minutes': 10080, 'resets_at': v7}}
+        ev = lambda ts, lim: json.dumps({'timestamp': datetime.fromtimestamp(ts).astimezone().isoformat(), 'type': 'event_msg',
+                                         'payload': {'type': 'token_count', 'rate_limits': lim}}) + '\n'
+        sess = HOME / '.codex/sessions/2026/12/04'
+        sess.mkdir(parents=True)
+        (sess / 'rollout-a.jsonl').write_text(ev(t - 50, rl(90, 90, t + 99, t + 99)), encoding='utf-8')
+        (sess / 'rollout-b.jsonl').write_text(ev(t - 10, rl(18.4, 77, t + 600, t - 5)) + ev(t - 5, None), encoding='utf-8')
+        lim = codex_limits()
+        if not lim or [(w['nome'], w['usado'], w['volta']) for w in lim['janelas']] != [('5 horas', 18, t + 600), ('semana', 0, None)] \
+                or lim['em'] != t - 10 or lim.get('plano') != 'Plus':
+            print('codex limites (o mais recente; janela vencida volta a 0):', lim); ok = False
+        (sess / 'rollout-c.jsonl').write_text(ev(t - 1, rl(100, 40, t + 300, t + 9999)), encoding='utf-8')
+        if can_use('codex-dev')[0] != 4:
+            print('codex 100% devia ser pulado', can_use('codex-dev')); ok = False
+        (CORE / 'models.json').write_text(json.dumps({'models': {'gpt': {'comando': 'codex --no-daemon', 'label': 'GPT'}}}), encoding='utf-8')
+        if can_use('gpt-dev')[0] != 4:
+            print('modelo cadastrado com o comando codex devia usar a cota do Codex', can_use('gpt-dev')); ok = False
         for v in ('XDG_DATA_HOME', 'LOCALAPPDATA', 'APPDATA'):
             os.environ[v] = tmp
         if (balance('openrouter', {}) or {}).get('texto') != 'sem login no provedor':
