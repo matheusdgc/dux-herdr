@@ -15,7 +15,7 @@ cp "$HOME"/.local/bin/herdr-{delegate,role,runs,watch,preflight,ctos,models,uso,
 cp -r "$core/templates" "$core/roles" "$core/prompts" "$core/config.toml" "$repo/herdr-core/"
 # Fora: os templates que o herdr-models gera em cada máquina (cada uma gera os seus no sync).
 { grep -lZ 'herdr-models: gerado' "$repo/herdr-core/templates/"*.md || true; } | xargs -0 -r rm --
-for m in orquestracao orquestracao-canvas goat-abas goat-chrome; do
+for m in orquestracao orquestracao-canvas goat-abas goat-chrome goat-agentes; do
   cp -r "$app/mods/$m" "$repo/herdr-app/mods/"
 done
 cp "$app"/layouts/{orquestra,tela-unica,tela-unica-foco,tela-vertical,trabalho,trabalho-foco}.json "$repo/herdr-app/layouts/"

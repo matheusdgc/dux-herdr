@@ -5,16 +5,19 @@ import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, terminals, run, openOverlay, theme, window, shared, layout, settings, hc } from "herdr";
 
 // goat-abas: a team tab named <run>-<role>-<agent> (herdr-role) shows its role, as "Segurança", and the agent
-// only when the role repeats in the team ("Front · DeepSeek"); "(saiu)" when only a shell is left.
+// only when the role repeats in the team ("Front · DeepSeek"); "(saiu)" when only a shell is left, "(encerrada)"
+// when the terminal itself is gone.
 const ROLE = { po: "PO", uiux: "UI/UX", back: "Back", front: "Front", qa: "QA", security: "Segurança", devops: "DevOps" };
 const AGENT = { claude: "Claude", deepseek: "DeepSeek", antigravity: "Antigravity" };
 const parseRole = (name) => /^([a-z0-9-]+)-([a-z][a-z0-9]{1,10})-([a-z][a-z0-9]*)$/.exec(name ?? "");
-export function teamLabel(name, siblings, labels = {}, gone = false) {
+export function teamLabel(name, siblings, labels = {}, gone = null) {
   const m = parseRole(name);
   if (!m) return null;
-  const twice = siblings.filter((n) => parseRole(n)?.[2] === m[2]).length > 1;
+  // A repeated role says what tells them apart: the agent within one run, the run across runs.
+  const same = siblings.map(parseRole).filter((x) => x?.[2] === m[2]);
+  const tell = same.length < 2 ? "" : same.every((x) => x[1] === m[1]) ? AGENT[m[3]] ?? m[3] : m[1];
   const role = labels?.[m[2]] || ROLE[m[2]] || m[2];
-  return `${role}${twice ? ` · ${AGENT[m[3]] ?? m[3]}` : ""}${gone ? " (saiu)" : ""}`;
+  return `${role}${tell ? ` · ${tell}` : ""}${gone ? ` (${gone})` : ""}`;
 }
 
 // goat-abas: a tab whose terminal was started by a terminal in another tab of this space (the CTO starts
@@ -27,6 +30,13 @@ export function groupTabs(tabs, paneList, termList) {
     const term = paneList.find((p) => p.tab === c.id && p.terminal)?.terminal;
     const pt = term && tabOf.get(parent.get(term));
     if (pt && pt !== c.id && ids.has(pt)) up[c.id] = pt;
+  }
+  // A tab whose terminal is gone keeps only its name: it joins the tab of the same run that has a parent.
+  for (const c of tabs) {
+    const run = parseRole(c.name)?.[1];
+    if (up[c.id] || !run || paneList.some((p) => p.tab === c.id && p.terminal)) continue;
+    const mate = tabs.find((x) => up[x.id] && parseRole(x.name)?.[1] === run);
+    if (mate) up[c.id] = up[mate.id];
   }
   const root = (id, seen = new Set()) => (up[id] && !seen.has(id) ? root(up[id], seen.add(id)) : id);
   return Object.fromEntries(Object.keys(up).map((id) => [id, root(id)]).filter(([id, r]) => id !== r));
@@ -112,7 +122,7 @@ export default class Tabs extends View {
   closeAsk(t, root, kids, stop) {
     const done = new Set(shared("goat-herdr.leftovers") ?? []);
     const termOf = (k) => panes().find((p) => p.tab === k.id && p.terminal)?.terminal;
-    const list = kids.filter((k) => done.has(termOf(k)));
+    const list = kids.filter((k) => !termOf(k) || done.has(termOf(k)));   // finished, or the tab is empty
     const btn = (id, text, fn, strong) => div().id(id).h(24).px(8).flex().items_center().rounded(6).flex_none().text_size(12)
       .border(1).border_color(strong ? t.blocked : t.border).text_color(strong ? t.blocked : t.foreground)
       .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); fn(cx); }).child(text);
@@ -123,6 +133,7 @@ export default class Tabs extends View {
       .when(list.length > 0, (el) => el.child(btn(`close-yes-${root.id}`, "Fechar", (cx) => {
         const now = new Set(shared("goat-herdr.leftovers") ?? []);
         const addrs = list.map(termOf).filter((a) => now.has(a));
+        for (const k of list) if (!termOf(k)) run("tab.close", { id: k.id });
         this.closing = null; cx.notify();
         cx.spawn(async () => { for (const a of addrs) { try { await hc(["kill", a]); await hc(["rm", a]); } catch { /* already gone */ } } });
       }, true)))
@@ -206,7 +217,7 @@ export default class Tabs extends View {
       const names = kids.map((k) => k.name), labels = shared("orquestracao.roles");
       for (const k of kids) if (open || k.active) {
         const lead = panes().find((p) => p.tab === k.id && p.terminal);
-        slots.push({ c: k, i: shown.indexOf(k), g, short: teamLabel(k.name, names, labels, !!lead && !lead.program?.agent) });
+        slots.push({ c: k, i: shown.indexOf(k), g, short: teamLabel(k.name, names, labels, !lead ? "encerrada" : !lead.program?.agent ? "saiu" : null) });
       }
     });
     if (this.closing && !kidsOf[this.closing]) this.closing = null;

@@ -100,6 +100,50 @@ export function screenLines(text, n = 14) {
   return (text ?? "").split(/\r?\n/).map((l) => l.replace(/\s+$/, "")).filter((l) => l.trim() && !CHROME_LINE.test(l.trim())).slice(-n);
 }
 
+// The question an agent ended its turn with, from its screen: the paragraph right above Claude Code's
+// end-of-turn line ("✻ Cogitated for 2m 52s"), when it asks something; null otherwise.
+export function lastQuestion(text) {
+  const lines = (text ?? "").split(/\r?\n/).map((l) => l.replace(/\s+$/, ""));
+  let i = lines.length - 1;
+  while (i >= 0 && !/^\s*[*·✻✽✢✳∗]\s*[A-Z][a-z]+ed for \d/.test(lines[i])) i--;
+  if (i < 0) return null;
+  for (i--; i >= 0 && !lines[i].trim(); i--);
+  const para = [];
+  for (; i >= 0 && lines[i].trim(); i--) para.unshift(lines[i].trim());
+  const asks = para.join(" ").replace(/^[●⏺]\s*/, "").match(/[^.!?]*\?/g);
+  return asks ? asks.at(-1).trim() : null;
+}
+
+// A CTO that ended its turn with a question waits for the person even though its status is only "done".
+// readQuestions reads the screens of the stopped CTOs (once per turn, keyed by status_ms); proseAsk(t) is
+// { q, since, key } while the question stands; "Responder depois" (dismissAsk) hides it until the next turn.
+const PROSE = {}, DISMISSED = new Set();
+let proseBusy = false;
+export async function readQuestions(list) {
+  if (proseBusy) return false;
+  proseBusy = true;
+  let changed = false;
+  try {
+    for (const a of Object.keys(PROSE)) if (!list.some((t) => t.address === a)) { delete PROSE[a]; changed = true; }
+    for (const t of list) {
+      try {
+        const d = JSON.parse((await hc(["get", "--json", t.address])).stdout || "{}");
+        const key = `${t.address}@${d.status_ms}`;
+        if (PROSE[t.address]?.key === key) continue;
+        const q = lastQuestion((await hc(["read", t.address, "--lines", "60"])).stdout);
+        PROSE[t.address] = { q, since: d.status_ms ?? null, key };
+        changed = true;
+      } catch { /* gone between listing and reading */ }
+    }
+  } finally { proseBusy = false; }
+  return changed;
+}
+export const proseAsk = (t) => {
+  const a = t && t.state === "live" && (t.status === "done" || t.status === "idle") ? PROSE[t.address] : null;
+  return a?.q && !DISMISSED.has(a.key) ? a : null;
+};
+export const dismissAsk = (t) => { const a = PROSE[t?.address]; if (a) DISMISSED.add(a.key); };
+
 // herdr-runs "refazendo": who redoes work after a failed review, in one line.
 // "Refazendo: Back, porque QA reprovou e Segurança bloqueou". busy(role) says who is at work now;
 // with nobody at work it lists every role the correction went to.

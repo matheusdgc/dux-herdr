@@ -20,7 +20,7 @@ os.environ.setdefault('GCM_INTERACTIVE', 'never')
 from pathlib import Path
 
 MARCA_GERADO = 'herdr-models: gerado'
-MODS = ('orquestracao', 'orquestracao-canvas', 'goat-abas', 'goat-chrome')
+MODS = ('orquestracao', 'orquestracao-canvas', 'goat-abas', 'goat-chrome', 'goat-agentes')
 CHAIN = re.compile(r'(?m)^chain:[ \t]*(.*?)[ \t]*(?=\r?$)')
 TRAVA_VELHA = 1800   # segundos: uma trava mais velha é de uma aba fechada no meio
 

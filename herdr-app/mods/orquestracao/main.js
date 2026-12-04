@@ -11,7 +11,7 @@ import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
 import { exec, hc, home, spaces, panes, terminals, run, theme, window, readTextFile, checking, props, openOverlay, closeOverlay, pickFolder, layout, shared, setShared, nextCommand } from "herdr";
 import { modelOf, modelTag } from "./model.js";
 import { prefs, setPref, resetPrefs, stateColors, splitArgs, splitCanvas, openCanvas, orderRuns, toggleRole } from "./prefs.js";
-import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName, isCto, roleTarget, failWord, fixRequest, readStatus, forHow, nowDoing } from "./team.js";
+import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName, isCto, roleTarget, failWord, fixRequest, readStatus, forHow, nowDoing, readQuestions, proseAsk, dismissAsk } from "./team.js";
 
 const c_blocked = (t, p) => stateColors(t, p).blocked;
 const ASKED = new Set();   // runs whose failed review was already sent to the CTO (askFix)
@@ -46,7 +46,7 @@ async function pollStuck() {
 const isBlocked = (t) => t.status === "blocked" || t.status === "error" || STUCK.has(t.address);
 
 function waitingAgents(all) {
-  return all.filter((t) => t.state === "live" && isBlocked(t) && (isCto(t) || !!roleName(t.name)));
+  return all.filter((t) => t.state === "live" && ((isBlocked(t) && (isCto(t) || !!roleName(t.name))) || (isCto(t) && !!proseAsk(t))));
 }
 const waiting = (all) => waitingAgents(all).length;
 
@@ -259,6 +259,12 @@ export default class Orquestracao extends View {
     this.readAsks(cx);
     cx.timer.every(3000, (cx) => { if (window()?.visible !== false && !this.doc) this.pollStatus(cx); });
     this.pollStatus(cx);
+    // The stopped CTOs' screens, for a question at the end of their turn (proseAsk).
+    const questions = (cx) => cx.spawn(async (cx) => {
+      if (await readQuestions(terminals().filter((x) => x.state === "live" && isCto(x) && (x.status === "done" || x.status === "idle")))) cx.notify();
+    });
+    cx.timer.every(5000, (cx) => { if (window()?.visible !== false && !this.doc) questions(cx); });
+    questions(cx);
     cx.spawn(async (cx) => { for (;;) { if ((await nextCommand()) === "focus") { this.handle.focus(); cx.notify(); } } });
     const auto = props()?.autosize;   // e.g. "esperando": one line when nobody waits, one card more per agent
     if (auto) cx.timer.every(2000, () => {
@@ -533,7 +539,11 @@ export default class Orquestracao extends View {
   // "Esperando você": every CTO or role waiting for the person, the longest wait first, with the
   // question and its options. A click goes to the agent; the answer is always given there.
   waitingSection(t, p, all) {
-    const list = waitingAgents(all).map((x) => ({ t: x, ask: this.asks[x.address] ?? {} }))
+    // A CTO that ended its turn with a question shows that question (proseAsk), with "Responder depois".
+    const list = waitingAgents(all).map((x) => {
+      const prose = !isBlocked(x) && proseAsk(x);
+      return { t: x, prose, ask: prose ? { kind: "question", msg: prose.q, since: prose.since } : this.asks[x.address] ?? {} };
+    })
       .sort((a, b) => (a.ask.since ?? Infinity) - (b.ask.since ?? Infinity));
     if (!list.length) return null;
     const c = stateColors(t, p), k = p.text;
@@ -541,7 +551,7 @@ export default class Orquestracao extends View {
       .child(h_flex().px(12).pt(10).pb(2).gap(6).items_center()
         .child(div().text_size(11 * k).text_color(c.blocked).child("Esperando você"))
         .child(div().text_size(11 * k).text_color(t.muted).child(String(list.length))))
-      .children(list.map(({ t: x, ask }) => {
+      .children(list.map(({ t: x, ask, prose }) => {
         const rn = roleName(x.name), role = rn && [null, rn.run, rn.role, rn.agent];
         const who = isCto(x) ? (x.name ?? x.address) : role ? `${knownRoles()[role[2]] ?? role[2]} · ${role[1]}` : (x.name ?? x.address);
         const where = baseName(x.labels?.["herdr.project"] ?? x.cwd);
@@ -549,7 +559,7 @@ export default class Orquestracao extends View {
           : ask.kind === "question" ? "pergunta" : ask.kind === "permission" ? "permissão" : "esperando";
         const { question, options } = STUCK.has(x.address) && !ask.msg
           ? { question: "Parou num aviso antes de começar. Clique para abrir o terminal e responder.", options: null }
-          : splitAsk(ask.msg);
+          : prose ? { question: ask.msg, options: null } : splitAsk(ask.msg);
         const sel = this.navItem(`ask-${x.address}`, () => run("agent.focus", { terminal: x.address }));
         return v_flex().id(`ask-${x.address}`).mx(6).px(10).py(7).gap(3).rounded(8).cursor_pointer()
           .border(1).border_color(c.blocked).bg(sel ? t.selected : t.surface).hover((s) => s.bg(t.hover))
@@ -560,7 +570,12 @@ export default class Orquestracao extends View {
             .child(div().flex_none().text_size(10.5 * k).text_color(t.muted)
               .child([kind, where, ask.since ? ago(ask.since) : null].filter(Boolean).join(" · "))))
           .children(question ? [div().text_size(12 * k).line_height(`${16 * k}px`).text_color(t.muted).child(question)] : [])
-          .children(options ? [div().text_size(11 * k).text_color(t.muted).child(options)] : []);
+          .children(options ? [div().text_size(11 * k).text_color(t.muted).child(options)] : [])
+          .children(prose ? [h_flex().child(div().id(`later-${x.address}`).px(6).py(2).rounded(5).cursor_pointer()
+            .text_size(11 * k).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .tooltip("Sai da lista até o CTO trabalhar de novo")
+            .on_click((_e, cx) => { cx.stop_propagation(); dismissAsk(x); cx.notify(); })
+            .child("Responder depois"))] : []);
       }));
   }
 
@@ -800,9 +815,10 @@ export default class Orquestracao extends View {
 
   // A live CTO's state: its own status, or "working" while a role it started works.
   ctoState(all, cto) {
-    const st = isBlocked(cto) ? "blocked" : cto.status === "working" ? "working" : cto.status === "done" ? "done" : "idle";
+    const asked = !isBlocked(cto) && !!proseAsk(cto);
+    const st = isBlocked(cto) || asked ? "blocked" : cto.status === "working" ? "working" : cto.status === "done" ? "done" : "idle";
     const busy = all.filter((x) => x.state === "live" && x.parent === cto.address && x.status === "working").length;
-    const label = st === "blocked" ? "esperando você" : st === "working" ? "trabalhando" : busy ? `aguardando ${busy} papel(is)` : "parado: veja a resposta";
+    const label = asked ? "fez uma pergunta" : st === "blocked" ? "esperando você" : st === "working" ? "trabalhando" : busy ? `aguardando ${busy} papel(is)` : "parado: veja a resposta";
     return { key: busy && st !== "blocked" ? "working" : st, label, blocked: st === "blocked" };
   }
 

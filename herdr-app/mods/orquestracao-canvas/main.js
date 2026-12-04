@@ -10,14 +10,14 @@ import { v_flex, h_flex, TextView } from "gpui-base";
 import { exec, hc, home, spaces, terminals, panes, focused, run, theme, settings, readTextFile, checking, openOverlay, closeOverlay, props, window as win } from "herdr";
 import { modelOf, modelTag } from "./model.js";
 import { prefs, stateColors, splitArgs, splitCanvas, orderRuns } from "./prefs.js";
-import { screenLines, phases, roleLabel, reworkLine, reviewNote, ctoWorking, ctoKey, PHASE_ORDER, isCto, roleTarget, failWord, fixRequest, readStatus, forHow, nowDoing } from "./team.js";
+import { screenLines, phases, roleLabel, reworkLine, reviewNote, ctoWorking, ctoKey, PHASE_ORDER, isCto, roleTarget, failWord, fixRequest, readStatus, forHow, nowDoing, readQuestions, proseAsk } from "./team.js";
 
 const ASKED = new Set();   // runs whose failed review was already sent to the CTO (askFix)
 
 const CHROME = "mods/workspace-chrome";
 const GAP = 120, ROW_GAP = 90, VGAP = 44, NOTE_W = 260, NOTE_H = 170, DOT = 22, TOOL = 52, HEAD = 46, BAR = TOOL + HEAD;   // BAR: the toolbar plus the run headline
 const ZOOM_MAX = 1.25;   // the fit stays readable: below prefs().zoomMin the canvas scrolls instead
-const STATE = { blocked: "esperando você", working: "trabalhando", done: "entregou", idle: "parado", old: "rodada anterior", none: "sem relatório", gone: "sem CTO aberto", ctoIdle: "parado: veja a resposta" };
+const STATE = { blocked: "esperando você", working: "trabalhando", done: "entregou", idle: "parado", old: "rodada anterior", none: "sem relatório", gone: "sem CTO aberto", ctoIdle: "parado: veja a resposta", asked: "fez uma pergunta" };
 
 function ago(ms) {
   const m = Math.floor((Date.now() - ms) / 60000);
@@ -266,6 +266,8 @@ export default class OrquestracaoCanvas extends View {
     const live = liveOf(terminals(), r);
     const list = [...Object.values(live.roles), live.cto].filter((x) => x && (x.status === "working" || isBlocked(x)));
     cx.spawn(async (cx) => { if (await readStatus(list)) cx.notify(); });
+    const stopped = live.cto && (live.cto.status === "done" || live.cto.status === "idle") ? [live.cto] : [];
+    cx.spawn(async (cx) => { if (await readQuestions(stopped)) cx.notify(); });
   }
 
   readScreens(cx) {
@@ -740,11 +742,11 @@ export default class OrquestracaoCanvas extends View {
     const live = liveOf(all, r);
     const states = {};
     for (const c of geo.cols) if (!c.ghost) for (const k of c.roles) states[k] = roleState(geo.byRole[k], live.roles[k]);
-    const ctoState = live.cto ? (isBlocked(live.cto) ? "blocked" : live.cto.status === "working" ? "working" : "ctoIdle") : "gone";
+    const ctoState = live.cto ? (isBlocked(live.cto) ? "blocked" : proseAsk(live.cto) ? "asked" : live.cto.status === "working" ? "working" : "ctoIdle") : "gone";
     const cards = [];
     const P = geo.pos.cto;
     cards.push(this.card(t, p, size, {
-      id: "cto", key: "cto", run: r, x: P.x, y: P.y, agent: "claude", accent: true, state: ctoState,
+      id: "cto", key: "cto", run: r, x: P.x, y: P.y, agent: "claude", accent: true, state: ctoState === "asked" ? "blocked" : ctoState,
       ...((name) => ({ title: name.replace(/^cto-/i, "") || name, tip: live.cto ? `${name}: ir ao terminal do CTO` : name }))(live.cto?.name ?? r.cto?.name ?? "CTO"),
       model: modelOf("claude", { screen: live.cto && this.screens[live.cto.address], defaults: r.models }),
       note: nowDoing(live.cto),

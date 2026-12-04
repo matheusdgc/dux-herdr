@@ -239,7 +239,7 @@
               "id": "agents",
               "type": "block",
               "content": {
-                "mod": "agents"
+                "mod": "goat-agentes"
               },
               "size": {
                 "weight": 1
