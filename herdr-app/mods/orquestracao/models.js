@@ -19,11 +19,30 @@ export function shortName(model) {
   return s.slice(0, 11);
 }
 
+// The chain of a role (Papéis tab): one model up in the order; the templates not in it yet; a template's short name
+// (the limits block's, else the registered label; "-pro-" adds " Pro").
+export function moveEarlier(chain, i) {
+  if (i <= 0) return [...chain];
+  const c = [...chain];
+  [c[i - 1], c[i]] = [c[i], c[i - 1]];
+  return c;
+}
+
+export function addable(templates, chain) {
+  return templates.filter((x) => !chain.includes(x));
+}
+
+export function tplLabel(tpl, uso, models) {
+  const n = tpl.replace(/(-pro)?-dev$/, "");
+  const base = uso[n]?.rotulo ?? models.find((m) => m.name === n)?.label ?? n;
+  return /-pro-dev$/.test(tpl) ? `${base} Pro` : base;
+}
+
 const tool = (args) => exec("python", [`${home()}/.local/bin/herdr-models`, ...args], { timeout: 30000 });
 const ok = (r) => r.code === 0 || r.exit_code === 0;
 
 export function initModels(v, cx) {
-  v.models = null; v.mMsg = null; v.removing = null; v.adding = false; v.prov = "openrouter"; v.catalog = null;
+  v.models = null; v.chains = null; v.mTab = "modelos"; v.addTo = null; v.mMsg = null; v.removing = null; v.adding = false; v.prov = "openrouter"; v.catalog = null;
   v.mModel = InputState.new({ placeholder: "provedor/modelo, ex.: openrouter/qwen/qwen3-coder" });
   v.mCmd = InputState.new({ placeholder: "ex.: codex --no-daemon" });
   v.mLabel = InputState.new({ placeholder: "Nome na tela (vazio: automático)" });
@@ -37,6 +56,7 @@ function loadModels(v, cx) {
     try {
       const r = await tool(["list", "--json"]);
       v.models = JSON.parse(r.stdout || "[]");
+      v.chains = JSON.parse((await tool(["chain", "--json"])).stdout || "null");
     } catch (e) { v.mMsg = `Não deu para ler os modelos: ${e?.message ?? e}`; }
     cx.notify();
   });
@@ -117,15 +137,51 @@ export function modelsView(v, t) {
     .child(h_flex().gap(6).justify_end()
       .child(btn("m-cancel", "Cancelar", (cx) => { v.adding = false; v.mMsg = null; cx.notify(); }))
       .child(btn("m-add", "Adicionar", (cx) => add(v, cx), true)))];
+  const roles = v.mTab === "papeis";
   return v_flex().id("models").size_full().bg(t.popover ?? t.surface).text_color(t.foreground)
     .child(h_flex().px(14).py(10).gap(8).items_center().border_b(1).border_color(t.border)
       .child(div().flex_1().text_size(14).font_semibold().child("Modelos do time"))
-      .children(v.adding ? [] : [btn("m-new", "+ Adicionar", (cx) => { v.adding = true; v.mMsg = null; loadCatalog(v, cx); cx.notify(); }, true)])
+      .children(v.adding || roles ? [] : [btn("m-new", "+ Adicionar", (cx) => { v.adding = true; v.mMsg = null; loadCatalog(v, cx); cx.notify(); }, true)])
       .child(btn("close", "Fechar", () => closeOverlay(props().overlay))))
+    .child(h_flex().px(14).pt(8).gap(4)
+      .child(btn("tab-modelos", "Modelos", (cx) => { v.mTab = "modelos"; v.mMsg = null; cx.notify(); }, !roles))
+      .child(btn("tab-papeis", "Papéis", (cx) => { v.mTab = "papeis"; v.adding = false; v.mMsg = null; cx.notify(); }, roles)))
     .child(div().px(14).pt(8).text_size(12).text_color(t.muted)
-      .child("Cada modelo vira um agente que os papéis usam na ordem da cadeia. Um modelo sem cota ou sem login é pulado, e o próximo assume."))
+      .child(roles
+        ? "A ordem é a cadeia: o papel começa pelo 1º; sem cota ou sem login, passa ao próximo. Vale para os papéis globais; um projeto com papel próprio (.herdr/roles) segue o dele."
+        : "Cada modelo vira um agente que os papéis usam na ordem da cadeia. Um modelo sem cota ou sem login é pulado, e o próximo assume."))
     .child(div().id("m-list").flex_1().min_h(0).overflow_y_scrollbar().px(4).py(6)
-      .children(form)
-      .children(v.models ? v.models.map(row) : [div().px(10).text_size(12).text_color(t.muted).child("Lendo…")]))
+      .children(roles ? chainsView(v, t, btn) : form)
+      .children(roles ? [] : v.models ? v.models.map(row) : [div().px(10).text_size(12).text_color(t.muted).child("Lendo…")]))
     .children(v.mMsg ? [div().px(14).py(8).border_t(1).border_color(t.border).text_size(12).text_color(t.muted).child(v.mMsg)] : []);
+}
+
+// Papéis: each global role with its chain in order. ← moves a model up, × takes it out (the last one stays),
+// "+ modelo" lists the others. Every click saves at once (herdr-models chain).
+function chainsView(v, t, btn) {
+  if (!v.chains) return [div().px(10).text_size(12).text_color(t.muted).child("Lendo…")];
+  const uso = shared("goat-herdr.uso") ?? {}, models = v.models ?? [];
+  const save = (cx, role, chain, label) => { v.addTo = null; act(v, cx, ["chain", role, ...chain], `${label}: ${chain.map((x) => tplLabel(x, uso, models)).join(" → ")}`); };
+  const mini = (id, label, tip, onClick) => div().id(id).px(4).rounded(4).cursor_pointer().text_size(11.5).text_color(t.muted)
+    .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).accessibility_label(tip)
+    .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(label);
+  return v.chains.roles.map((r) => {
+    const open = v.addTo === r.role, rest = addable(v.chains.templates, r.chain);
+    return v_flex().id(`c-${r.role}`).px(10).py(7).gap(6).rounded(7).hover((s) => s.bg(t.hover))
+      .child(h_flex().gap(8).items_start()
+        .child(div().w(72).flex_none().pt(3).text_size(13).truncate().child(r.label))
+        .child(h_flex().flex_1().min_w(0).flex_wrap().gap(4).items_center()
+          .children(r.chain.map((x, i) => {
+            const name = tplLabel(x, uso, models), why = uso[x.replace(/(-pro)?-dev$/, "")]?.why;
+            return h_flex().id(`c-${r.role}-${x}`).pl(7).pr(3).py(2).gap(3).rounded(6).items_center().border(1).border_color(t.border)
+              .bg(t.surface).text_size(12).tooltip(why ? `${name}: ${why}` : name)
+              .child(div().text_color(t.muted).child(`${i + 1}.`))
+              .child(div().text_color(why ? t.blocked : t.foreground).child(name))
+              .children(i > 0 ? [mini(`up-${r.role}-${x}`, "←", `Passar ${name} para antes`, (cx) => save(cx, r.role, moveEarlier(r.chain, i), r.label))] : [])
+              .children(r.chain.length > 1 ? [mini(`rm-${r.role}-${x}`, "×", `Tirar ${name} da cadeia de ${r.label}`, (cx) => save(cx, r.role, r.chain.filter((_y, j) => j !== i), r.label))] : []);
+          }))
+          .children(rest.length ? [mini(`add-${r.role}`, open ? "fechar" : "+ modelo", `Pôr outro modelo no fim da cadeia de ${r.label}`, (cx) => { v.addTo = open ? null : r.role; cx.notify(); })] : [])))
+      .children(open ? [h_flex().pl(80).flex_wrap().gap(4)
+        .children(rest.map((x) => btn(`pick-${r.role}-${x}`, tplLabel(x, uso, models), (cx) => save(cx, r.role, [...r.chain, x], r.label))))] : []);
+  });
 }

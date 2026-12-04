@@ -16,6 +16,8 @@ Uso:
   herdr-models add <nome> --comando "<linha de comando>" [--label ...] [--descricao ...]
   herdr-models remove <nome>
   herdr-models sync                 regrava os templates a partir do models.json
+  herdr-models chain [--json]       a cadeia de modelos de cada papel global (roles/*.md)
+  herdr-models chain <papel> <template>...   grava a cadeia do papel, na ordem (ex.: chain back qwen-dev claude-dev)
   herdr-models label <template>     o nome do modelo para a tela (usado pelo herdr-delegate)
   herdr-models --self-test
 <nome>: 2 a 11 letras minúsculas ou números, começando por letra (vai no nome do terminal).
@@ -127,6 +129,42 @@ def listing(models):
                    'builtin': False, 'roles': uso.get(n, [])} for n, m in models.items()]
 
 
+def templates():
+    """Os templates de agente que uma cadeia pode usar (o do CTO fica de fora)."""
+    return sorted(f.stem for f in (CORE / 'templates').glob('*-dev.md'))
+
+
+def chains():
+    """A cadeia de cada papel global (roles/<papel>.md com frontmatter), em ordem de nome."""
+    out = []
+    for f in sorted((CORE / 'roles').glob('*.md')):
+        txt = f.read_text(encoding='utf-8', errors='replace')
+        if not txt.startswith('---'):
+            continue
+        head = txt.split('\n---', 1)[0]
+        meta = dict(re.findall(r'^(label|chain):\s*(.*?)\s*$', head, re.M))
+        out.append({'role': f.stem, 'label': meta.get('label') or f.stem.capitalize(), 'chain': meta.get('chain', '').split()})
+    return out
+
+
+def set_chain(role, chain):
+    """Grava a cadeia de um papel global: só templates que existem, sem repetir, ao menos um."""
+    f = CORE / 'roles' / f'{role}.md'
+    if not re.fullmatch(r'[a-z0-9-]+', role) or not f.exists():
+        sys.exit(f'papel não encontrado: {role}')
+    chain = list(dict.fromkeys(chain))
+    ok = set(templates())
+    bad = [t for t in chain if t not in ok]
+    if bad or not chain:
+        sys.exit(f'modelo inexistente: {" ".join(bad)}' if bad else 'a cadeia precisa de ao menos um modelo')
+    txt = f.read_text(encoding='utf-8')
+    head, sep, body = txt.partition('\n---')
+    line = f'chain: {" ".join(chain)}'
+    head = re.sub(r'^chain:.*$', line, head, flags=re.M) if re.search(r'^chain:', head, re.M) else f'{head}\n{line}'
+    f.write_text(head + sep + body, encoding='utf-8', newline='\n')
+    print(f'{role}: {" ".join(chain)}')
+
+
 def show(models):
     print(f'{"template":<16}{"modelo":<34}{"na tela"}')
     for name, title in BUILTIN.items():
@@ -170,6 +208,23 @@ def self_test():
         assert got['gpt55'] == {'name': 'gpt55', 'template': 'gpt55-dev', 'label': 'GPT-5.5', 'model': 'openai/gpt-5.5',
                                 'comando': None, 'builtin': False, 'roles': ['Back']}, got['gpt55']
         assert got['codex']['comando'] == 'codex --no-daemon -m gpt-5.5' and got['codex']['roles'] == []
+        # chain (o seletor de modelos de cada papel no painel): lista e grava a cadeia, só com templates que existem.
+        (CORE / 'roles/workflows.md').write_text('# Workflows\nsem frontmatter', encoding='utf-8')
+        (CORE / 'roles/po.md').write_text('---\nname: po\nlabel: PO\n---\ncorpo do papel\n', encoding='utf-8')
+        assert chains() == [{'role': 'back', 'label': 'Back', 'chain': ['gpt55-dev', 'claude-dev']},
+                            {'role': 'po', 'label': 'PO', 'chain': []},
+                            {'role': 'qa', 'label': 'Qa', 'chain': ['claude-dev']}], chains()
+        set_chain('po', ['codex-dev', 'claude-dev', 'codex-dev'])   # repetido sai; papel sem chain: ganha a linha
+        txt = (CORE / 'roles/po.md').read_text(encoding='utf-8')
+        assert txt == '---\nname: po\nlabel: PO\nchain: codex-dev claude-dev\n---\ncorpo do papel\n', txt
+        set_chain('back', ['claude-dev'])
+        assert 'chain: claude-dev\n---\nx' in (CORE / 'roles/back.md').read_text(encoding='utf-8')
+        for bad in (('back', []), ('back', ['naoexiste-dev']), ('naoexiste', ['claude-dev']), ('back', ['cto'])):
+            try:
+                set_chain(*bad); raise AssertionError(f'aceitou {bad}')
+            except SystemExit:
+                pass
+        assert templates() == ['claude-dev', 'codex-dev', 'gpt55-dev'], templates()
     print('self-test ok')
 
 
@@ -188,6 +243,11 @@ if __name__ == '__main__':
         if a[1] not in models:
             sys.exit(f'não cadastrado: {a[1]}')
         del models[a[1]]; save(models); sync(models); print(f'{a[1]}-dev removido')
+    elif cmd == 'chain' and len(a) <= 2:
+        print(json.dumps({'roles': chains(), 'templates': templates()}, ensure_ascii=False)) if '--json' in a \
+            else [print(f'{c["role"]:<10}{" ".join(c["chain"]) or "(sem cadeia)"}') for c in chains()]
+    elif cmd == 'chain':
+        set_chain(a[1], a[2:])
     elif cmd == 'sync':
         sync(models); print(f'{len(models)} modelo(s) com template')
     elif cmd == 'label' and len(a) == 2:
