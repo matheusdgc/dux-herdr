@@ -17,17 +17,8 @@ O CTO escolhe um destes, ou monta outro com os papéis do projeto. Cada projeto 
 - Implementadores em paralelo nunca dividem arquivo. Se dois papéis precisam do mesmo arquivo, rodam em sequência.
 - Ninguém faz commit, push, deploy ou migração em banco real sem a pessoa pedir.
 
-## Modelos por papel (primeiro da cadeia; os outros assumem se ele ficar sem limite)
+## Modelos por papel
 
-| Papel | Cadeia |
-|---|---|
-| CTO | Claude (Opus 5.5, esforço alto) |
-| PO | DeepSeek → Claude |
-| UI/UX | Antigravity → Claude |
-| Front | Qwen3 Coder (OpenRouter) → Antigravity → DeepSeek → Claude |
-| Back | Qwen3 Coder (OpenRouter) → DeepSeek → Claude |
-| QA | Claude → DeepSeek |
-| Security | Claude → DeepSeek |
-| DevOps | DeepSeek → Claude |
+Cada papel tem uma cadeia de modelos: o primeiro faz a tarefa, e os outros assumem, na ordem, se ele ficar sem limite. A cadeia fica no `chain:` de cada arquivo de papel, e o modelo e o esforço escolhidos para o papel ficam no `models:`. Os dois mudam pelo painel (Modelos do time → Papéis), então veja a cadeia atual com `herdr-role --list "<pasta do projeto>"` em vez de supor. O CTO roda no Claude.
 
-A cadeia fica no `chain:` de cada arquivo de papel. Para uma tarefa só, troque com `CHAIN="claude-dev" herdr-role ...`. Um modelo sem login do provedor no OpenCode, ou que esta máquina não cadastrou (`herdr-models list`), é pulado na hora, e o próximo da cadeia assume.
+Para uma tarefa só, troque a cadeia com `CHAIN="claude-dev" herdr-role ...`. Um modelo sem login do provedor no OpenCode, ou que esta máquina não cadastrou (`herdr-models list`), é pulado na hora, e o próximo da cadeia assume.

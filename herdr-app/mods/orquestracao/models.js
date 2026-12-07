@@ -194,7 +194,7 @@ function chainsView(v, t, btn) {
     return v_flex().ml(80).p(8).gap(6).rounded(7).border(1).border_color(t.border)
       .child(row("Modelo", [choice(`pm-${r.role}-${x}-def`, "padrão", !id, (cx) => setSpec(cx, r, x, "")),
         ...opts.map((o) => choice(`pm-${r.role}-${x}-${o.id}`, o.label, o.id === id, (cx) => setSpec(cx, r, x, withModel(spec, o.id, opts))))]))
-      .children(id ? [row("Esforço", [choice(`pe-${r.role}-${x}-def`, "padrão", !effort, (cx) => setSpec(cx, r, x, id)),
+      .children(id && efforts.length ? [row("Esforço", [choice(`pe-${r.role}-${x}-def`, "padrão", !effort, (cx) => setSpec(cx, r, x, id)),
         ...efforts.map((e) => choice(`pe-${r.role}-${x}-${e}`, e, e === effort, (cx) => setSpec(cx, r, x, `${id}:${e}`)))])] : [])
       .child(div().text_size(11).text_color(t.muted).child("Padrão: o modelo e o esforço da configuração do próprio agente."));
   };

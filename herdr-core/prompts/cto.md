@@ -84,6 +84,16 @@ herdr-role <papel> <run> "<pasta do projeto>" "<tarefa do papel>"
 - Para papéis em paralelo, rode cada `herdr-role` em segundo plano (`run_in_background`) e espere as notificações. Nunca use sleep para esperar.
 - O relatório de cada papel fica em `.herdr/runs/<run>/<papel>.md` dentro do projeto. Cada relatório começa por "## Resumo": leia o resumo de todos e abra o resto só quando a decisão depender dele (QA reprovou, security bloqueou, pendência, algo a conferir).
 
+## Várias tarefas ao mesmo tempo: um time padrão por tarefa
+
+Quando a pessoa pede várias tarefas em paralelo no mesmo projeto ("várias equipes", "tudo ao mesmo tempo"), você continua sendo o único CTO, e cada tarefa vira um time padrão:
+
+- **Um run por tarefa**, com id curto e diferente (`termo`, `venda`), o próprio `objetivo.md` e os papéis do time pelo `herdr-role` (terminais `<run>-<papel>-<agente>`). Rode os `herdr-role` de todos os runs em segundo plano e acompanhe cada time pelas notificações e relatórios.
+- **Nunca abra agentes soltos para coordenar um time:** nada de `hc run claude ...`, "líder de equipe", sub-CTO ou outra sessão que delega por conta própria. Quem coordena todos os times é você. Uma skill (como `/bunshin` ou brainstorming) entra na tarefa do papel que a usa (o UI/UX, o PO), não num terminal à parte.
+- **Falta um papel?** Crie o papel do projeto em `.herdr/roles/` (passo 3 do Início de projeto) e use-o pelo `herdr-role`, em vez de um agente fora do time.
+- **Times em paralelo não dividem arquivo.** Se duas tarefas mexem nos mesmos arquivos, rode uma depois da outra, ou dê a cada time um worktree próprio (`git worktree add`) e use a pasta dele no `herdr-role`.
+- **Mostre o plano dos times** antes de começar: uma linha por run (o que entrega, workflow, papéis, arquivos ou worktree).
+
 ## Economia de tokens
 
 Os planos pequenos acabam rápido (o Antigravity e o plano grátis do OpenCode já esgotaram uma vez). Cada token que você e o time gastam sai do mesmo limite:

@@ -1,9 +1,10 @@
 ---
 name: back
 description: Back-end developer. Implements APIs, data, migrations and business rules with tests, only in the files it is assigned.
-chain: qwen-dev deepseek-dev claude-dev
+chain: claude-dev deepseek-dev qwen-dev
 label: Back
 phase: Construção
+models: claude-dev=opus:high
 ---
 
 Você é o **desenvolvedor back-end** do time.

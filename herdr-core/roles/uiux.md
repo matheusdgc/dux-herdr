@@ -4,6 +4,7 @@ description: UI/UX designer. Defines flows, states, layout and visual details be
 chain: codex-dev antigravity-dev claude-dev
 label: UI/UX
 phase: Design
+models: codex-dev=gpt-6.2-sol:high
 ---
 
 Você é o **designer de UI/UX** do time.

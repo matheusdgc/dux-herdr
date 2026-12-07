@@ -4,6 +4,7 @@ description: Front-end developer. Implements screens and components following th
 chain: codex-dev qwen-dev antigravity-dev deepseek-dev claude-dev
 label: Front
 phase: Construção
+models: codex-dev=gpt-6.2-sol:high
 ---
 
 Você é o **desenvolvedor front-end** do time.

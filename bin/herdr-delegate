@@ -139,6 +139,13 @@ for tpl in "${chain[@]}"; do
   tfile="$TPL_DIR/$tpl.md"
   # A chain can name a model this machine never registered (herdr-models): skip it.
   if [ ! -f "$tfile" ]; then echo "[herdr-delegate] $t: template $tpl não existe nesta máquina; passando para o próximo" >&2; continue; fi
+  # The role's own model and effort for this agent (MODELS="codex-dev=gpt-6.2-sol:high ..." from herdr-role):
+  # a copy of the template with them (herdr-models variant), under the same terminal name. read -a: no globbing of "[1m]".
+  run_tpl=$tpl
+  read -ra kvs <<< "$MODELS"
+  for kv in "${kvs[@]}"; do
+    [ "${kv%%=*}" = "$tpl" ] && v=$(python "$(dirname "$0")/herdr-models" variant "$tpl" "${kv#*=}" 2>/dev/null | tr -d '\r') && [ -n "$v" ] && run_tpl=$v
+  done
   if grep -q '^command:.*opencode' "$tfile" 2>/dev/null; then
     # OpenCode drops a multi-line first message pasted while it boots (2.4.x): start it,
     # wait until it is ready, then send the template's instructions with the task.
@@ -184,8 +191,8 @@ $prompt" 2>&1)
   elif grep -q '^command: *agy' "$tfile" 2>/dev/null; then
     # agy gets the task as an argument (-i), not typed: a typed task is lost behind its
     # folder-trust dialog, and a stray key there can recall and send an old prompt from its history.
-    cmd=$(sed -n '2,/^---$/s/^command: *//p' "$tfile")
-    tbody=$(awk 'n>=2{print} /^---$/{n++}' "$tfile")
+    cmd=$(sed -n '2,/^---$/s/^command: *//p' "$TPL_DIR/$run_tpl.md")
+    tbody=$(awk 'n>=2{print} /^---$/{n++}' "$TPL_DIR/$run_tpl.md")
     out=$(hc run --bg --json --no-notify "${place[@]}" --name "$t" --cwd "$cwd" sh -c "$cmd -i \"\$1\"" agy "$tbody
 
 $prompt" 2>&1)
@@ -193,12 +200,6 @@ $prompt" 2>&1)
     # agy reads as idle while it boots, so the wait below would return at once: wait for it to start.
     for i in $(seq 45); do hc get --json "$t" 2>/dev/null | grep -q '"status":"working"' && break; sleep 2; done
   else
-    # The role's own model and effort for this agent (MODELS="codex-dev=gpt-6.2-sol:high ..." from herdr-role):
-    # a copy of the template with them (herdr-models variant), under the same terminal name.
-    run_tpl=$tpl
-    for kv in $MODELS; do
-      [ "${kv%%=*}" = "$tpl" ] && v=$(python "$(dirname "$0")/herdr-models" variant "$tpl" "${kv#*=}" 2>/dev/null | tr -d '\r') && [ -n "$v" ] && run_tpl=$v
-    done
     out=$(hc run --bg --json --no-notify "${place[@]}" --name "$t" --cwd "$cwd" "$run_tpl" "$prompt" 2>&1)
   fi
   if [ "${wrongmodel:-0}" = 1 ]; then wrongmodel=0; continue; fi   # opened with another model: next agent

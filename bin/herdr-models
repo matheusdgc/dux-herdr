@@ -169,7 +169,10 @@ def set_chain(role, chain):
 
 
 CODEX_CACHE = Path.home() / '.codex/models_cache.json'   # the models Codex lists, with their efforts
-CLAUDE = [('opus', 'Opus'), ('sonnet', 'Sonnet'), ('haiku', 'Haiku'), ('fable', 'Fable')]
+# Claude by full id, so the version shows (the alias "opus" is whatever is newest). shortcut: a fixed list, update when a family ships.
+CLAUDE = [('claude-opus-5-5[1m]', 'Opus 5.5 (1M)'), ('claude-opus-5-5', 'Opus 5.5'), ('claude-sonnet-5-5', 'Sonnet 5.5'),
+          ('claude-haiku-5-5', 'Haiku 5.5'), ('claude-fable-5-2', 'Fable 5.2')]
+AGY_CACHE = CORE / 'agy-models.txt'   # `agy models`, read again after a day (it asks the server)
 CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 
 
@@ -186,7 +189,7 @@ def command(tpl):
 def kind(tpl):
     """'claude' ou 'codex' quando o template abre um deles (os que aceitam modelo e esforço por papel)."""
     first = command(tpl).split()[:1]
-    return first[0] if first and first[0] in ('claude', 'codex') else None
+    return {'claude': 'claude', 'codex': 'codex', 'agy': 'antigravity'}.get(first[0]) if first else None
 
 
 def options():
@@ -199,7 +202,30 @@ def options():
               'efforts': [e['effort'] for e in m.get('supported_reasoning_levels', [])]}
              for m in cache if m.get('visibility') == 'list']
     claude = [{'id': i, 'label': lb, 'efforts': CLAUDE_EFFORTS} for i, lb in CLAUDE]
-    return {t: (claude if kind(t) == 'claude' else codex) for t in templates() if kind(t)}
+    by = {'claude': claude, 'codex': codex, 'antigravity': agy_models() if any(kind(t) == 'antigravity' for t in templates()) else []}
+    return {t: by[kind(t)] for t in templates() if kind(t)}
+
+
+def agy_models():
+    """Os modelos do Antigravity (`agy models`: "id<tab>Nome"), cada um já com o esforço no nome."""
+    import time
+    try:
+        fresh = time.time() - AGY_CACHE.stat().st_mtime < 86400
+    except OSError:
+        fresh = False
+    if not fresh:
+        import shutil, subprocess
+        try:
+            out = subprocess.run([shutil.which('agy') or 'agy', 'models'], capture_output=True, text=True, encoding='utf-8', timeout=60).stdout
+            if chr(9) in out:   # a tab: at least one "id<tab>Nome" line, not an error
+                AGY_CACHE.write_text(out, encoding='utf-8')
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        lines = AGY_CACHE.read_text(encoding='utf-8').splitlines()
+    except OSError:
+        return []
+    return [{'id': i.strip(), 'label': n.strip(), 'efforts': []} for i, _, n in (l.partition(chr(9)) for l in lines) if n.strip()]
 
 
 def set_model(role, tpl, spec):
@@ -227,7 +253,9 @@ def set_model(role, tpl, spec):
 
 def flags(tpl, spec):
     """Os argumentos de linha de comando que aplicam modelo:esforço ao agente do template."""
+    import shlex
     model, _, effort = spec.partition(':')
+    model = shlex.quote(model)   # claude-opus-5-5[1m]: the brackets are a glob to sh
     if kind(tpl) == 'codex':
         return ' '.join([f'-m {model}'] + ([f'-c model_reasoning_effort={effort}'] if effort else []))
     return ' '.join([f'--model {model}'] + ([f'--effort {effort}'] if effort else []))
@@ -316,10 +344,10 @@ def self_test():
             {'slug': 'gpt-reserve', 'display_name': 'GPT-Reserve', 'visibility': 'hide', 'supported_reasoning_levels': []}]}), encoding='utf-8')
         opts = options()
         assert opts['codex-dev'] == [{'id': 'gpt-6.2-sol', 'label': 'GPT-6.2-Sol', 'efforts': ['low', 'high']}], opts
-        assert [m['id'] for m in opts['claude-dev']] == ['opus', 'sonnet', 'haiku', 'fable'] and 'gpt55-dev' not in opts
+        assert [m['label'] for m in opts['claude-dev']] == ['Opus 5.5 (1M)', 'Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5', 'Fable 5.2'] and 'gpt55-dev' not in opts
         set_model('po', 'codex-dev', 'gpt-6.2-sol:high')
-        set_model('po', 'claude-dev', 'opus')
-        assert chains()[1]['models'] == {'codex-dev': 'gpt-6.2-sol:high', 'claude-dev': 'opus'}, chains()[1]
+        set_model('po', 'claude-dev', 'claude-opus-5-5[1m]:max')
+        assert chains()[1]['models'] == {'codex-dev': 'gpt-6.2-sol:high', 'claude-dev': 'claude-opus-5-5[1m]:max'}, chains()[1]
         set_model('po', 'claude-dev', 'padrão')
         txt = (CORE / 'roles/po.md').read_text(encoding='utf-8')
         assert txt == '---\nname: po\nlabel: PO\nchain: codex-dev claude-dev\nmodels: codex-dev=gpt-6.2-sol:high\n---\ncorpo do papel\n', txt
@@ -331,12 +359,22 @@ def self_test():
             except SystemExit:
                 pass
         assert flags('codex-dev', 'gpt-6.2-sol:high') == '-m gpt-6.2-sol -c model_reasoning_effort=high'
-        assert flags('claude-dev', 'opus:max') == '--model opus --effort max' and flags('claude-dev', 'sonnet') == '--model sonnet'
+        assert flags('claude-dev', 'claude-opus-5-5[1m]:max') == "--model 'claude-opus-5-5[1m]' --effort max" and flags('claude-dev', 'sonnet') == '--model sonnet'
         v = variant('codex-dev', 'gpt-6.2-sol:high')
         assert v == 'var-codex-gpt-6-2-sol-high', v
         txt = (CORE / f'templates/{v}.md').read_text(encoding='utf-8')
         assert f'name: {v}\n' in txt and 'command: codex --no-daemon -m gpt-6.2-sol -c model_reasoning_effort=high\n' in txt, txt
         assert 'herdr-models: gerado' in txt and templates() == ['claude-dev', 'codex-dev', 'gpt55-dev']
+        # Antigravity: os modelos do `agy models` (cada um já com o esforço no nome), guardados por um dia.
+        global AGY_CACHE
+        AGY_CACHE = CORE / 'agy-models.txt'
+        AGY_CACHE.write_text('Fetching available models...\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n', encoding='utf-8')
+        (CORE / 'templates/antigravity-dev.md').write_text('---\nname: antigravity-dev\ncommand: agy --mode accept-edits\n---\nx', encoding='utf-8')
+        assert options()['antigravity-dev'] == [{'id': 'gemini-4-hydrogen-high', 'label': 'Gemini 4 Hydrogen (High)', 'efforts': []},
+                                                {'id': 'gemini-4-hydrogen-low', 'label': 'Gemini 4 Hydrogen (Low)', 'efforts': []}], options()
+        assert flags('antigravity-dev', 'gemini-4-hydrogen-low') == '--model gemini-4-hydrogen-low'
+        v = variant('antigravity-dev', 'gemini-4-hydrogen-low')
+        assert 'command: agy --mode accept-edits --model gemini-4-hydrogen-low\n' in (CORE / f'templates/{v}.md').read_text(encoding='utf-8')
     print('self-test ok')
 
 
