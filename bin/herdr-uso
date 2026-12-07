@@ -18,9 +18,15 @@ Cota e reserva (usado pelo herdr-delegate antes de abrir cada agente da cadeia):
 
 Uso:
   herdr-uso                       JSON para o painel
-  herdr-uso --pode <template>     ok (saída 0), reserva (3) ou esgotado (4), com o motivo
+  herdr-uso --pode <template>     ok (saída 0), reserva (3), esgotado (4) ou pausa (5), com o motivo
   herdr-uso reserva <nome> <0-100>  muda a reserva de um modelo (100 = só pula quando esgota)
   herdr-uso plano <nome> "<texto>"  o plano que aparece (ex.: claude "Max 5x"); texto vazio apaga
+  herdr-uso pausa <nome> on|off           liga ou desliga a pausa do modelo (padrão: ligada)
+  herdr-uso pausa <nome> 5h|semana <1-99> a porcentagem do limite que pausa (padrão: 80)
+  herdr-uso pedir <terminal> <template> "<motivo>" <próximo>   (herdr-delegate) pergunta à pessoa
+  herdr-uso pendentes | escolha <terminal> | escolher <terminal> continuar|proximo | fim <terminal>
+  herdr-uso pausas                        a pausa de cada modelo com limite de 5 horas ou semanal (JSON)
+  herdr-uso continuar <nome>              usa o modelo mesmo em pausa, até a janela zerar
   herdr-uso --self-test
 """
 import glob, json, os, re, shutil, subprocess, sys, time, urllib.request
@@ -44,7 +50,7 @@ def jload(path, default):
 
 
 def jsave(path, data):
-    CORE.mkdir(parents=True, exist_ok=True)
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(str(path) + '.tmp')
     tmp.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
     os.replace(tmp, path)
@@ -428,8 +434,56 @@ def limits_of(nome, cache):
     return None
 
 
+# ---- Pausa: perto do limite (5 horas, semana), o herdr-delegate pergunta antes de abrir o agente
+
+PAUSA = {'on': True, '5 horas': 80, 'semana': 80}
+JANELA = {'5h': '5 horas', 'semana': 'semana'}
+PENDENTES = 'pausas'   # CORE/pausas/<terminal>.json: as perguntas que esperam a pessoa
+
+
+def pause_cfg(nome):
+    cfg = jload(CORE / 'pausas.json', {}).get(nome) or {}
+    return {k: cfg.get(k, v) for k, v in PAUSA.items()}
+
+
+def paused_by(nome, lim):
+    """A janela que chegou na porcentagem de pausa do modelo (a mais usada), ou None."""
+    cfg = pause_cfg(nome)
+    if not cfg['on']:
+        return None
+    hit = [w for w in (lim or {}).get('janelas') or [] if w['nome'] in cfg and cfg[w['nome']] <= w['usado'] < 100]
+    return max(hit, key=lambda w: w['usado'], default=None)
+
+
+def pause_all():
+    """A pausa de cada modelo com limite de 5 horas ou semanal: Claude, Antigravity e os do Codex."""
+    codex = [n for n, m in jload(CORE / 'models.json', {}).get('models', {}).items() if (m.get('comando') or '').split()[:1] == ['codex']]
+    return {n: pause_cfg(n) for n in ['claude', 'antigravity', 'codex', *codex]}
+
+
+def pending():
+    out = []
+    for f in sorted((CORE / PENDENTES).glob('*.json')):
+        d = jload(f, None)
+        if d:
+            out.append(d)
+    return out
+
+
+def choice(terminal):
+    return (jload(CORE / PENDENTES / f'{terminal}.json', {}) or {}).get('escolha')
+
+
+def keep_using(nome):
+    """Continuar com o modelo: vale até a janela que pausou zerar (sem a hora da volta, 5 horas)."""
+    w = paused_by(nome, limits_of(nome, jload(CACHE, {})))
+    cont = jload(CORE / 'pausa-continuar.json', {})
+    cont[nome] = (w or {}).get('volta') or int(time.time()) + 5 * 3600
+    jsave(CORE / 'pausa-continuar.json', cont)
+
+
 def can_use(tpl):
-    """(código, motivo): 0 ok, 3 passou da reserva, 4 esgotado."""
+    """(código, motivo): 0 ok, 3 passou da reserva, 4 esgotado, 5 pausa (perguntar à pessoa)."""
     nome = tpl[:-4] if tpl.endswith('-dev') else tpl
     cache = jload(CACHE, {})
     lim = limits_of(nome, cache)
@@ -445,6 +499,12 @@ def can_use(tpl):
     nome_janela = worst.get('titulo') or f"limite de {worst['nome']}"
     if worst['usado'] >= 100:
         return 4, f'esgotado ({nome_janela}{quando})'
+    pw = paused_by(nome, lim)
+    if pw:
+        if jload(CORE / 'pausa-continuar.json', {}).get(nome, 0) > time.time():
+            return 0, f"ok ({pw['usado']}% do limite de {pw['nome']}, continuar escolhido)"
+        volta = f", zera {datetime.fromtimestamp(pw['volta']).strftime('%d/%m %H:%M')}" if pw.get('volta') else ''
+        return 5, f"{pw['usado']}% do limite de {pw['nome']} (pausa em {pause_cfg(nome)[pw['nome']]}%){volta}"
     if worst['usado'] >= reserva:
         return 3, f"{worst['usado']}% do {nome_janela}, acima da reserva de {reserva}%{quando}"
     return 0, f"ok ({worst['usado']}% do {nome_janela})"
@@ -468,7 +528,7 @@ def entries():
             'nome': nome, 'rotulo': rotulo, 'agente': agente, 'plano': plans.get(nome) or plano,
             'unidade': unidade, 'hoje': porDia.get(today, 0), 'semana': sum(porDia.get(k, 0) for k in week),
             'dias': [porDia.get(k, 0) for k in reversed(week)] if serie else None, 'custo': custo, 'saldo': saldo,
-            'estado': state_of(f'{nome}-dev', events), 'limites': limites, 'time': nome in team,
+            'estado': state_of(f'{nome}-dev', events), 'limites': limites, 'time': nome in team, 'pausa': pause_cfg(nome),
         })
 
     if shutil.which('claude'):
@@ -590,6 +650,7 @@ def self_test():
         lim_file.write_text(json.dumps({'em': t, 'five_hour': {'usado': 42, 'volta': t + 99}}), encoding='utf-8')
         if can_use('claude-dev')[0] != 0:
             print('claude 42% devia passar'); ok = False
+        (CORE / 'pausas.json').write_text(json.dumps({'claude': {'on': False}}), encoding='utf-8')
         lim_file.write_text(json.dumps({'em': t, 'five_hour': {'usado': 85, 'volta': t + 99}}), encoding='utf-8')
         if can_use('claude-dev')[0] != 3:
             print('claude 85% devia ir para a reserva', can_use('claude-dev')); ok = False
@@ -600,6 +661,43 @@ def self_test():
             print('antigravity 100% devia ser pulado', can_use('antigravity-dev')); ok = False
         if can_use('qwen-dev')[0] != 0:
             print('modelo sem dados de limite devia passar'); ok = False
+        # Pausa: perto do limite (padrão 80% em 5 horas e na semana), o herdr-delegate pergunta antes de abrir.
+        (CORE / 'reservas.json').unlink()
+        main(['pausa', 'claude', 'on'])
+        lim_file.write_text(json.dumps({'em': t, 'five_hour': {'usado': 85, 'volta': t + 99}, 'seven_day': {'usado': 50, 'volta': t + 999}}), encoding='utf-8')
+        if can_use('claude-dev')[0] != 5:
+            print('claude 85% devia pausar', can_use('claude-dev')); ok = False
+        main(['pausa', 'claude', '5h', '90'])
+        if can_use('claude-dev')[0] != 3:
+            print('pausa de 5 horas em 90%: 85% não pausa, vai para a reserva', can_use('claude-dev')); ok = False
+        main(['pausa', 'claude', 'semana', '40'])
+        if can_use('claude-dev')[0] != 5 or 'semana' not in can_use('claude-dev')[1]:
+            print('semana 50% com pausa em 40% devia pausar', can_use('claude-dev')); ok = False
+        main(['continuar', 'claude'])
+        if can_use('claude-dev')[0] != 0:
+            print('continuar vale até a janela zerar', can_use('claude-dev')); ok = False
+        jsave(CORE / 'pausa-continuar.json', {'claude': t - 1})
+        if can_use('claude-dev')[0] != 5:
+            print('continuar vencido devia pausar de novo'); ok = False
+        main(['pausa', 'claude', 'off'])
+        if can_use('claude-dev')[0] != 3:
+            print('pausa desligada: volta à reserva', can_use('claude-dev')); ok = False
+        if pause_cfg('claude') != {'on': False, '5 horas': 90, 'semana': 40} or pause_cfg('qwen') != {'on': True, '5 horas': 80, 'semana': 80}:
+            print('chave e porcentagens da pausa', pause_cfg('claude'), pause_cfg('qwen')); ok = False
+        # Pergunta pendente: o herdr-delegate pede, o painel escolhe, o herdr-delegate lê a escolha.
+        main(['pedir', 'venda-front', 'claude-dev', '85% do limite de 5 horas', 'deepseek-dev'])
+        pend = pending()
+        if [(p['terminal'], p['modelo'], p['proximo'], p['escolha']) for p in pend] != [('venda-front', 'claude', 'deepseek', None)]:
+            print('pergunta pendente', pend); ok = False
+        main(['escolher', 'venda-front', 'continuar'])
+        if choice('venda-front') != 'continuar' or jload(CORE / 'pausa-continuar.json', {}).get('claude', 0) <= t:
+            print('continuar pelo painel', choice('venda-front')); ok = False
+        (CORE / 'models.json').write_text(json.dumps({'models': {'gpt': {'comando': 'codex -m x'}, 'qwen': {'model': 'openrouter/q'}}}), encoding='utf-8')
+        if sorted(pause_all()) != ['antigravity', 'claude', 'codex', 'gpt'] or pause_all()['claude']['5 horas'] != 90:
+            print('modelos com pausa (os que têm limite de 5 horas ou semanal)', pause_all()); ok = False
+        main(['fim', 'venda-front'])
+        if pending():
+            print('pergunta respondida devia sair'); ok = False
         # Codex: a cota vem do evento token_count mais recente dos registros dele (~/.codex/sessions).
         if codex_limits() is not None:
             print('codex sem registros devia ser None'); ok = False
@@ -651,6 +749,47 @@ def main(argv):
         res = jload(CORE / 'reservas.json', {})
         res[argv[1]] = max(0, min(100, int(argv[2])))
         jsave(CORE / 'reservas.json', res)
+        return 0
+    if argv[:1] == ['pausa'] and len(argv) in (3, 4):
+        res = jload(CORE / 'pausas.json', {})
+        cfg = res.setdefault(argv[1], {})
+        if len(argv) == 3 and argv[2] in ('on', 'off'):
+            cfg['on'] = argv[2] == 'on'
+        elif len(argv) == 4 and argv[2] in JANELA and argv[3].isdigit():
+            cfg[JANELA[argv[2]]] = max(1, min(99, int(argv[3])))
+        else:
+            print(__doc__)
+            return 64
+        jsave(CORE / 'pausas.json', res)
+        return 0
+    if argv[:1] == ['continuar'] and len(argv) == 2:
+        keep_using(argv[1])
+        return 0
+    if argv[:1] == ['pedir'] and len(argv) == 5:
+        modelo = lambda tpl: re.sub(r'(-pro)?-dev$', '', tpl) if tpl else None
+        jsave(CORE / PENDENTES / f'{argv[1]}.json', {'terminal': argv[1], 'modelo': modelo(argv[2]), 'motivo': argv[3],
+                                                     'proximo': modelo(argv[4]), 'escolha': None, 'em': int(time.time())})
+        return 0
+    if argv[:1] == ['escolher'] and len(argv) == 3 and argv[2] in ('continuar', 'proximo'):
+        f = CORE / PENDENTES / f'{argv[1]}.json'
+        d = jload(f, None)
+        if not d:
+            return 1
+        if argv[2] == 'continuar':
+            keep_using(d['modelo'])
+        jsave(f, {**d, 'escolha': argv[2]})
+        return 0
+    if argv[:1] == ['escolha'] and len(argv) == 2:
+        print(choice(argv[1]) or '')
+        return 0
+    if argv[:1] == ['fim'] and len(argv) == 2:
+        (CORE / PENDENTES / f'{argv[1]}.json').unlink(missing_ok=True)
+        return 0
+    if argv[:1] == ['pausas']:
+        print(json.dumps(pause_all()))
+        return 0
+    if argv[:1] == ['pendentes']:
+        print(json.dumps(pending()))
         return 0
     if argv[:1] == ['plano'] and len(argv) == 3:
         plans = jload(CORE / 'planos.json', {})

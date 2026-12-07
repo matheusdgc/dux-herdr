@@ -6,6 +6,7 @@
 # Usage: herdr-delegate <name> <cwd> "<task>"
 #        CHAIN="antigravity-dev claude-dev" herdr-delegate ...   (default: deepseek-dev claude-dev antigravity-dev)
 #        herdr-delegate --self-test
+# A model near its limit (herdr-uso pausa) waits for the person's choice in the panel before opening.
 # Exit: 0 finished (terminal left open: hc read <name>-<template minus -dev>), 2 a question on the
 #       agent's screen went unanswered for 4h, 3 every agent in the chain hit its limit.
 # A question on the agent's screen (trust, MCP, permission) sends a Windows toast; once the person
@@ -41,8 +42,31 @@ model_matches() {
 # screen (which echoes the prompt) would look limited too.
 quote_tail() { grep -v '^\s*$' | grep -viE "$LIMIT_RE" | tail -15; }
 
+# A model near its limit (herdr-uso --pode exit 5): the panel asks the person, in "Esperando você", whether to
+# go on with it or pass to the next one; this waits (up to 4 h, then the next one) and prints the choice.
+uso() { python "$(dirname "$0")/herdr-uso" "$@"; }
+wait_pause() {   # <terminal> <template> <why> <next template>
+  uso pedir "$1" "$2" "$3" "$4" >/dev/null 2>&1
+  [ -n "$NOTIFY" ] && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$NOTIFY" "Herdr: $1 em pausa" \
+    "${2%-dev} está em $3. Escolha no painel: continuar com ele ou passar para o próximo." >/dev/null 2>&1 &
+  local e="" i
+  for i in $(seq $((14400 / ${PAUSE_POLL:-5}))); do
+    e=$(uso escolha "$1" 2>/dev/null | tr -d '\r'); [ -n "$e" ] && break
+    sleep "${PAUSE_POLL:-5}"
+  done
+  uso fim "$1" >/dev/null 2>&1
+  echo "${e:-proximo}"
+}
+
 if [ "$1" = "--self-test" ]; then
   ok=1
+  # Pausa: o painel escolhe (herdr-uso escolher) e a espera devolve a escolha e apaga a pergunta.
+  export HERDR_CORE_DIR; HERDR_CORE_DIR=$(mktemp -d)
+  (sleep 2; uso escolher teste-front proximo) &
+  got=$(PAUSE_POLL=1 wait_pause teste-front codex-dev "81% do limite de 5 horas" qwen-dev)
+  [ "$got" = proximo ] || { echo "PAUSE CHOICE: '$got'"; ok=0; }
+  [ "$(uso pendentes | tr -d '\r')" = "[]" ] || { echo "PAUSE LEFT A QUESTION"; ok=0; }
+  rm -rf "$HERDR_CORE_DIR"; unset HERDR_CORE_DIR
   for s in "Personal is out of credits" "Error: 429 Too Many Requests" "You've hit your limit · resets 5pm" \
            "RESOURCE_EXHAUSTED: quota exceeded" "Claude usage limit reached" \
            "You've used today's free messages" "You’ve used all of today’s free messages. Try again tomorrow." \
@@ -97,6 +121,10 @@ if [ -z "$HERDR_IGNORE_COTA" ]; then
     case $rc in
       3) last+=("$tpl"); echo "[herdr-delegate] $tpl: $why; fica para o fim da cadeia" >&2 ;;
       4) echo "[herdr-delegate] $tpl: $why; pulado" >&2; log_uso "$tpl" sem-cota "$why" ;;
+      5) nxt=$(printf '%s\n' "${chain[@]}" | grep -A1 -xF "$tpl" | sed -n 2p)
+         echo "[herdr-delegate] $tpl: $why; pausa, esperando a escolha no painel" >&2
+         # Next: this one goes to the end of the chain, used only if the others fail.
+         if [ "$(wait_pause "$name" "$tpl" "$why" "$nxt")" = continuar ]; then first+=("$tpl"); else last+=("$tpl"); fi ;;
       *) first+=("$tpl") ;;   # ok, or herdr-uso missing/failed: don't block the chain on a meter
     esac
   done

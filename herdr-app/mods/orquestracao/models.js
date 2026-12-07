@@ -54,6 +54,21 @@ export function tplLabel(tpl, uso, models) {
   return /-pro-dev$/.test(tpl) ? `${base} Pro` : base;
 }
 
+// A pause near a model's limit (herdr-uso pendentes): who waits, why, and the two choices.
+export function pauseCard(p, uso, roles) {
+  const name = (n) => uso?.[n]?.rotulo || n[0].toUpperCase() + n.slice(1);
+  const m = /^(.+)-([a-z][a-z0-9]{1,10})$/.exec(p.terminal);
+  return {
+    who: m ? `${roles?.[m[2]] ?? m[2]} · ${m[1]}` : p.terminal,
+    question: `${name(p.modelo)} está em ${p.motivo}. A tarefa só começa quando você escolher.`,
+    keep: `Continuar com ${name(p.modelo)}`,
+    next: p.proximo ? `Passar para ${name(p.proximo)}` : `Pular ${name(p.modelo)}`,
+  };
+}
+
+// The pause percentage, in steps of 5 between 5% and 95%.
+export const stepPct = (v, d) => Math.max(5, Math.min(95, v + d));
+
 const tool = (args) => exec("python", [`${home()}/.local/bin/herdr-models`, ...args], { timeout: 30000 });
 const ok = (r) => r.code === 0 || r.exit_code === 0;
 
@@ -73,6 +88,7 @@ function loadModels(v, cx) {
       const r = await tool(["list", "--json"]);
       v.models = JSON.parse(r.stdout || "[]");
       v.chains = JSON.parse((await tool(["chain", "--json"])).stdout || "null");
+      v.pauses = JSON.parse((await exec("python", [`${home()}/.local/bin/herdr-uso`, "pausas"], { timeout: 30000 })).stdout || "{}");
     } catch (e) { v.mMsg = `Não deu para ler os modelos: ${e?.message ?? e}`; }
     cx.notify();
   });
@@ -101,6 +117,15 @@ function act(v, cx, args, done) {
   });
 }
 
+// The pause switch and percentages of a model (herdr-uso pausa): every click saves at once.
+function setPause(v, cx, args) {
+  cx.spawn(async (cx) => {
+    const r = await exec("python", [`${home()}/.local/bin/herdr-uso`, "pausa", ...args], { timeout: 30000 });
+    v.mMsg = ok(r) ? "Pausa gravada. Vale a partir da próxima tarefa." : (r.stderr || r.stdout || "falhou").trim().split("\n").pop();
+    loadModels(v, cx);
+  });
+}
+
 function add(v, cx) {
   const model = v.mModel.value().trim(), cmd = v.mCmd.value().trim(), label = v.mLabel.value().trim();
   const program = v.prov === "programa";
@@ -117,7 +142,7 @@ export function modelsView(v, t) {
     .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(label);
   const field = (state) => Input.new(state).h(32).px(10).rounded(8).border_1().border_color(t.input ?? t.border).bg(t.background).text_size(12.5).text_color(t.foreground);
   const row = (m) => {
-    const why = uso[m.name]?.why, confirm = v.removing === m.name;
+    const why = uso[m.name]?.why, confirm = v.removing === m.name, pz = v.pauses?.[m.name];
     return v_flex().id(`m-${m.name}`).px(10).py(7).gap(4).rounded(7).hover((s) => s.bg(t.hover))
       .child(h_flex().gap(8).items_center()
         .child(div().size(7).flex_none().rounded(4).bg(why ? t.blocked : t.done))
@@ -126,6 +151,14 @@ export function modelsView(v, t) {
         .children(m.builtin || confirm ? [] : [btn(`rm-${m.name}`, "Remover", (cx) => { v.removing = m.name; v.mMsg = null; cx.notify(); })]))
       .child(div().truncate().text_size(11).text_color(t.muted)
         .child(`${m.builtin ? "pronto" : m.comando ?? m.model} · ${m.roles.length ? `usado por ${m.roles.join(", ")}` : "nenhum papel usa"}`))
+      .children(pz ? [h_flex().gap(6).items_center().flex_wrap().pt(2)
+        .child(div().text_size(11.5).text_color(t.muted).child("Pausar perto do limite"))
+        .child(btn(`pz-on-${m.name}`, pz.on ? "Ligada" : "Desligada", (cx) => setPause(v, cx, [m.name, pz.on ? "off" : "on"]), pz.on))
+        .children(pz.on ? [["5h", "5 horas", "5 h"], ["semana", "semana", "semana"]].map(([arg, key, label]) => h_flex().gap(3).items_center().pl(4)
+          .child(div().text_size(11.5).text_color(t.muted).child(label))
+          .child(btn(`pz-${arg}-down-${m.name}`, "−", (cx) => setPause(v, cx, [m.name, arg, String(stepPct(pz[key], -5))])))
+          .child(div().w(34).text_size(12).flex().justify_center().child(`${pz[key]}%`))
+          .child(btn(`pz-${arg}-up-${m.name}`, "+", (cx) => setPause(v, cx, [m.name, arg, String(stepPct(pz[key], 5))])))) : [])] : [])
       .children(confirm ? [v_flex().gap(6).pt(2)
         .child(div().text_size(11.5).text_color(t.blocked)
           .child(`Remover ${m.label}?${m.roles.length ? ` ${m.roles.join(", ")} passam para o próximo da cadeia.` : ""}`))

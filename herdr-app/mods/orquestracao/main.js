@@ -10,7 +10,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
 import { exec, hc, home, spaces, panes, terminals, run, theme, window, readTextFile, checking, props, openOverlay, closeOverlay, pickFolder, layout, shared, setShared, nextCommand } from "herdr";
 import { modelOf, modelTag } from "./model.js";
-import { initModels, modelsView, CHANGED } from "./models.js";
+import { initModels, modelsView, CHANGED, pauseCard } from "./models.js";
 import { prefs, setPref, resetPrefs, stateColors, splitArgs, splitCanvas, openCanvas, orderRuns, toggleRole } from "./prefs.js";
 import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName, isCto, roleTarget, failWord, fixRequest, readStatus, forHow, nowDoing, readQuestions, proseAsk, dismissAsk, isSide, sideAgents, onDialog } from "./team.js";
 
@@ -70,7 +70,20 @@ const isBlocked = (t) => t.status === "blocked" || t.status === "error" || STUCK
 function waitingAgents(all) {
   return all.filter((t) => t.state === "live" && ((isBlocked(t) && (isCto(t) || !!roleName(t.name) || isSide(t, all))) || (isCto(t) && !!proseAsk(t))));
 }
-const waiting = (all) => waitingAgents(all).length;
+// Tasks held before a model near its limit (herdr-uso pendentes): they wait for the person too.
+let PAUSES = [], pausing = false;
+async function readPauses() {
+  if (pausing) return false;
+  pausing = true;
+  try {
+    const r = await exec("python", [`${home()}/.local/bin/herdr-uso`, "pendentes"], { timeout: 30000 });
+    const list = JSON.parse(r.stdout || "[]").filter((x) => !x.escolha);
+    const changed = JSON.stringify(list) !== JSON.stringify(PAUSES);
+    PAUSES = list;
+    return changed;
+  } catch { return false; } finally { pausing = false; }
+}
+const waiting = (all) => waitingAgents(all).length + PAUSES.length;
 
 // "answer: <question> (<option> · <option>)" from the agent's status -> question and options, trimmed.
 function splitAsk(msg) {
@@ -302,11 +315,14 @@ export default class Orquestracao extends View {
       if (await readQuestions(terminals().filter((x) => x.state === "live" && isCto(x) && (x.status === "done" || x.status === "idle")))) cx.notify();
     });
     cx.timer.every(5000, (cx) => { if (window()?.visible !== false && !this.doc) questions(cx); });
+    const pauses = (cx) => cx.spawn(async (cx) => { if (await readPauses()) cx.notify(); });
+    cx.timer.every(5000, (cx) => { if (window()?.visible !== false) pauses(cx); });
+    pauses(cx);
     questions(cx);
     cx.spawn(async (cx) => { for (;;) { if ((await nextCommand()) === "focus") { this.handle.focus(); cx.notify(); } } });
     const auto = props()?.autosize;   // e.g. "esperando": one line when nobody waits, one card more per agent
     if (auto) cx.timer.every(2000, () => {
-      const n = waitingAgents(terminals()).length;
+      const n = waiting(terminals());
       if (n !== this.autoN) { this.autoN = n; run("layout.resize", { id: auto, px: n ? Math.min(440, 46 + 80 * n) : 44 }); }
     });
     if (props()?.view === "tree") cx.timer.every(1000, () => {   // one block keeps the fixed canvas in step (DOCK)
@@ -629,12 +645,13 @@ export default class Orquestracao extends View {
       return { t: x, prose, ask: prose ? { kind: "question", msg: prose.q, since: prose.since } : this.asks[x.address] ?? {} };
     })
       .sort((a, b) => (a.ask.since ?? Infinity) - (b.ask.since ?? Infinity));
-    if (!list.length) return null;
+    if (!list.length && !PAUSES.length) return null;
     const c = stateColors(t, p), k = p.text;
     return v_flex().gap(4).pb(6)
       .child(h_flex().px(12).pt(10).pb(2).gap(6).items_center()
         .child(div().text_size(11 * k).text_color(c.blocked).child("Esperando você"))
-        .child(div().text_size(11 * k).text_color(t.muted).child(String(list.length))))
+        .child(div().text_size(11 * k).text_color(t.muted).child(String(list.length + PAUSES.length))))
+      .children(PAUSES.map((x) => this.pauseCard(t, p, x)))
       .children(list.map(({ t: x, ask, prose }) => {
         const rn = roleName(x.name), role = rn && [null, rn.run, rn.role, rn.agent];
         const who = isCto(x) ? (x.name ?? x.address) : role ? `${knownRoles()[role[2]] ?? role[2]} · ${role[1]}` : (x.name ?? x.address);
@@ -662,6 +679,31 @@ export default class Orquestracao extends View {
             .on_click((_e, cx) => { cx.stop_propagation(); dismissAsk(x); cx.notify(); })
             .child("Responder depois"))] : []);
       }));
+  }
+
+  // A task held before a model near its limit: continue with that model or pass to the next in the chain.
+  // The choice goes to herdr-uso; herdr-delegate, waiting for it, opens the agent.
+  pauseCard(t, p, x) {
+    const c = stateColors(t, p), k = p.text, card = pauseCard(x, shared(USO) ?? {}, knownRoles());
+    const choose = (what) => (_e, cx) => {
+      cx.stop_propagation();
+      PAUSES = PAUSES.filter((y) => y.terminal !== x.terminal);
+      cx.spawn(async (cx) => { await exec("python", [`${home()}/.local/bin/herdr-uso`, "escolher", x.terminal, what], { timeout: 30000 }); cx.notify(); });
+      cx.notify();
+    };
+    const choice = (id, label, what, strong) => div().id(id).px(8).py(3).rounded(6).cursor_pointer().text_size(11.5 * k)
+      .border(1).border_color(t.border).bg(strong ? t.selected : t.surface).text_color(strong ? t.foreground : t.muted)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(choose(what)).child(label);
+    return v_flex().id(`pause-${x.terminal}`).mx(6).px(10).py(7).gap(5).rounded(8)
+      .border(1).border_color(c.blocked).bg(t.surface)
+      .child(h_flex().gap(6).items_center().min_w(0)
+        .child(this.dot(t, p, "blocked"))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5 * k).font_semibold().text_color(t.foreground).child(card.who))
+        .child(div().flex_none().text_size(10.5 * k).text_color(t.muted).child(["pausa de limite", x.em ? ago(x.em * 1000) : null].filter(Boolean).join(" · "))))
+      .child(div().text_size(12 * k).line_height(`${16 * k}px`).text_color(t.muted).child(card.question))
+      .child(h_flex().gap(6).flex_wrap()
+        .child(choice(`keep-${x.terminal}`, card.keep, "continuar", false))
+        .child(choice(`next-${x.terminal}`, card.next, "proximo", true)));
   }
 
   // Since when each CTO and role at work (or waiting) is in that state, and what it says it does.
@@ -835,7 +877,7 @@ export default class Orquestracao extends View {
 
   // "2 esperando você · 1 trabalhando": what the team needs, read before anything else.
   summary(t, p, all) {
-    const c = stateColors(t, p), waitList = waitingAgents(all), n = waitList.length;
+    const c = stateColors(t, p), waitList = waitingAgents(all), n = waitList.length + PAUSES.length;
     const busyList = all.filter((x) => x.state === "live" && x.status === "working" && (isCto(x) || roleName(x.name)));
     const busy = busyList.length;
     const who = (x) => { const rn = roleName(x.name); return rn ? `${roleLabel({ role: rn.role, label: knownRoles()[rn.role] })} (${rn.run})` : x.name ?? x.address; };
@@ -847,10 +889,10 @@ export default class Orquestracao extends View {
       const r = failed[0];
       this.foldCto.set(ctoKey(r, all), false); this.toggled.set(r.dir, true); this.selId = `run-${r.dir}`; cx.notify();
     };
-    const first = n ? `ir a ${who(waitList[0])}` : f ? "abrir a tarefa reprovada" : busy ? `ir a ${who(busyList[0])}` : null;
-    const tip = [n && `Esperando você: ${waitList.map(who).join(", ")}`, busy && `Trabalhando: ${busyList.map(who).join(", ")}`,
+    const first = waitList.length ? `ir a ${who(waitList[0])}` : f ? "abrir a tarefa reprovada" : busy ? `ir a ${who(busyList[0])}` : null;
+    const tip = [n && `Esperando você: ${[...waitList.map(who), ...PAUSES.map((x) => `${x.terminal} (pausa de limite)`)].join(", ")}`, busy && `Trabalhando: ${busyList.map(who).join(", ")}`,
       f && `Reprovada sem correção: ${failed.map((r) => r.titulo ?? r.run).join(", ")}`, first && `Clique: ${first}`].filter(Boolean).join("\n");
-    const go = (cx) => (n ? run("agent.focus", { terminal: waitList[0].address }) : f ? show(cx) : run("agent.focus", { terminal: busyList[0].address }));
+    const go = (cx) => (waitList.length ? run("agent.focus", { terminal: waitList[0].address }) : f ? show(cx) : busyList.length ? run("agent.focus", { terminal: busyList[0].address }) : null);
     return div().id("summary").flex_1().min_w(0).truncate().text_size(13 * p.text).font_semibold()
       .text_color(n || f ? c.blocked : t.foreground)
       .when(Boolean(first), (el) => el.cursor_pointer().tooltip(tip).on_click((_e, cx) => go(cx)))

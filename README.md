@@ -178,10 +178,11 @@ Os planos pequenos acabam rápido. O Goat Herdr economiza de dois jeitos:
 | Situação | O que acontece |
 |---|---|
 | Esgotado: alguma janela do limite em 100% (Antigravity sem cota da semana, OpenCode grátis no limite) | o modelo é pulado até a janela zerar, sem abrir o agente |
+| Pausa: o limite de 5 horas ou o semanal chegou na porcentagem de pausa do modelo (padrão 80%) | a tarefa espera, e o painel pergunta em **Esperando você**: **Continuar com** o modelo (vale até aquela janela zerar) ou **Passar para** o próximo da cadeia (o modelo pausado vai para o fim, só entra se os outros falharem). Sem resposta em 4 horas, passa para o próximo |
 | Acima da reserva: Claude acima de 80% (sobra para o CTO), Antigravity acima de 90% | vai para o fim da cadeia e só entra se os outros falharem |
 | Abaixo da reserva, ou sem dados de limite | segue na ordem da cadeia |
 
-Para mudar a reserva de um modelo: `herdr-uso reserva claude 90` (100 = só pula quando esgota). Para desligar numa tarefa: `HERDR_IGNORE_COTA=1`.
+A pausa só segura a abertura do agente: quem já está trabalhando termina a tarefa. Ela se liga e desliga por modelo em **Modelos do time** (Claude, Codex e Antigravity, os que têm limite de 5 horas ou semanal), com a porcentagem de cada janela em passos de 5%; pelo terminal: `herdr-uso pausa claude off`, `herdr-uso pausa codex 5h 85`, `herdr-uso pausa codex semana 90`. Para mudar a reserva de um modelo: `herdr-uso reserva claude 90` (100 = só pula quando esgota). Para desligar numa tarefa: `HERDR_IGNORE_COTA=1`.
 
 **Instruções enxutas.** Cada papel recebe as mesmas regras:
 - buscar (grep/rg) antes de abrir arquivos e ler só o trecho que precisa;
