@@ -6,7 +6,7 @@ que os papéis usam na cadeia (chain:) e o herdr-delegate roda com failover.
 - Pelo OpenCode (padrão): qualquer provedor que o OpenCode conhece, como OpenRouter, OpenAI,
   Anthropic, Google, Groq ou Ollama local. O modelo é "provedor/modelo" (veja `opencode models`).
   A chave da API fica no OpenCode (`opencode auth login`), nunca aqui.
-- Por outro programa: --comando "<linha de comando>" (ex.: "codex --no-daemon -m gpt-5.5").
+- Por outro programa: --comando "<linha de comando>" (ex.: "codex --no-daemon -c disable_paste_burst=true").
 
 Os cadastros ficam em %APPDATA%/herdr-core/models.json; os templates, em templates/.
 

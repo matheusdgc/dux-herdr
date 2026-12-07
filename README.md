@@ -84,10 +84,12 @@ Pelo terminal, o `herdr-models` faz o mesmo: cadastra modelos e cria para cada u
 ```bash
 herdr-models add qwen openrouter/qwen/qwen3-coder --label "Qwen3 Coder"
 herdr-models add gpt55 openai/gpt-5.5
-herdr-models add codex --comando "codex --no-daemon" --label "Codex"
+herdr-models add codex --comando "codex --no-daemon -s workspace-write -a on-request -c disable_paste_burst=true" --label "Codex (ChatGPT)"
 herdr-models list            # --json: com os papéis que usam cada modelo
 herdr-models remove qwen
 ```
+
+No Codex, o `--no-daemon` faz os comandos rodarem dentro do `hc`; `-s workspace-write -a on-request` deixa ele editar e rodar comandos só na pasta do projeto, pedindo aprovação para o resto; e `disable_paste_burst=true` faz a tarefa ser enviada de verdade (sem ele, o Codex trata a tarefa como texto colado e ela fica parada na caixa de texto). O app Codex do Windows traz o CLI numa pasta que não entra no PATH e muda a cada atualização: o `bin/codex` do Goat Herdr acha essa pasta sozinho, e um `codex` instalado pelo npm tem prioridade.
 
 - Pelo OpenCode, vale qualquer `provedor/modelo` que `opencode models` mostra. A chave da API fica no OpenCode (`opencode auth login`).
 - O failover reconhece os avisos de limite e de crédito de OpenAI, OpenRouter, Anthropic API, Google, Groq, Mistral e do plano grátis do OpenCode. Quando um aparece, o próximo modelo da cadeia assume.

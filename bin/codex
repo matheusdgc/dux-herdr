@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# codex: abre o Codex CLI que vem dentro do app Codex da OpenAI (Microsoft Store), que não
+# entra no PATH e muda de pasta a cada atualização. Um codex de verdade no PATH (npm) tem prioridade.
+self=$(readlink -f "$0")
+for p in $(type -ap codex codex.exe); do
+  [ "$(readlink -f "$p")" != "$self" ] && exec "$p" "$@"
+done
+cache="$HOME/.cache/herdr-codex-path"
+exe=$(cat "$cache" 2>/dev/null)
+if [ ! -f "$exe" ]; then
+  dir=$(powershell.exe -NoProfile -Command '(Get-AppxPackage OpenAI.Codex).InstallLocation' 2>/dev/null | tr -d '\r')
+  exe="$(cygpath -u "$dir" 2>/dev/null)/app/resources/codex.exe"
+  [ -n "$dir" ] && [ -f "$exe" ] || { echo "codex: não achei o Codex. Instale o app Codex ou rode: npm i -g @openai/codex" >&2; exit 127; }
+  mkdir -p "$(dirname "$cache")" && printf '%s' "$exe" > "$cache"
+fi
+exec "$exe" "$@"
