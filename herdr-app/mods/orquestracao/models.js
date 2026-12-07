@@ -3,8 +3,9 @@
 // provider (the model list comes from `opencode models`) or another program. API keys are never typed here: the
 // provider's login opens `opencode auth login` in a tab, where the person types it.
 import { div } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, Button } from "gpui-base";
 import { exec, home, run, props, closeOverlay, shared, setShared } from "herdr";
+import { prefs, stateColors } from "./prefs.js";
 
 export const PROVIDERS = [["openrouter", "OpenRouter"], ["openai", "OpenAI"], ["anthropic", "Anthropic"], ["google", "Google"],
   ["groq", "Groq"], ["mistral", "Mistral"], ["xai", "xAI"], ["deepseek", "DeepSeek API"], ["ollama", "Ollama"],
@@ -76,20 +77,21 @@ export function initModels(v, cx) {
   v.models = null; v.chains = null; v.mTab = "modelos"; v.addTo = null; v.pickModel = null; v.mMsg = null; v.removing = null; v.adding = false; v.prov = "openrouter"; v.catalog = null;
   v.mModel = InputState.new({ placeholder: "provedor/modelo, ex.: openrouter/qwen/qwen3-coder" });
   v.mCmd = InputState.new({ placeholder: "ex.: codex --no-daemon" });
-  v.mLabel = InputState.new({ placeholder: "Nome na tela (vazio: automático)" });
-  v.mName = InputState.new({ placeholder: "Nome curto (vazio: automático)" });
+  v.mLabel = InputState.new({ placeholder: "ex.: Qwen3 Coder" });
+  v.mName = InputState.new({ placeholder: "ex.: qwen3coder" });
   v.mModel.on("change", (_e, cx) => cx.notify());
   loadModels(v, cx);
 }
 
 function loadModels(v, cx) {
+  v.loadErr = null;
   cx.spawn(async (cx) => {
     try {
       const r = await tool(["list", "--json"]);
       v.models = JSON.parse(r.stdout || "[]");
       v.chains = JSON.parse((await tool(["chain", "--json"])).stdout || "null");
       v.pauses = JSON.parse((await exec("python", [`${home()}/.local/bin/herdr-uso`, "pausas"], { timeout: 30000 })).stdout || "{}");
-    } catch (e) { v.mMsg = `Não deu para ler os modelos: ${e?.message ?? e}`; }
+    } catch (e) { v.loadErr = `Não deu para ler os modelos (${e?.message ?? e}). Confira se o Python está instalado e tente de novo.`; }
     cx.notify();
   });
 }
@@ -102,16 +104,18 @@ function loadCatalog(v, cx) {
     try {
       const r = await exec("opencode", ["models"], { timeout: 60000 });
       v.catalog = (r.stdout || "").split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[\w.-]+\/\S+$/.test(l));
-    } catch { v.catalog = []; }
+    } catch { v.catalog = "erro"; }
     cx.notify();
   });
 }
+
+const failMsg = (r) => `Não deu para gravar (${(r.stderr || r.stdout || "sem resposta").trim().split("\n").pop()}). Tente de novo.`;
 
 function act(v, cx, args, done) {
   v.mMsg = "Gravando…"; cx.notify();
   cx.spawn(async (cx) => {
     const r = await tool(args);
-    v.mMsg = ok(r) ? done : (r.stderr || r.stdout || "falhou").trim().split("\n").pop();
+    v.mMsg = ok(r) ? done : failMsg(r);
     if (ok(r)) { v.removing = null; v.adding = false; setShared(CHANGED, Date.now()); for (const i of [v.mModel, v.mCmd, v.mLabel, v.mName]) i.set_value(""); }
     loadModels(v, cx);
   });
@@ -121,7 +125,7 @@ function act(v, cx, args, done) {
 function setPause(v, cx, args) {
   cx.spawn(async (cx) => {
     const r = await exec("python", [`${home()}/.local/bin/herdr-uso`, "pausa", ...args], { timeout: 30000 });
-    v.mMsg = ok(r) ? "Pausa gravada. Vale a partir da próxima tarefa." : (r.stderr || r.stdout || "falhou").trim().split("\n").pop();
+    v.mMsg = ok(r) ? "Pausa gravada. Vale a partir da próxima tarefa." : failMsg(r);
     loadModels(v, cx);
   });
 }
@@ -129,7 +133,8 @@ function setPause(v, cx, args) {
 function add(v, cx) {
   const model = v.mModel.value().trim(), cmd = v.mCmd.value().trim(), label = v.mLabel.value().trim();
   const program = v.prov === "programa";
-  if (program ? !cmd : !model) { v.mMsg = program ? "Falta o comando do programa." : "Falta o modelo."; return cx.notify(); }
+  if (program ? !cmd : !model) { v.formErr = program ? "Escreva o comando do programa, ex.: codex --no-daemon." : "Escreva o modelo, ex.: openrouter/qwen/qwen3-coder."; return cx.notify(); }
+  v.formErr = null;
   const name = v.mName.value().trim() || shortName(program ? cmd.split(" ")[0] : model);
   const args = ["add", name, ...(program ? ["--comando", cmd] : [model]), ...(label ? ["--label", label] : [])];
   act(v, cx, args, `${label || name} adicionado. Ele entra na cadeia de um papel pelo configurar.ps1 (passo 7) ou no "chain:" do papel.`);
@@ -137,93 +142,120 @@ function add(v, cx) {
 
 export function modelsView(v, t) {
   const uso = shared("goat-herdr.uso") ?? {};
-  const btn = (id, label, onClick, strong = false) => div().id(id).flex_none().px(9).py(3).rounded(6).cursor_pointer().text_size(12)
+  const p = prefs(), k = p.text, c = stateColors(t, p);
+  // A real button: Tab reaches it, Enter/Space press it, the focus ring shows. name: what a screen reader says.
+  const btn = (id, label, onClick, strong = false, name = label) => Button.new(id).flex_none().px(9).py(3).rounded(6).cursor_pointer().text_size(12 * k)
     .border(1).border_color(t.border).bg(strong ? t.selected : t.surface).text_color(strong ? t.foreground : t.muted)
-    .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(label);
-  const field = (state) => Input.new(state).h(32).px(10).rounded(8).border_1().border_color(t.input ?? t.border).bg(t.background).text_size(12.5).text_color(t.foreground);
+    .hover((s) => s.bg(t.hover).text_color(t.foreground)).focus((s) => s.border_color(t.foreground))
+    .accessibility_label(name).when(name !== label, (el) => el.tooltip(name))
+    .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(label);
+  const field = (label, state, help) => v_flex().gap(3)
+    .child(div().text_size(11.5 * k).text_color(t.muted).child(label))
+    .child(Input.new(state).h(32).px(10).rounded(8).border_1().border_color(t.input ?? t.border).bg(t.background).text_size(12.5 * k).text_color(t.foreground).accessibility_label(label))
+    .children(help ? [div().text_size(11 * k).text_color(t.muted).child(help)] : []);
   const row = (m) => {
     const why = uso[m.name]?.why, confirm = v.removing === m.name, pz = v.pauses?.[m.name];
+    // The number moves at once; the click saves in the background (two quick clicks count twice).
+    const step = (key, arg, d) => (cx) => { pz[key] = stepPct(pz[key], d); cx.notify(); setPause(v, cx, [m.name, arg, String(pz[key])]); };
     return v_flex().id(`m-${m.name}`).px(10).py(7).gap(4).rounded(7).hover((s) => s.bg(t.hover))
       .child(h_flex().gap(8).items_center()
-        .child(div().size(7).flex_none().rounded(4).bg(why ? t.blocked : t.done))
-        .child(div().flex_1().min_w(0).truncate().text_size(13).child(m.label))
-        .child(div().flex_none().text_size(11).text_color(why ? t.blocked : t.muted).child(why ?? "ok"))
-        .children(m.builtin || confirm ? [] : [btn(`rm-${m.name}`, "Remover", (cx) => { v.removing = m.name; v.mMsg = null; cx.notify(); })]))
-      .child(div().truncate().text_size(11).text_color(t.muted)
-        .child(`${m.builtin ? "pronto" : m.comando ?? m.model} · ${m.roles.length ? `usado por ${m.roles.join(", ")}` : "nenhum papel usa"}`))
+        .child(div().size(7).flex_none().rounded(4).bg(why ? c.blocked : c.done))
+        .child(div().flex_1().min_w(0).truncate().text_size(13 * k).tooltip(m.label).child(m.label))
+        .child(div().flex_none().text_size(11.5 * k).text_color(why ? c.blocked : t.muted).child(why ?? "disponível")))
+      // Who uses it first (what matters), then how it runs; the line wraps instead of cutting.
+      .child(h_flex().gap(8).items_start()
+        .child(div().flex_1().min_w(0).text_size(11.5 * k).text_color(t.muted)
+          .child(`${m.roles.length ? `Usado por ${m.roles.join(", ")}` : "Nenhum papel usa"} · ${m.builtin ? "já vem instalado" : m.comando ?? m.model}`))
+        .children(m.builtin || confirm ? [] : [btn(`rm-${m.name}`, "Remover", (cx) => { v.removing = m.name; v.mMsg = null; cx.notify(); }, false, `Remover ${m.label}`)]))
       .children(pz ? [h_flex().gap(6).items_center().flex_wrap().pt(2)
-        .child(div().text_size(11.5).text_color(t.muted).child("Pausar perto do limite"))
-        .child(btn(`pz-on-${m.name}`, pz.on ? "Ligada" : "Desligada", (cx) => setPause(v, cx, [m.name, pz.on ? "off" : "on"]), pz.on))
+        .child(div().text_size(11.5 * k).text_color(t.muted).child("Pausar perto do limite"))
+        .child(btn(`pz-on-${m.name}`, pz.on ? "Ligada" : "Desligada", (cx) => setPause(v, cx, [m.name, pz.on ? "off" : "on"]), false,
+          `Pausar o ${m.label} perto do limite: ${pz.on ? "ligada. Clique para desligar" : "desligada. Clique para ligar"}`))
         .children(pz.on ? [["5h", "5 horas", "5 h"], ["semana", "semana", "semana"]].map(([arg, key, label]) => h_flex().gap(3).items_center().pl(4)
-          .child(div().text_size(11.5).text_color(t.muted).child(label))
-          .child(btn(`pz-${arg}-down-${m.name}`, "−", (cx) => setPause(v, cx, [m.name, arg, String(stepPct(pz[key], -5))])))
-          .child(div().w(34).text_size(12).flex().justify_center().child(`${pz[key]}%`))
-          .child(btn(`pz-${arg}-up-${m.name}`, "+", (cx) => setPause(v, cx, [m.name, arg, String(stepPct(pz[key], 5))])))) : [])] : [])
+          .child(div().text_size(11.5 * k).text_color(t.muted).child(label))
+          .child(btn(`pz-${arg}-down-${m.name}`, "−", step(key, arg, -5), false, `Baixar a pausa de ${label} do ${m.label} (agora ${pz[key]}%)`))
+          .child(div().w(34).text_size(12 * k).flex().justify_center().child(`${pz[key]}%`))
+          .child(btn(`pz-${arg}-up-${m.name}`, "+", step(key, arg, 5), false, `Subir a pausa de ${label} do ${m.label} (agora ${pz[key]}%)`))) : [])] : [])
       .children(confirm ? [v_flex().gap(6).pt(2)
-        .child(div().text_size(11.5).text_color(t.blocked)
+        .child(div().text_size(11.5 * k).text_color(c.blocked)
           .child(`Remover ${m.label}?${m.roles.length ? ` ${m.roles.join(", ")} passam para o próximo da cadeia.` : ""}`))
         .child(h_flex().gap(6).justify_end()
           .child(btn(`rm-no-${m.name}`, "Cancelar", (cx) => { v.removing = null; cx.notify(); }))
-          .child(btn(`rm-yes-${m.name}`, "Remover", (cx) => act(v, cx, ["remove", m.name], `${m.label} removido.`), true)))] : []);
+          // Destructive: its own color, not the filled look of the main action.
+          .child(btn(`rm-yes-${m.name}`, "Remover", (cx) => act(v, cx, ["remove", m.name], `${m.label} removido.`), false, `Remover ${m.label} de vez`)
+            .border_color(c.blocked).text_color(c.blocked)))] : []);
   };
   const program = v.prov === "programa";
   const typed = v.mModel.value().trim().toLowerCase();
   const hints = Array.isArray(v.catalog) ? v.catalog.filter((x) => x.startsWith(`${v.prov}/`) && x.toLowerCase().includes(typed)).slice(0, 8) : [];
-  const form = !v.adding ? [] : [v_flex().id("m-form").mx(10).my(6).p(10).gap(6).rounded(8).border(1).border_color(t.border)
-    .child(div().text_size(11.5).text_color(t.muted).child("Provedor"))
+  const form = !v.adding ? [] : [v_flex().id("m-form").mx(10).my(6).p(10).gap(8).rounded(8).border(1).border_color(t.border)
+    .child(div().text_size(11.5 * k).text_color(t.muted).child("Provedor"))
     .child(h_flex().flex_wrap().gap(4).children(PROVIDERS.map(([id, name]) =>
-      btn(`prov-${id}`, name, (cx) => { v.prov = id; if (id !== "programa") loadCatalog(v, cx); cx.notify(); }, v.prov === id))))
-    .children(program ? [field(v.mCmd)] : [field(v.mModel)])
-    .children(program ? [] : v.catalog === "lendo" ? [div().text_size(11).text_color(t.muted).child("Lendo os modelos do OpenCode…")]
+      btn(`prov-${id}`, name, (cx) => { v.prov = id; if (id !== "programa") loadCatalog(v, cx); cx.notify(); }, v.prov === id,
+        `${name}${v.prov === id ? " (escolhido)" : ""}`))))
+    .children(program ? [field("Comando do programa", v.mCmd)] : [field("Modelo", v.mModel)])
+    .children(program ? [] : v.catalog === "lendo" ? [div().text_size(11.5 * k).text_color(t.muted).child("Lendo os modelos do OpenCode…")]
+      : v.catalog === "erro" ? [v_flex().gap(4).items_start()
+        .child(div().text_size(11.5 * k).text_color(c.blocked).child("Não deu para abrir o OpenCode. Confira se ele está instalado e tente de novo."))
+        .child(btn("catalog-retry", "Tentar de novo", (cx) => { v.catalog = null; loadCatalog(v, cx); cx.notify(); }))]
       : Array.isArray(v.catalog) && !v.catalog.some((x) => x.startsWith(`${v.prov}/`)) && !NO_LOGIN.has(v.prov)
         ? [v_flex().gap(4).items_start()
-          .child(div().text_size(11).text_color(t.blocked).child("O OpenCode não lista modelos deste provedor: falta o login (a chave você digita lá, não aqui)."))
+          .child(div().text_size(11.5 * k).text_color(c.blocked).child("O OpenCode não lista modelos deste provedor: falta o login (a chave você digita lá, não aqui)."))
           .child(btn("login", "Abrir login do provedor", () => run("tab.new", { name: "Login do provedor", argv: ["opencode", "auth", "login"] })))]
-        : [v_flex().children(hints.map((x) => div().id(`h-${x}`).px(6).py(2).rounded(5).cursor_pointer().text_size(11.5).text_color(t.muted)
-          .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { v.mModel.set_value(x); cx.notify(); }).child(x)))])
-    .child(field(v.mLabel))
-    .child(field(v.mName))
+        : [v_flex().children(hints.map((x) => Button.new(`h-${x}`).px(6).py(2).rounded(5).cursor_pointer().text_size(11.5 * k).text_color(t.muted)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).focus((s) => s.bg(t.hover).text_color(t.foreground))
+          .accessibility_label(`Usar ${x}`).on_click((_e, cx) => { v.mModel.set_value(x); cx.notify(); }).child(x)))])
+    .children(v.formErr ? [div().text_size(11.5 * k).text_color(c.blocked).child(v.formErr)] : [])
+    .child(field("Nome na tela", v.mLabel, "Se ficar vazio, o nome sai do modelo."))
+    .child(field("Nome curto", v.mName, "Usado nos comandos e nas cadeias. Se ficar vazio, é criado sozinho."))
     .child(h_flex().gap(6).justify_end()
-      .child(btn("m-cancel", "Cancelar", (cx) => { v.adding = false; v.mMsg = null; cx.notify(); }))
+      .child(btn("m-cancel", "Cancelar", (cx) => { v.adding = false; v.mMsg = null; v.formErr = null; cx.notify(); }))
       .child(btn("m-add", "Adicionar", (cx) => add(v, cx), true)))];
   const roles = v.mTab === "papeis";
   return v_flex().id("models").size_full().bg(t.popover ?? t.surface).text_color(t.foreground)
     .child(h_flex().px(14).py(10).gap(8).items_center().border_b(1).border_color(t.border)
-      .child(div().flex_1().text_size(14).font_semibold().child("Modelos do time"))
+      .child(div().flex_1().text_size(14 * k).font_semibold().child("Modelos do time"))
       .children(v.adding || roles ? [] : [btn("m-new", "+ Adicionar", (cx) => { v.adding = true; v.mMsg = null; loadCatalog(v, cx); cx.notify(); }, true)])
       .child(btn("close", "Fechar", () => closeOverlay(props().overlay))))
     .child(h_flex().px(14).pt(8).gap(4)
-      .child(btn("tab-modelos", "Modelos", (cx) => { v.mTab = "modelos"; v.mMsg = null; cx.notify(); }, !roles))
-      .child(btn("tab-papeis", "Papéis", (cx) => { v.mTab = "papeis"; v.adding = false; v.mMsg = null; cx.notify(); }, roles)))
-    .child(div().px(14).pt(8).text_size(12).text_color(t.muted)
+      .child(btn("tab-modelos", "Modelos", (cx) => { v.mTab = "modelos"; v.mMsg = null; cx.notify(); }, !roles, `Aba Modelos${roles ? "" : " (aberta)"}`))
+      .child(btn("tab-papeis", "Papéis", (cx) => { v.mTab = "papeis"; v.adding = false; v.mMsg = null; cx.notify(); }, roles, `Aba Papéis${roles ? " (aberta)" : ""}`)))
+    .child(div().px(14).pt(8).text_size(12 * k).text_color(t.muted)
       .child(roles
         ? "A ordem é a cadeia: o papel começa pelo 1º; sem cota ou sem login, passa ao próximo. Vale para os papéis globais; um projeto com papel próprio (.herdr/roles) segue o dele."
         : "Cada modelo vira um agente que os papéis usam na ordem da cadeia. Um modelo sem cota ou sem login é pulado, e o próximo assume."))
     .child(div().id("m-list").flex_1().min_h(0).overflow_y_scrollbar().px(4).py(6)
-      .children(roles ? chainsView(v, t, btn) : form)
-      .children(roles ? [] : v.models ? v.models.map(row) : [div().px(10).text_size(12).text_color(t.muted).child("Lendo…")]))
-    .children(v.mMsg ? [div().px(14).py(8).border_t(1).border_color(t.border).text_size(12).text_color(t.muted).child(v.mMsg)] : []);
+      .children(v.loadErr ? [v_flex().px(10).gap(6).items_start()
+        .child(div().text_size(12 * k).text_color(c.blocked).child(v.loadErr))
+        .child(btn("m-retry", "Tentar de novo", (cx) => { loadModels(v, cx); cx.notify(); }))]
+        : roles ? chainsView(v, t, btn, k, c) : form)
+      .children(roles || v.loadErr ? [] : v.models ? v.models.map(row) : [div().px(10).text_size(12 * k).text_color(t.muted).child("Lendo os modelos…")]))
+    // Always there, so a new message is announced; empty, it takes no room.
+    .child(div().id("m-msg").role("status").when(Boolean(v.mMsg), (el) => el.px(14).py(8).border_t(1).border_color(t.border))
+      .text_size(12 * k).text_color(t.muted).child(v.mMsg ?? ""));
 }
 
 // Papéis: each global role with its chain in order. ← moves a model up, × takes it out (the last one stays),
 // "+ modelo" lists the others. Every click saves at once (herdr-models chain).
-function chainsView(v, t, btn) {
-  if (!v.chains) return [div().px(10).text_size(12).text_color(t.muted).child("Lendo…")];
+function chainsView(v, t, btn, k, c) {
+  if (!v.chains) return [div().px(10).text_size(12 * k).text_color(t.muted).child("Lendo os papéis…")];
   const uso = shared("goat-herdr.uso") ?? {}, models = v.models ?? [];
   const save = (cx, role, chain, label) => { v.addTo = null; act(v, cx, ["chain", role, ...chain], `${label}: ${chain.map((x) => tplLabel(x, uso, models)).join(" → ")}`); };
-  const mini = (id, label, tip, onClick) => div().id(id).px(4).rounded(4).cursor_pointer().text_size(11.5).text_color(t.muted)
-    .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).accessibility_label(tip)
-    .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(label);
+  // Small chip buttons, at least 24x24 so ← and × are easy to hit apart.
+  const mini = (id, label, tip, onClick) => Button.new(id).min_w(24).h(24).px(4).flex().items_center().justify_center().rounded(4).cursor_pointer()
+    .text_size(11.5 * k).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).focus((s) => s.bg(t.hover).text_color(t.foreground))
+    .tooltip(tip).accessibility_label(tip).on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(label);
   const allOpts = v.chains.options ?? {};
   const setSpec = (cx, r, x, spec) => act(v, cx, ["model", r.role, x, spec || "padrão"], `${r.label}: ${tplLabel(x, uso, models)} com ${specLabel(spec, allOpts[x] ?? [])}`);
   // The model and effort picker of one agent in one role (Claude and Codex): two rows of choices, each saving at once.
   const picker = (r, x) => {
     const opts = allOpts[x] ?? [], spec = r.models?.[x] ?? "", [id, effort] = spec.split(":");
-    const choice = (key, label, on, pick) => div().id(key).px(7).py(2).rounded(6).cursor_pointer().text_size(11.5).border(1)
+    const choice = (key, label, on, pick) => Button.new(key).px(7).py(2).rounded(6).cursor_pointer().text_size(11.5 * k).border(1)
       .border_color(on ? t.foreground : t.border).text_color(on ? t.foreground : t.muted).bg(on ? t.selected : t.surface)
-      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => pick(cx)).child(label);
+      .hover((s) => s.bg(t.hover)).focus((s) => s.border_color(t.foreground)).accessibility_label(`${label}${on ? " (escolhido)" : ""}`)
+      .on_click((_e, cx) => pick(cx)).child(label);
     const row = (title, items) => h_flex().gap(6).items_start()
-      .child(div().w(52).flex_none().pt(3).text_size(11.5).text_color(t.muted).child(title))
+      .child(div().w(52).flex_none().pt(3).text_size(11.5 * k).text_color(t.muted).child(title))
       .child(h_flex().flex_1().min_w(0).flex_wrap().gap(4).children(items));
     const efforts = opts.find((o) => o.id === id)?.efforts ?? [];
     return v_flex().ml(80).p(8).gap(6).rounded(7).border(1).border_color(t.border)
@@ -231,28 +263,32 @@ function chainsView(v, t, btn) {
         ...opts.map((o) => choice(`pm-${r.role}-${x}-${o.id}`, o.label, o.id === id, (cx) => setSpec(cx, r, x, withModel(spec, o.id, opts))))]))
       .children(id && efforts.length ? [row("Esforço", [choice(`pe-${r.role}-${x}-def`, "padrão", !effort, (cx) => setSpec(cx, r, x, id)),
         ...efforts.map((e) => choice(`pe-${r.role}-${x}-${e}`, e, e === effort, (cx) => setSpec(cx, r, x, `${id}:${e}`)))])] : [])
-      .child(div().text_size(11).text_color(t.muted).child("Padrão: o modelo e o esforço da configuração do próprio agente."));
+      .child(div().text_size(11.5 * k).text_color(t.muted).child("Padrão: o modelo e o esforço da configuração do próprio agente."));
   };
   return v.chains.roles.map((r) => {
     const open = v.addTo === r.role, rest = addable(v.chains.templates, r.chain);
     const picking = r.chain.find((x) => v.pickModel === `${r.role}|${x}`);
     return v_flex().id(`c-${r.role}`).px(10).py(7).gap(6).rounded(7).hover((s) => s.bg(t.hover))
       .child(h_flex().gap(8).items_start()
-        .child(div().w(72).flex_none().pt(3).text_size(13).truncate().child(r.label))
+        .child(div().w(72).flex_none().pt(3).text_size(13 * k).truncate().tooltip(r.label).child(r.label))
         .child(h_flex().flex_1().min_w(0).flex_wrap().gap(4).items_center()
           .children(r.chain.map((x, i) => {
             const name = tplLabel(x, uso, models), why = uso[x.replace(/(-pro)?-dev$/, "")]?.why;
             const opts = allOpts[x], key = `${r.role}|${x}`;
-            return h_flex().id(`c-${r.role}-${x}`).pl(7).pr(3).py(2).gap(3).rounded(6).items_center().border(1).border_color(t.border)
-              .bg(t.surface).text_size(12).tooltip(why ? `${name}: ${why}` : name)
+            // Without a choice the chip shows only ▾: "(padrão)" on every chip was noise.
+            const spec = r.models?.[x], shown = spec ? `(${specLabel(spec, opts)})` : "▾";
+            return h_flex().id(`c-${r.role}-${x}`).pl(7).pr(2).gap(3).rounded(6).items_center().border(1).border_color(t.border)
+              .bg(t.surface).text_size(12 * k).tooltip(why ? `${name}: ${why}` : name)
               .child(div().text_color(t.muted).child(`${i + 1}.`))
-              .child(div().text_color(why ? t.blocked : t.foreground).child(name))
-              .children(opts ? [mini(`mdl-${r.role}-${x}`, `(${specLabel(r.models?.[x], opts)})`, `Escolher o modelo e o esforço de ${name} em ${r.label}`,
+              .child(div().text_color(why ? c.blocked : t.foreground).child(name))
+              // The reason in words too, not only in red.
+              .children(why ? [div().text_color(c.blocked).child(`· ${why}`)] : [])
+              .children(opts ? [mini(`mdl-${r.role}-${x}`, shown, `${spec ? specLabel(spec, opts) : "Modelo padrão"}: escolher o modelo e o esforço de ${name} em ${r.label}`,
                 (cx) => { v.pickModel = v.pickModel === key ? null : key; v.addTo = null; cx.notify(); })] : [])
               .children(i > 0 ? [mini(`up-${r.role}-${x}`, "←", `Passar ${name} para antes`, (cx) => save(cx, r.role, moveEarlier(r.chain, i), r.label))] : [])
               .children(r.chain.length > 1 ? [mini(`rm-${r.role}-${x}`, "×", `Tirar ${name} da cadeia de ${r.label}`, (cx) => save(cx, r.role, r.chain.filter((_y, j) => j !== i), r.label))] : []);
           }))
-          .children(rest.length ? [mini(`add-${r.role}`, open ? "fechar" : "+ modelo", `Pôr outro modelo no fim da cadeia de ${r.label}`, (cx) => { v.addTo = open ? null : r.role; cx.notify(); })] : [])))
+          .children(rest.length ? [mini(`add-${r.role}`, open ? "Fechar" : "+ Modelo", `Pôr outro modelo no fim da cadeia de ${r.label}`, (cx) => { v.addTo = open ? null : r.role; cx.notify(); })] : [])))
       .children(open ? [h_flex().pl(80).flex_wrap().gap(4)
         .children(rest.map((x) => btn(`pick-${r.role}-${x}`, tplLabel(x, uso, models), (cx) => save(cx, r.role, [...r.chain, x], r.label))))] : [])
       .children(picking ? [picker(r, picking)] : []);
