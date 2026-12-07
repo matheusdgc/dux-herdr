@@ -26,8 +26,9 @@ export function teamLabel(name, siblings, labels = {}, gone = null) {
 }
 
 // A CTO's kids grouped by task (the run in <run>-<role>-<agent>), in the order they show up; the others last,
-// as "Outros agentes". No runs: one group with no label, the plain list.
-export function runGroups(kids) {
+// as "Outros agentes". No runs: one group with no label, the plain list. A task is named by its objective
+// (tasks: run -> objective, from the panel's herdr-runs), else by its run id.
+export function runGroups(kids, tasks = {}) {
   const groups = [];
   for (const k of kids) {
     const run = parseRole(k.name)?.[1] ?? null;
@@ -36,8 +37,16 @@ export function runGroups(kids) {
     g.kids.push(k);
   }
   groups.sort((a, b) => (a.run === null) - (b.run === null));
-  for (const g of groups) g.label = g.run ? g.run[0].toUpperCase() + g.run.slice(1) : groups.length > 1 ? "Outros agentes" : null;
+  for (const g of groups) {
+    g.label = g.run ? tasks?.[g.run] || g.run[0].toUpperCase() + g.run.slice(1) : groups.length > 1 ? "Outros agentes" : null;
+    g.title = g.run ? `${tasks?.[g.run] ? `${tasks[g.run]}\n` : ""}tarefa ${g.run} · ${g.kids.length} agente${g.kids.length > 1 ? "s" : ""}` : g.label;
+  }
   return groups;
+}
+
+// The most urgent of some statuses (someone waiting on you first), or null.
+export function topStatus(sts) {
+  return sts.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
 }
 
 function find(node, id) {
@@ -221,35 +230,52 @@ export default class Agents extends View {
   // Live sub-agents of `addr`, depth first, each with the tree lines in front of it.
   tree(all, addr, lead = []) {
     // Under a CTO with tasks, each task gets a header line (head, on its first agent) and its agents one level in.
-    const groups = runGroups(all.filter((k) => k.parent === addr && k.state === "live"));
+    // grp: the task an agent (and everything under it) belongs to, so folding the task hides them all.
+    const groups = runGroups(all.filter((k) => k.parent === addr && k.state === "live"), shared("goat-herdr.tasks"));
     const flat = groups.length === 1 && !groups[0].label;
     return groups.flatMap((g, gi) => {
       const lastG = gi === groups.length - 1;
       const pre = flat ? lead : [...lead, lastG ? "" : "│"];
+      const grp = flat ? null : `task-${addr}-${g.run ?? "outros"}`;
       return g.kids.flatMap((k, i) => {
         const last = i === g.kids.length - 1;
+        const head = !flat && i === 0 ? { id: grp, label: g.label, title: g.title, kids: g.kids, lines: [...lead, lastG ? "└" : "├"] } : null;
         return [
-          { t: k, run: g.run, lines: [...pre, last ? "└" : "├"], head: !flat && i === 0 ? { label: g.label, n: g.kids.length, lines: [...lead, lastG ? "└" : "├"] } : null },
-          ...this.tree(all, k.address, [...pre, last ? "" : "│"]),
+          { t: k, run: g.run, grp, head, lines: [...pre, last ? "└" : "├"] },
+          ...this.tree(all, k.address, [...pre, last ? "" : "│"]).map((s) => ({ ...s, grp: s.grp ?? grp })),
         ];
       });
     });
   }
 
-  // A task's header under its CTO: the run's name and how many agents work on it.
-  runRow(t, h) {
+  // A task's header under its CTO: its name, how many agents work on it and the most urgent one's status.
+  // A click folds the task; the objective and the run id show on hover.
+  runRow(t, h, compact) {
+    const open = !this.folded.has(h.id);
+    const top = topStatus(h.kids.map((k) => kidStatus(k, this.listed)));
     return h_flex()
+      .id(h.id)
       .pl(39)
       .pr(8)
       .h(24)
+      .rounded(8)
       .flex_none()
       .items_center()
       .text_size(11.5)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .tooltip(h.title)
+      .on_click((_e, cx) => {
+        open ? this.folded.add(h.id) : this.folded.delete(h.id);
+        cx.notify();
+      })
       .children(h.lines.map(l => div().self_start().mt(-4).w(9).h(16).mr(4).flex_none()
         .when(Boolean(l), el => el.border_l(1.5).border_color(t.input))
         .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
+      .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).mr(4).flex_none().text_color(t.dim))
       .child(div().flex_1().truncate().font_semibold().text_color(t.muted).child(h.label))
-      .child(div().flex_none().text_color(t.dim).child(String(h.n)));
+      .child(div().flex_none().mr(6).text_color(t.dim).child(String(h.kids.length)))
+      .child(this.status(t, { status: top === "done" ? "idle" : top }, compact));
   }
 
   subRow(t, s, shown, compact) {
@@ -325,7 +351,7 @@ export default class Agents extends View {
       const subs = collapsed ? [] : this.tree(all, a.address);
       const r = row(a, i, subs);
       if (this.folded.has(a.address)) return [r];
-      return [r, ...subs.flatMap((s) => [...(s.head ? [this.runRow(t, s.head)] : []), this.subRow(t, s, shown, byPriority)])];
+      return [r, ...subs.flatMap((s) => [...(s.head ? [this.runRow(t, s.head, byPriority)] : []), ...(s.grp && this.folded.has(s.grp) ? [] : [this.subRow(t, s, shown, byPriority)])])];
     };
 
     // The fold chevron; folded, the count too, colored by the most urgent one.

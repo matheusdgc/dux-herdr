@@ -749,6 +749,9 @@ export default class Orquestracao extends View {
       if (info?.report) reports[x.address] = { report: info.report.replace(/\\/g, "/").replace(/^.*?(?=\.herdr\/)/, ""), verdict: info.verdict ? `${info.verdict}${info.verdict_old ? " (rodada anterior)" : ""}` : null };
     }
     if (JSON.stringify(reports) !== JSON.stringify(shared("goat-herdr.reports") ?? {})) setShared("goat-herdr.reports", reports);
+    // The Agents list names each task under its CTO by the task's objective.
+    const tasks = Object.fromEntries(runs.filter((r) => r.objetivo).map((r) => [r.run, r.objetivo]));
+    if (JSON.stringify(tasks) !== JSON.stringify(shared("goat-herdr.tasks") ?? {})) setShared("goat-herdr.tasks", tasks);
     if (!list.length) { this.closing = null; return null; }
     if (!this.closing) {
       const label = `Fechar ${list.length} termina${list.length > 1 ? "is" : "l"} de quem já entregou`;
