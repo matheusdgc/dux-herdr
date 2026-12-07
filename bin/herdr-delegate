@@ -162,8 +162,11 @@ wait_answer() {
   return 1
 }
 
+# Ready-made models the person removed in Modelos do time: their template stays on disk, so skip them by name.
+removed=" $(python "$(dirname "$0")/herdr-models" removidos 2>/dev/null | tr -d '\r' | tr '\n' ' ') "
 for tpl in "${chain[@]}"; do
   t="$name-${tpl%-dev}"   # hc names max 32 chars: login-front-antigravity
+  case "$removed" in *" ${tpl%-dev} "*) echo "[herdr-delegate] $t: ${tpl%-dev} foi removido em Modelos do time; passando para o próximo" >&2; continue ;; esac
   echo "[herdr-delegate] $t: iniciando" >&2
   tfile="$TPL_DIR/$tpl.md"
   # A chain can name a model this machine never registered (herdr-models): skip it.

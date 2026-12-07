@@ -83,7 +83,7 @@ if ($Respostas) {
   Write-Host ""; Write-Host "5. Agentes que você usa" -ForegroundColor Cyan
   $ans.agentes = @("claude")
   Write-Host "  Claude Code: o CTO usa sempre."
-  foreach ($ag in @(@("deepseek", "opencode", "OpenCode com DeepSeek grátis"), @("antigravity", "agy", "Antigravity (Gemini)"))) {
+  foreach ($ag in @(@("codex", "codex", "Codex (ChatGPT)"), @("antigravity", "agy", "Antigravity (Gemini)"), @("deepseek", "opencode", "OpenCode com DeepSeek grátis"))) {
     if (Get-Command $ag[1] -ErrorAction SilentlyContinue) {
       if (Read-YesNo "  Usar $($ag[2])?" $true) { $ans.agentes += $ag[0] }
     } else { Write-Host "  $($ag[2]): '$($ag[1])' não está instalado, fica de fora." -ForegroundColor DarkGray }
@@ -113,10 +113,10 @@ if ($Respostas) {
       $ans.modelos += @{ nome = $nome; modelo = $model; label = $label }
     }
   }
-  if (Read-YesNo "  Usar outro programa de agente (Codex, Gemini CLI, Aider...)?" $false) {
+  if (Read-YesNo "  Usar outro programa de agente (Gemini CLI, Aider...)?" $false) {
     do {
-      $nome = Read-Text "  Nome curto (ex.: codex)"
-      $cmd = Read-Text "  Comando que abre o agente (ex.: codex --no-daemon)"
+      $nome = Read-Text "  Nome curto (ex.: aider)"
+      $cmd = Read-Text "  Comando que abre o agente (ex.: aider --no-auto-commits)"
       if ($nome -and $cmd) { $ans.modelos += @{ nome = $nome; comando = $cmd; label = (Read-Text "  Nome na tela" $nome) } }
     } while (Read-YesNo "  Outro programa?" $false)
   }

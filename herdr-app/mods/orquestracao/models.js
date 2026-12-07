@@ -2,7 +2,7 @@
 // state (herdr-uso) and the roles that have it in their chain; removes one after a confirmation; adds one from a
 // provider (the model list comes from `opencode models`) or another program. API keys are never typed here: the
 // provider's login opens `opencode auth login` in a tab, where the person types it.
-import { div } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Button, Switch } from "gpui-base";
 import { exec, home, run, props, closeOverlay, shared, setShared } from "herdr";
 import { prefs, stateColors } from "./prefs.js";
@@ -11,6 +11,14 @@ export const PROVIDERS = [["openrouter", "OpenRouter"], ["openai", "OpenAI"], ["
   ["groq", "Groq"], ["mistral", "Mistral"], ["xai", "xAI"], ["deepseek", "DeepSeek API"], ["ollama", "Ollama"],
   ["opencode", "OpenCode Zen"], ["programa", "Outro programa"]];
 const NO_LOGIN = new Set(["ollama", "opencode", "programa"]);
+const CHROME = "mods/workspace-chrome", OWN = "mods/orquestracao/icons";
+const ICON = { x: `${CHROME}/x.svg`, plus: `${CHROME}/plus.svg`, minus: `${CHROME}/minus.svg`, left: `${CHROME}/chevron-left.svg`,
+  down: `${CHROME}/chevron-down.svg`, trash: `${OWN}/trash.svg`, undo: `${OWN}/undo.svg`, retry: `${OWN}/refresh.svg` };
+// An icon alone, or before a word. The button around it carries the name for screen readers and the tooltip.
+const ico = (name, size, color, text) => {
+  const i = svg(ICON[name]).size(size).flex_none().text_color(color);
+  return text ? h_flex().gap(5).items_center().child(i).child(text) : i;
+};
 export const CHANGED = "goat-herdr.models-changed";   // the limits block reads herdr-uso again when this changes
 
 // The short name of a model, as configurar.ps1 suggests it: "openrouter/qwen/qwen3-coder" -> "qwen3coder".
@@ -149,11 +157,12 @@ export function modelsView(v, t) {
   const uso = shared("goat-herdr.uso") ?? {};
   const p = prefs(), k = p.text, c = stateColors(t, p);
   // A real button: Tab reaches it, Enter/Space press it, the focus ring shows. name: what a screen reader says.
-  const btn = (id, label, onClick, strong = false, name = label, selected) => Button.new(id).when(selected !== undefined, (el) => el.selected(selected)).flex_none().px(9).py(3).rounded(6).cursor_pointer().text_size(12 * k)
+  const btn = (id, label, onClick, strong = false, name = label, selected) => Button.new(id).when(selected !== undefined, (el) => el.selected(selected)).flex_none().min_h(24).px(9).py(3).flex().items_center().justify_center().rounded(6).cursor_pointer().text_size(12 * k)
     .border(1).border_color(t.border).bg(strong ? t.selected : t.surface).text_color(strong ? t.foreground : t.muted)
     .hover((s) => s.bg(t.hover).text_color(t.foreground)).focus((s) => s.border_color(t.foreground))
     .accessibility_label(name).when(name !== label, (el) => el.tooltip(name))
     .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(label);
+  const icon = (name, text) => ico(name, 12 * k, t.muted, text);
   const field = (label, state, help) => v_flex().gap(3)
     .child(div().text_size(11.5 * k).text_color(t.muted).child(label))
     .child(Input.new(state).h(32).px(10).rounded(8).border_1().border_color(t.input ?? t.border).bg(t.background).text_size(12.5 * k).text_color(t.foreground).accessibility_label(label))
@@ -166,12 +175,9 @@ export function modelsView(v, t) {
       .child(h_flex().gap(8).items_center()
         .child(div().size(7).flex_none().rounded(4).bg(why ? c.blocked : c.done))
         .child(div().flex_1().min_w(0).truncate().text_size(13 * k).tooltip(m.label).child(m.label))
-        .child(div().flex_none().text_size(11.5 * k).text_color(why ? c.blocked : t.muted).child(why ?? "disponível")))
-      // Who uses it first (what matters), then how it runs; the line wraps instead of cutting.
-      .child(h_flex().gap(8).items_start()
-        .child(div().flex_1().min_w(0).text_size(11.5 * k).text_color(t.muted)
-          .child(`${m.roles.length ? `Usado por ${m.roles.join(", ")}` : "Nenhum papel usa"} · ${m.builtin ? "já vem instalado" : m.comando ?? m.model}`))
-        .children(m.builtin || confirm ? [] : [btn(`rm-${m.name}`, "Remover", (cx) => { v.removing = m.name; v.mMsg = null; cx.notify(); }, false, `Remover ${m.label}`)]))
+        .child(div().flex_none().text_size(11.5 * k).text_color(why ? c.blocked : t.muted).child(why ?? "disponível"))
+        .children(confirm ? [] : [btn(`rm-${m.name}`, icon("trash"), (cx) => { v.removing = m.name; v.mMsg = null; cx.notify(); }, false, `Remover ${m.label}`)]))
+      .child(div().text_size(11.5 * k).text_color(t.muted).child(m.roles.length ? `Usado por ${m.roles.join(", ")}` : "Nenhum papel usa"))
       .children(pz ? [h_flex().gap(6).items_center().flex_wrap().pt(2)
         .child(div().text_size(11.5 * k).text_color(t.muted).child("Pausar perto do limite"))
         .child(Switch.new(`pz-on-${m.name}`).checked(pz.on).accessibility_label(`Pausar o ${m.label} perto do limite`)
@@ -182,16 +188,16 @@ export function modelsView(v, t) {
         .child(div().text_size(11.5 * k).text_color(t.muted).child(pz.on ? "ligada" : "desligada"))
         .children(pz.on ? [["5h", "5 horas", "5 h"], ["semana", "semana", "semana"]].map(([arg, key, label]) => h_flex().gap(3).items_center().pl(4)
           .child(div().text_size(11.5 * k).text_color(t.muted).child(label))
-          .child(btn(`pz-${arg}-down-${m.name}`, "−", step(key, arg, -5), false, `Baixar a pausa de ${label} do ${m.label} (agora ${pz[key]}%)`))
+          .child(btn(`pz-${arg}-down-${m.name}`, icon("minus"), step(key, arg, -5), false, `Baixar a pausa de ${label} do ${m.label} (agora ${pz[key]}%)`))
           .child(div().w(34).text_size(12 * k).flex().justify_center().child(`${pz[key]}%`))
-          .child(btn(`pz-${arg}-up-${m.name}`, "+", step(key, arg, 5), false, `Subir a pausa de ${label} do ${m.label} (agora ${pz[key]}%)`))) : [])] : [])
+          .child(btn(`pz-${arg}-up-${m.name}`, icon("plus"), step(key, arg, 5), false, `Subir a pausa de ${label} do ${m.label} (agora ${pz[key]}%)`))) : [])] : [])
       .children(confirm ? [v_flex().gap(6).pt(2)
         .child(div().text_size(11.5 * k).text_color(c.blocked)
-          .child(`Remover ${m.label}?${m.roles.length ? ` ${m.roles.join(", ")} passam para o próximo da cadeia.` : ""}`))
+          .child(`Remover ${m.label}?${m.roles.length ? ` ${m.roles.join(", ")} passam para o próximo da cadeia.` : ""}${m.builtin ? " Dá para pôr de volta depois, embaixo da lista." : " Para usar de novo, adicione outra vez."}`))
         .child(h_flex().gap(6).justify_end()
           .child(btn(`rm-no-${m.name}`, "Cancelar", (cx) => { v.removing = null; cx.notify(); }))
           // Destructive: its own color, not the filled look of the main action.
-          .child(btn(`rm-yes-${m.name}`, "Remover", (cx) => act(v, cx, ["remove", m.name], `${m.label} removido.`), false, `Remover ${m.label} de vez`)
+          .child(btn(`rm-yes-${m.name}`, "Remover", (cx) => act(v, cx, ["remove", m.name], `${m.label} removido.`), false, `Remover ${m.label}`)
             .border_color(c.blocked).text_color(c.blocked)))] : []);
   };
   const program = v.prov === "programa";
@@ -205,7 +211,7 @@ export function modelsView(v, t) {
     .children(program ? [] : v.catalog === "lendo" ? [div().text_size(11.5 * k).text_color(t.muted).child("Lendo os modelos do OpenCode…")]
       : v.catalog === "erro" ? [v_flex().gap(4).items_start()
         .child(div().text_size(11.5 * k).text_color(c.blocked).child("Não deu para abrir o OpenCode. Confira se ele está instalado e tente de novo."))
-        .child(btn("catalog-retry", "Tentar de novo", (cx) => { v.catalog = null; loadCatalog(v, cx); cx.notify(); }))]
+        .child(btn("catalog-retry", icon("retry", "Tentar de novo"), (cx) => { v.catalog = null; loadCatalog(v, cx); cx.notify(); }))]
       : Array.isArray(v.catalog) && !v.catalog.some((x) => x.startsWith(`${v.prov}/`)) && !NO_LOGIN.has(v.prov)
         ? [v_flex().gap(4).items_start()
           .child(div().text_size(11.5 * k).text_color(c.blocked).child("O OpenCode não lista modelos deste provedor: falta o login (a chave você digita lá, não aqui)."))
@@ -219,12 +225,12 @@ export function modelsView(v, t) {
     .child(h_flex().gap(6).justify_end()
       .child(btn("m-cancel", "Cancelar", (cx) => { v.adding = false; v.mMsg = null; v.formErr = null; cx.notify(); }))
       .child(btn("m-add", "Adicionar", (cx) => add(v, cx), true)))];
-  const roles = v.mTab === "papeis";
+  const roles = v.mTab === "papeis", gone = (v.models ?? []).filter((m) => m.removed);
   return v_flex().id("models").size_full().bg(t.popover ?? t.surface).text_color(t.foreground)
     .child(h_flex().px(14).py(10).gap(8).items_center().border_b(1).border_color(t.border)
       .child(div().flex_1().text_size(14 * k).font_semibold().child("Modelos do time"))
-      .children(v.adding || roles ? [] : [btn("m-new", "+ Adicionar", (cx) => { v.adding = true; v.mMsg = null; loadCatalog(v, cx); cx.notify(); }, true)])
-      .child(btn("close", "Fechar", () => closeOverlay(props().overlay))))
+      .children(v.adding || roles ? [] : [btn("m-new", icon("plus", "Adicionar"), (cx) => { v.adding = true; v.mMsg = null; loadCatalog(v, cx); cx.notify(); }, true, "Adicionar um modelo")])
+      .child(btn("close", icon("x"), () => closeOverlay(props().overlay), false, "Fechar (Esc)")))
     .child(h_flex().px(14).pt(8).gap(4)
       .child(btn("tab-modelos", "Modelos", (cx) => { v.mTab = "modelos"; v.mMsg = null; cx.notify(); }, !roles, "Aba Modelos", !roles))
       .child(btn("tab-papeis", "Papéis", (cx) => { v.mTab = "papeis"; v.adding = false; v.mMsg = null; cx.notify(); }, roles, "Aba Papéis", roles)))
@@ -235,9 +241,15 @@ export function modelsView(v, t) {
     .child(div().id("m-list").flex_1().min_h(0).overflow_y_scrollbar().px(4).py(6)
       .children(v.loadErr ? [v_flex().px(10).gap(6).items_start()
         .child(div().text_size(12 * k).text_color(c.blocked).child(v.loadErr))
-        .child(btn("m-retry", "Tentar de novo", (cx) => { loadModels(v, cx); cx.notify(); }))]
+        .child(btn("m-retry", icon("retry", "Tentar de novo"), (cx) => { loadModels(v, cx); cx.notify(); }))]
         : roles ? chainsView(v, t, btn, k, c) : form)
-      .children(roles || v.loadErr ? [] : v.models ? v.models.map(row) : [div().px(10).text_size(12 * k).text_color(t.muted).child("Lendo os modelos…")]))
+      .children(roles || v.loadErr ? [] : v.models ? v.models.filter((m) => !m.removed).map(row) : [div().px(10).text_size(12 * k).text_color(t.muted).child("Lendo os modelos…")])
+      .children(roles || v.loadErr || !gone.length ? [] : [v_flex().mx(10).mt(6).pt(10).gap(6).border_t(1).border_color(t.border)
+        .child(div().text_size(11.5 * k).text_color(t.muted).child("Removidos"))
+        .children(gone.map((m) => h_flex().gap(8).items_center()
+          .child(div().flex_1().min_w(0).truncate().text_size(12.5 * k).text_color(t.muted).tooltip(m.label).child(m.label))
+          .child(btn(`back-${m.name}`, icon("undo", "Pôr de volta"), (cx) => act(v, cx, ["restore", m.name], `${m.label} de volta. Ponha-o na cadeia dos papéis, na aba Papéis.`),
+            false, `Pôr ${m.label} de volta`))))]))
     // Always there, so a new message is announced; empty, it takes no room.
     .child(div().id("m-msg").role("status").when(Boolean(v.mMsg), (el) => el.px(14).py(8).border_t(1).border_color(t.border))
       .text_size(12 * k).text_color(t.muted).child(v.mMsg ?? ""));
@@ -284,7 +296,7 @@ function chainsView(v, t, btn, k, c) {
             const name = tplLabel(x, uso, models), why = uso[x.replace(/(-pro)?-dev$/, "")]?.why;
             const opts = allOpts[x], key = `${r.role}|${x}`;
             // Without a choice the chip shows only ▾: "(padrão)" on every chip was noise.
-            const spec = r.models?.[x], shown = spec ? `(${specLabel(spec, opts)})` : "▾";
+            const spec = r.models?.[x], shown = spec ? `(${specLabel(spec, opts)})` : ico("down", 11 * k, t.muted);
             return h_flex().id(`c-${r.role}-${x}`).pl(7).pr(2).gap(3).rounded(6).items_center().border(1).border_color(t.border)
               .bg(t.surface).text_size(12 * k).tooltip(why ? `${name}: ${why}` : name)
               .child(div().text_color(t.muted).child(`${i + 1}.`))
@@ -293,10 +305,12 @@ function chainsView(v, t, btn, k, c) {
               .children(why ? [div().text_color(c.blocked).child(`· ${why}`)] : [])
               .children(opts ? [mini(`mdl-${r.role}-${x}`, shown, `${spec ? specLabel(spec, opts) : "Modelo padrão"}: escolher o modelo e o esforço de ${name} em ${r.label}`,
                 (cx) => { v.pickModel = v.pickModel === key ? null : key; v.addTo = null; cx.notify(); })] : [])
-              .children(i > 0 ? [mini(`up-${r.role}-${x}`, "←", `Passar ${name} para antes`, (cx) => save(cx, r.role, moveEarlier(r.chain, i), r.label))] : [])
-              .children(r.chain.length > 1 ? [mini(`rm-${r.role}-${x}`, "×", `Tirar ${name} da cadeia de ${r.label}`, (cx) => save(cx, r.role, r.chain.filter((_y, j) => j !== i), r.label))] : []);
+              .children(i > 0 ? [mini(`up-${r.role}-${x}`, ico("left", 12 * k, t.muted), `Passar ${name} para antes`, (cx) => save(cx, r.role, moveEarlier(r.chain, i), r.label))] : [])
+              .children(r.chain.length > 1 ? [mini(`rm-${r.role}-${x}`, ico("x", 11 * k, t.muted), `Tirar ${name} da cadeia de ${r.label}`, (cx) => save(cx, r.role, r.chain.filter((_y, j) => j !== i), r.label))] : []);
           }))
-          .children(rest.length ? [mini(`add-${r.role}`, open ? "Fechar" : "+ Modelo", `Pôr outro modelo no fim da cadeia de ${r.label}`, (cx) => { v.addTo = open ? null : r.role; cx.notify(); })] : [])))
+          .children(r.chain.length ? [] : [div().pt(3).text_size(11.5 * k).text_color(t.muted).child("Sem modelo próprio: usa a ordem padrão do time.")])
+          .children(rest.length ? [mini(`add-${r.role}`, open ? ico("x", 11 * k, t.muted) : ico("plus", 11 * k, t.muted, "Modelo"),
+            open ? `Fechar a lista de modelos de ${r.label}` : `Pôr outro modelo no fim da cadeia de ${r.label}`, (cx) => { v.addTo = open ? null : r.role; cx.notify(); })] : [])))
       .children(open ? [h_flex().pl(80).flex_wrap().gap(4)
         .children(rest.map((x) => btn(`pick-${r.role}-${x}`, tplLabel(x, uso, models), (cx) => save(cx, r.role, [...r.chain, x], r.label))))] : [])
       .children(picking ? [picker(r, picking)] : []);

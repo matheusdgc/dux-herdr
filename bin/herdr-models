@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """herdr-models: os modelos de LLM que o time do Goat Herdr pode usar, além dos templates prontos
-(claude-dev, deepseek-dev, antigravity-dev). Cada modelo cadastrado vira um template <nome>-dev
+(claude-dev, codex-dev, antigravity-dev, deepseek-dev). Cada modelo cadastrado vira um template <nome>-dev
 que os papéis usam na cadeia (chain:) e o herdr-delegate roda com failover.
 
 - Pelo OpenCode (padrão): qualquer provedor que o OpenCode conhece, como OpenRouter, OpenAI,
@@ -14,7 +14,9 @@ Uso:
   herdr-models list [--json]       --json: para o painel, com os papéis que usam cada modelo
   herdr-models add <nome> <provedor/modelo> [--label "Nome na tela"] [--descricao "..."]
   herdr-models add <nome> --comando "<linha de comando>" [--label ...] [--descricao ...]
-  herdr-models remove <nome>
+  herdr-models remove <nome>       qualquer modelo, os prontos inclusive (ficam escondidos); sai das cadeias dos papéis
+  herdr-models restore <nome>      põe de volta um modelo pronto removido
+  herdr-models removidos           os modelos prontos removidos, um por linha (usado pelo herdr-delegate)
   herdr-models sync                 regrava os templates a partir do models.json
   herdr-models chain [--json]       a cadeia de modelos de cada papel global (roles/*.md)
   herdr-models chain <papel> <template>...   grava a cadeia do papel, na ordem (ex.: chain back qwen-dev claude-dev)
@@ -29,7 +31,7 @@ from pathlib import Path
 
 CORE = Path(os.environ.get('HERDR_CORE_DIR') or Path(os.environ.get('APPDATA', Path.home() / 'AppData/Roaming')) / 'herdr-core')
 NAME = re.compile(r'^[a-z][a-z0-9]{1,10}$')
-BUILTIN = {'claude': 'Claude Code', 'deepseek': 'OpenCode com DeepSeek', 'antigravity': 'Antigravity (Gemini)', 'cto': 'CTO'}
+BUILTIN = {'claude': 'Claude Code', 'codex': 'Codex (ChatGPT)', 'antigravity': 'Antigravity (Gemini)', 'deepseek': 'OpenCode com DeepSeek', 'cto': 'CTO'}
 MARK = '<!-- herdr-models: gerado; edite com herdr-models, não à mão -->'
 BODY = """Você é um agente filho coordenado pelo Herdr (`hc`). Siga a tarefa abaixo exatamente no escopo dado.
 
@@ -41,16 +43,28 @@ BODY = """Você é um agente filho coordenado pelo Herdr (`hc`). Siga a tarefa a
 """
 
 
-def load():
+def load_all():
     try:
-        return json.loads((CORE / 'models.json').read_text(encoding='utf-8')).get('models', {})
+        return json.loads((CORE / 'models.json').read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return {}
 
 
-def save(models):
+def load():
+    return load_all().get('models', {})
+
+
+def removed():
+    """The ready-made models the person removed: hidden and out of the chains, the template file kept."""
+    return [n for n in load_all().get('removidos', []) if n in BUILTIN]
+
+
+def save(models, removidos=None):
     CORE.mkdir(parents=True, exist_ok=True)
-    (CORE / 'models.json').write_text(json.dumps({'models': models}, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    data = {**load_all(), 'models': models}
+    if removidos is not None:
+        data['removidos'] = sorted(set(removidos))
+    (CORE / 'models.json').write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 
 
 def pretty(model):
@@ -81,7 +95,8 @@ def sync(models):
         if MARK in f.read_text(encoding='utf-8', errors='replace') and f.stem[:-4] not in models:
             f.unlink()
     for name, m in models.items():
-        (tdir / f'{name}-dev.md').write_text(template_text(name, m), encoding='utf-8', newline='\n')
+        if name not in BUILTIN:   # an old registration under a ready-made name (Codex) keeps the ready template
+            (tdir / f'{name}-dev.md').write_text(template_text(name, m), encoding='utf-8', newline='\n')
 
 
 def label(template, models):
@@ -125,15 +140,17 @@ def listing(models):
         meta = dict(re.findall(r'^(label|chain):\s*(.+?)\s*$', head, re.M))
         for t in meta.get('chain', '').split():
             uso.setdefault(re.sub(r'(-pro)?-dev$', '', t), []).append(meta.get('label') or f.stem.capitalize())
-    out = [{'name': n, 'template': f'{n}-dev', 'label': title, 'model': None, 'comando': None, 'builtin': True, 'roles': uso.get(n, [])}
-           for n, title in BUILTIN.items() if n != 'cto']
+    rem = removed()
+    out = [{'name': n, 'template': f'{n}-dev', 'label': title, 'model': None, 'comando': None, 'builtin': True,
+            'removed': n in rem, 'roles': uso.get(n, [])} for n, title in BUILTIN.items() if n != 'cto']
     return out + [{'name': n, 'template': f'{n}-dev', 'label': m['label'], 'model': m.get('model'), 'comando': m.get('comando'),
-                   'builtin': False, 'roles': uso.get(n, [])} for n, m in models.items()]
+                   'builtin': False, 'removed': False, 'roles': uso.get(n, [])} for n, m in models.items() if n not in BUILTIN]
 
 
 def templates():
     """Os templates de agente que uma cadeia pode usar (o do CTO fica de fora)."""
-    return sorted(f.stem for f in (CORE / 'templates').glob('*-dev.md'))
+    gone = {f'{n}-dev' for n in removed()}
+    return sorted(f.stem for f in (CORE / 'templates').glob('*-dev.md') if f.stem not in gone)
 
 
 def chains():
@@ -166,6 +183,39 @@ def set_chain(role, chain):
     head = re.sub(r'^chain:.*$', line, head, flags=re.M) if re.search(r'^chain:', head, re.M) else f'{head}\n{line}'
     f.write_text(head + sep + body, encoding='utf-8', newline='\n')
     print(f'{role}: {" ".join(chain)}')
+
+
+def drop_from_chains(tpl):
+    """Takes a template out of every global role's chain and models line. A role left with no chain uses the default order."""
+    for f in sorted((CORE / 'roles').glob('*.md')):
+        txt = f.read_text(encoding='utf-8', errors='replace')
+        if not txt.startswith('---'):
+            continue
+        head, sep, body = txt.partition('\n---')
+        new = re.sub(r'^chain:(.*)$', lambda m: ('chain: ' + ' '.join(t for t in m[1].split() if t != tpl)).rstrip(), head, flags=re.M)
+        new = re.sub(r'^models:(.*)$', lambda m: ('models: ' + ' '.join(kv for kv in m[1].split() if kv.split('=', 1)[0] != tpl)).rstrip(),
+                     new, flags=re.M)
+        new = re.sub(r'\nmodels:$', '', new, flags=re.M)
+        if new != head:
+            f.write_text(new + sep + body, encoding='utf-8', newline='\n')
+
+
+def remove(name, models):
+    if name in models:
+        del models[name]; save(models); sync(models)
+    elif name in BUILTIN and name != 'cto':
+        save(models, removed() + [name])
+    else:
+        sys.exit(f'não cadastrado: {name}')
+    drop_from_chains(f'{name}-dev')
+    print(f'{name}-dev removido')
+
+
+def restore(name):
+    if name not in removed():
+        sys.exit(f'{name} não foi removido')
+    save(load(), [n for n in removed() if n != name])
+    print(f'{name}-dev de volta (ponha-o na cadeia dos papéis que devem usá-lo)')
 
 
 CODEX_CACHE = Path.home() / '.codex/models_cache.json'   # the models Codex lists, with their efforts
@@ -278,9 +328,9 @@ def variant(tpl, spec):
 def show(models):
     print(f'{"template":<16}{"modelo":<34}{"na tela"}')
     for name, title in BUILTIN.items():
-        if name != 'cto':
+        if name != 'cto' and name not in removed():
             print(f'{name + "-dev":<16}{"(pronto)":<34}{title}')
-    for name, m in models.items():
+    for name, m in ((n, m) for n, m in models.items() if n not in BUILTIN):
         print(f'{name + "-dev":<16}{(m.get("comando") or m.get("model") or "")[:33]:<34}{m["label"]}')
 
 
@@ -291,18 +341,24 @@ def self_test():
         CORE = Path(t)
         (CORE / 'templates').mkdir()
         (CORE / 'templates/claude-dev.md').write_text('---\nname: claude-dev\ncommand: claude\n---\nx', encoding='utf-8')
+        (CORE / 'templates/codex-dev.md').write_text('---\nname: codex-dev\ncommand: codex --no-daemon\n---\nx', encoding='utf-8')
         models = load()
         add(['gpt55', 'openai/gpt-5.5'], models)
         add(['qwen', 'openrouter/qwen/qwen3-coder', '--label', 'Qwen3 Coder'], models)
-        add(['codex', '--comando', 'codex --no-daemon -m gpt-5.5', '--label', 'Codex'], models)
+        add(['meucodex', '--comando', 'codex --no-daemon -m gpt-5.5', '--label', 'Codex'], models)
         txt = (CORE / 'templates/gpt55-dev.md').read_text(encoding='utf-8')
         assert "command: OPENCODE_CONFIG_CONTENT='{\"model\":\"openai/gpt-5.5\"}' opencode --standalone" in txt, txt
-        assert 'command: codex --no-daemon -m gpt-5.5' in (CORE / 'templates/codex-dev.md').read_text(encoding='utf-8')
+        assert 'command: codex --no-daemon -m gpt-5.5' in (CORE / 'templates/meucodex-dev.md').read_text(encoding='utf-8')
+        # O Codex é pronto: um cadastro antigo com o nome dele não troca o template nem aparece duas vezes.
+        reg = load(); reg['codex'] = {'label': 'Codex velho', 'comando': 'codex -m velho'}; save(reg); sync(reg)
+        assert (CORE / 'templates/codex-dev.md').read_text(encoding='utf-8').endswith('codex --no-daemon\n---\nx')
+        assert [m['name'] for m in listing(load())].count('codex') == 1
+        reg = load(); del reg['codex']; save(reg)
         assert label('gpt55-dev', load()) == 'GPT-5.5' and label('qwen-dev', load()) == 'Qwen3 Coder'
         assert label('claude-dev', load()) == ''
         models = load(); del models['qwen']; save(models); sync(models)
         assert not (CORE / 'templates/qwen-dev.md').exists() and (CORE / 'templates/claude-dev.md').exists()
-        for bad in (['Bad', 'x/y'], ['claude', 'x/y'], ['abcdefghijkl', 'x/y']):
+        for bad in (['Bad', 'x/y'], ['claude', 'x/y'], ['codex', 'x/y'], ['abcdefghijkl', 'x/y']):
             try:
                 add(bad, load()); raise AssertionError(f'aceitou {bad}')
             except SystemExit:
@@ -313,11 +369,12 @@ def self_test():
         (CORE / 'roles/back.md').write_text('---\nname: back\nlabel: Back\nchain: gpt55-dev claude-dev\n---\nx', encoding='utf-8')
         (CORE / 'roles/qa.md').write_text('---\nname: qa\nchain: claude-dev\n---\nx', encoding='utf-8')
         got = {m['name']: m for m in listing(load())}
-        assert list(got) == ['claude', 'deepseek', 'antigravity', 'gpt55', 'codex'], list(got)
+        assert list(got) == ['claude', 'codex', 'antigravity', 'deepseek', 'gpt55', 'meucodex'], list(got)
         assert got['claude']['builtin'] and got['claude']['roles'] == ['Back', 'Qa'], got['claude']
         assert got['gpt55'] == {'name': 'gpt55', 'template': 'gpt55-dev', 'label': 'GPT-5.5', 'model': 'openai/gpt-5.5',
-                                'comando': None, 'builtin': False, 'roles': ['Back']}, got['gpt55']
-        assert got['codex']['comando'] == 'codex --no-daemon -m gpt-5.5' and got['codex']['roles'] == []
+                                'comando': None, 'builtin': False, 'removed': False, 'roles': ['Back']}, got['gpt55']
+        assert got['meucodex']['comando'] == 'codex --no-daemon -m gpt-5.5' and got['meucodex']['roles'] == []
+        assert got['codex']['builtin'] and got['codex']['label'] == 'Codex (ChatGPT)'
         # chain (o seletor de modelos de cada papel no painel): lista e grava a cadeia, só com templates que existem.
         (CORE / 'roles/workflows.md').write_text('# Workflows\nsem frontmatter', encoding='utf-8')
         (CORE / 'roles/po.md').write_text('---\nname: po\nlabel: PO\n---\ncorpo do papel\n', encoding='utf-8')
@@ -334,7 +391,7 @@ def self_test():
                 set_chain(*bad); raise AssertionError(f'aceitou {bad}')
             except SystemExit:
                 pass
-        assert templates() == ['claude-dev', 'codex-dev', 'gpt55-dev'], templates()
+        assert templates() == ['claude-dev', 'codex-dev', 'gpt55-dev', 'meucodex-dev'], templates()
         # model (modelo e esforço de cada papel): as opções do Claude e do Codex, gravadas no papel.
         global CODEX_CACHE
         CODEX_CACHE = CORE / 'models_cache.json'
@@ -364,7 +421,7 @@ def self_test():
         assert v == 'var-codex-gpt-6-2-sol-high', v
         txt = (CORE / f'templates/{v}.md').read_text(encoding='utf-8')
         assert f'name: {v}\n' in txt and 'command: codex --no-daemon -m gpt-6.2-sol -c model_reasoning_effort=high\n' in txt, txt
-        assert 'herdr-models: gerado' in txt and templates() == ['claude-dev', 'codex-dev', 'gpt55-dev']
+        assert 'herdr-models: gerado' in txt and templates() == ['claude-dev', 'codex-dev', 'gpt55-dev', 'meucodex-dev']
         # Antigravity: os modelos do `agy models` (cada um já com o esforço no nome), guardados por um dia.
         global AGY_CACHE
         AGY_CACHE = CORE / 'agy-models.txt'
@@ -375,6 +432,26 @@ def self_test():
         assert flags('antigravity-dev', 'gemini-4-hydrogen-low') == '--model gemini-4-hydrogen-low'
         v = variant('antigravity-dev', 'gemini-4-hydrogen-low')
         assert 'command: agy --mode accept-edits --model gemini-4-hydrogen-low\n' in (CORE / f'templates/{v}.md').read_text(encoding='utf-8')
+        # remove: qualquer modelo sai, os prontos inclusive (ficam escondidos e voltam com restore), e sai das cadeias.
+        set_chain('back', ['gpt55-dev', 'claude-dev'])
+        set_model('back', 'claude-dev', 'claude-sonnet-5-5')
+        remove('claude', load())
+        got = listing(load())
+        assert [m['name'] for m in got if m['removed']] == ['claude'] and 'claude' in [m['name'] for m in got], got
+        assert 'claude-dev' not in templates() and removed() == ['claude'], (templates(), removed())
+        assert chains()[0]['chain'] == ['gpt55-dev'] and chains()[0]['models'] == {}, chains()[0]
+        assert chains()[2]['chain'] == [], chains()[2]   # qa só tinha o Claude: fica sem cadeia e usa a ordem padrão
+        assert (CORE / 'templates/claude-dev.md').exists()   # o arquivo fica: atualizar o Goat Herdr não traz de volta
+        assert load()['gpt55'], 'remover um pronto não apaga os cadastrados'
+        restore('claude')
+        assert removed() == [] and 'claude-dev' in templates()
+        remove('gpt55', load())
+        assert 'gpt55' not in load() and chains()[0]['chain'] == [], chains()[0]
+        for bad in ('naoexiste', 'cto'):
+            try:
+                remove(bad, load()); raise AssertionError(f'removeu {bad}')
+            except SystemExit:
+                pass
     print('self-test ok')
 
 
@@ -390,9 +467,11 @@ if __name__ == '__main__':
     elif cmd == 'add':
         add(a[1:], models)
     elif cmd == 'remove' and len(a) == 2:
-        if a[1] not in models:
-            sys.exit(f'não cadastrado: {a[1]}')
-        del models[a[1]]; save(models); sync(models); print(f'{a[1]}-dev removido')
+        remove(a[1], models)
+    elif cmd == 'restore' and len(a) == 2:
+        restore(a[1])
+    elif cmd == 'removidos':
+        print('\n'.join(removed()))
     elif cmd == 'chain' and len(a) <= 2:
         print(json.dumps({'roles': chains(), 'templates': templates(), 'options': options()}, ensure_ascii=False)) if '--json' in a \
             else [print(f'{c["role"]:<10}{" ".join(c["chain"]) or "(sem cadeia)"}') for c in chains()]
