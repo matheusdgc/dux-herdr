@@ -37,7 +37,9 @@ export function addable(templates, chain) {
 export function specLabel(spec, opts) {
   if (!spec) return "padrão";
   const [id, effort] = spec.split(":");
-  return [opts.find((o) => o.id === id)?.label ?? id, effort].filter(Boolean).join(" ");
+  // A Claude alias ("opus") is its newest model: the plain id, not the 1M-context one.
+  const o = opts.find((x) => x.id === id) ?? opts.find((x) => x.id.startsWith(`claude-${id}-`) && !x.id.includes("["));
+  return [o?.label ?? id, effort].filter(Boolean).join(" ");
 }
 
 // Another model for the role, keeping the effort when the new model has it.

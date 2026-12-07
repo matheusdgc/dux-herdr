@@ -225,6 +225,10 @@ def role_info(d, role):
         a = json.loads((d / f'{role}.agent.json').read_text(encoding='utf-8'))
         info['agent'] = a.get('agent', '').replace('-pro', '') or None
         info['model'] = a.get('model') or None
+        # The chain's first agent the day of the task (herdr-delegate "first"); an older agent.json has none.
+        # A task newer than the record is a new round: that record is the last round's, so the chain decides.
+        if not task.exists() or (d / f'{role}.agent.json').stat().st_mtime >= task.stat().st_mtime:
+            info['first'] = re.sub(r'(-pro)?-dev$', '', a.get('first') or '') or None
     except (OSError, ValueError):
         pass
     info['_task'] = task.stat().st_mtime if task.exists() else None
@@ -276,7 +280,7 @@ def scan(folders, limit=8):
             files = list(d.iterdir())
             mtime = max([p.stat().st_mtime for p in files] or [d.stat().st_mtime])
             project = project_of(f)
-            roles = [{**r, **role_meta(r['role'], project)} for r in (role_info(d, n) for n in role_names(d, project)) if r]
+            roles = [{**r, **role_meta(r['role'], project), **({'agent_first': r['first']} if 'first' in r else {})} for r in (role_info(d, n) for n in role_names(d, project)) if r]
             if not roles:
                 continue
             team = Path(project) / '.herdr/team.md' 
@@ -410,7 +414,8 @@ def self_test():
         runs = Path(t) / 'proj/.herdr/runs'
         for rel, txt in {'chat/back.md': 'ok', 'chat/cto.json': '{"address": "t9", "name": "cto-x"}',
                          'chat/back.agent.json': '{"agent": "claude"}',
-                         'chat-anexos/back.md': 'ok', 'outra/front.md': 'ok'}.items():
+                         'chat-anexos/back.md': 'ok', 'outra/front.md': 'ok',
+                         'outra/front.agent.json': '{"agent": "claude", "first": "deepseek"}'}.items():
             (runs / rel).parent.mkdir(parents=True, exist_ok=True)
             (runs / rel).write_text(txt, encoding='utf-8')
         got = {r['run']: r['cto'] for r in scan([Path(t) / 'proj'], limit=None) if r['folder'].startswith(t)}
@@ -418,6 +423,16 @@ def self_test():
         # Palpite de modelo: o papel sem agent.json usa o agente do mesmo papel em outro run da mesma tarefa.
         back = {r['run']: r['roles'][0] for r in scan([Path(t) / 'proj'], limit=None) if r['folder'].startswith(t) and r['run'] != 'outra'}
         assert back['chat'].get('agent') == 'claude' and back['chat-anexos'].get('agent_guess') == 'claude', back
+        # Troca de agente: o primeiro da cadeia no dia da tarefa (agent.json "first"), não o de hoje; sem registro, sem aviso.
+        firsts = {r['run']: r['roles'][0].get('agent_first') for r in scan([Path(t) / 'proj'], limit=None) if r['folder'].startswith(t)}
+        assert firsts['outra'] == 'deepseek' and firsts['chat'] is None, firsts
+        # Rodada nova (a tarefa é mais nova que o agent.json): o registro é da rodada anterior e não vale.
+        d2 = runs / 'nova'; d2.mkdir()
+        (d2 / 'front.agent.json').write_text('{"agent": "claude", "first": "deepseek"}', encoding='utf-8')
+        (d2 / 'front.task.md').write_text('x', encoding='utf-8')
+        os.utime(d2 / 'front.agent.json', (1, 1))
+        nova = [r['roles'][0] for r in scan([Path(t) / 'proj'], limit=None) if r['run'] == 'nova'][0]
+        assert nova.get('agent_first') != 'deepseek', nova
     # Rodadas: a revisão anterior a uma tarefa nova é da rodada anterior, e quem refaz aparece.
     with tempfile.TemporaryDirectory() as t:
         d = Path(t) / 'proj/.herdr/runs/r'

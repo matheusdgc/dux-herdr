@@ -21,6 +21,26 @@ export function teamOrder(kids, paneList) {
   }).sort((a, b) => a.r - b.r).map(({ c, gone }) => ({ c, gone }));
 }
 
+// A team's tabs split by task (the run in <run>-<role>-<agent>), tasks in tab order, the tabs outside a task
+// last as "Outros agentes"; each task in teamOrder. A task is named by its objective (tasks: run -> objective,
+// from the panel), else by its run id. Returns [{ run, label, title, items: teamOrder(...) }].
+export function taskOrder(kids, paneList, tasks = {}) {
+  const groups = [];
+  for (const c of kids) {
+    const run = parseRole(c.name)?.[1] ?? null;
+    let g = groups.find((x) => x.run === run);
+    if (!g) groups.push((g = { run, kids: [] }));
+    g.kids.push(c);
+  }
+  groups.sort((a, b) => (a.run === null) - (b.run === null));
+  return groups.map(({ run, kids: ks }) => ({
+    run,
+    label: run ? tasks?.[run] || run[0].toUpperCase() + run.slice(1) : groups.length > 1 ? "Outros agentes" : null,
+    title: run ? `${tasks?.[run] ? `${tasks[run]}\n` : ""}tarefa ${run}` : null,
+    items: teamOrder(ks, paneList),
+  }));
+}
+
 // The panel's report and verdict for a role terminal (goat-herdr.reports), as an extra tooltip line.
 const reportHint = (addr) => { const r = (shared("goat-herdr.reports") ?? {})[addr]; return r ? `\nRelatório: ${r.report}${r.verdict ? ` · ${r.verdict}` : ""}` : ""; };
 
@@ -231,14 +251,19 @@ export default class Tabs extends View {
       const open = this.open.has(c.id);
       slots.push({ c, i, g, kids, open });
       if (this.closing === c.id) slots.push({ c, i, g, kids, ask: true });
-      const names = kids.map((k) => k.name), labels = shared("orquestracao.roles");
-      for (const { c: k, gone } of teamOrder(kids, panes())) if (open || k.active) {
-        slots.push({ c: k, i: shown.indexOf(k), g, gone, short: teamLabel(k.name, names, labels, gone) });
+      // Open, each task starts with its name; a role then only says its role ("QA"), not its task.
+      const labels = shared("orquestracao.roles");
+      for (const task of taskOrder(kids, panes(), shared("goat-herdr.tasks"))) {
+        const names = task.items.map((x) => x.c.name);
+        if (open && task.label) slots.push({ c, g, task });
+        for (const { c: k, gone } of task.items) if (open || k.active) {
+          slots.push({ c: k, i: shown.indexOf(k), g, gone, short: teamLabel(k.name, names, labels, gone) });
+        }
       }
     });
     if (this.closing && !kidsOf[this.closing]) this.closing = null;
     this.widths[slots.length] = 26;   // the + button
-    const activeSlot = slots.findIndex((x) => !x.kids && x.c.active);
+    const activeSlot = slots.findIndex((x) => !x.kids && !x.task && x.c.active);
     if (selected !== this.selected || activeSlot !== this.selectedIndex) {
       this.selected = selected;
       this.selectedIndex = activeSlot;
@@ -301,7 +326,10 @@ export default class Tabs extends View {
             .when(first, (el) => el.rounded_l(9).pl(2)).when(last, (el) => el.rounded_r(9).pr(2).mr(3))
             .when(Boolean(x.g) && first && n > 0, (el) => el.ml(3))
             .on_size_change((size) => { this.widths[n] = size.width / settings().zoom; })
-            .child(x.ask ? this.closeAsk(t, x.c, x.kids, stop) : x.kids ? this.groupChip(t, x.c, x.kids, x.open, stop) : item(x.c, x.i, x.short, Boolean(x.g), x.gone));
+            .child(x.ask ? this.closeAsk(t, x.c, x.kids, stop) : x.kids ? this.groupChip(t, x.c, x.kids, x.open, stop)
+              : x.task ? div().id(`task-${x.c.id}-${x.task.run ?? "outros"}`).ml(4).pl(6).pr(2).max_w(140).truncate().border_l(1).border_color(t.border)
+                .text_size(11.5).font_semibold().text_color(t.dim).when(Boolean(x.task.title), (el) => el.tooltip(x.task.title)).child(x.task.label)
+              : item(x.c, x.i, x.short, Boolean(x.g), x.gone));
         }))
         .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))   // goat-abas: the + right after the last tab
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))

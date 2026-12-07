@@ -77,6 +77,7 @@ name=$1 cwd=$2 task=$3
 [ -n "$name" ] && [ -n "$cwd" ] && [ -n "$task" ] || { sed -n '6,9p' "$0"; exit 64; }
 # antigravity-dev last: agy asks approval for every terminal command, which stalls an unattended chain.
 chain=(${CHAIN:-deepseek-dev claude-dev antigravity-dev})
+first_tpl=${chain[0]}   # the role's first choice, before quota reorders the chain: the panel's "X no lugar de Y"
 report=""; [ -n "$HC_TERMINAL_ID" ] && report=" Endereço do pai para hc send: $HC_TERMINAL_ID."
 prompt="Tarefa \"$name\": $task$report"
 prev=""
@@ -251,8 +252,8 @@ $prompt" 2>&1)
     model=$(echo "$screen" | grep -oE "$fam" | tail -1)
     # Any other model (OpenRouter, OpenAI, ...): the name registered with herdr-models.
     [ -z "$model" ] && model=$(python "$(dirname "$0")/herdr-models" label "$tpl" 2>/dev/null | tr -d '\r"')
-    printf '{"agent":"%s","model":"%s","terminal":"%s"}
-' "${tpl%-dev}" "$model" "$t" > "$HERDR_AGENT_FILE" 2>/dev/null
+    printf '{"agent":"%s","model":"%s","terminal":"%s","first":"%s"}
+' "${tpl%-dev}" "$model" "$t" "${first_tpl%-dev}" > "$HERDR_AGENT_FILE" 2>/dev/null
   fi
   echo "$t"; exit 0
 done
