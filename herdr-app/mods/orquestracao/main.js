@@ -12,7 +12,7 @@ import { exec, hc, home, spaces, panes, terminals, run, theme, window, readTextF
 import { modelOf, modelTag } from "./model.js";
 import { initModels, modelsView, CHANGED } from "./models.js";
 import { prefs, setPref, resetPrefs, stateColors, splitArgs, splitCanvas, openCanvas, orderRuns, toggleRole } from "./prefs.js";
-import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName, isCto, roleTarget, failWord, fixRequest, readStatus, forHow, nowDoing, readQuestions, proseAsk, dismissAsk } from "./team.js";
+import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName, isCto, roleTarget, failWord, fixRequest, readStatus, forHow, nowDoing, readQuestions, proseAsk, dismissAsk, isSide, sideAgents, onDialog } from "./team.js";
 
 const c_blocked = (t, p) => stateColors(t, p).blocked;
 const ASKED = new Set();   // runs whose failed review was already sent to the CTO (askFix)
@@ -50,11 +50,25 @@ async function pollStuck() {
     } catch { /* gone between listing and reading */ }
   }
   for (const a of [...STUCK]) if (!terminals().some((t) => t.address === a && unstarted(t))) STUCK.delete(a);
+  await pollDialogs();
 }
-const isBlocked = (t) => t.status === "blocked" || t.status === "error" || STUCK.has(t.address);
+// Agents a CTO opened outside a run (ux-bunshin, upsell) often have no status: their screen says when
+// they stop at a dialog (an MCP server, trust this folder, a permission).
+const ON_DIALOG = new Set();
+async function pollDialogs() {
+  const all = terminals(), side = all.filter((t) => t.state === "live" && t.status !== "working" && isSide(t, all));
+  for (const t of side) {
+    try {
+      if (onDialog((await hc(["read", t.address, "--lines", "30"])).stdout)) ON_DIALOG.add(t.address);
+      else ON_DIALOG.delete(t.address);
+    } catch { /* gone between listing and reading */ }
+  }
+  for (const a of [...ON_DIALOG]) if (!side.some((t) => t.address === a)) ON_DIALOG.delete(a);
+}
+const isBlocked = (t) => t.status === "blocked" || t.status === "error" || STUCK.has(t.address) || ON_DIALOG.has(t.address);
 
 function waitingAgents(all) {
-  return all.filter((t) => t.state === "live" && ((isBlocked(t) && (isCto(t) || !!roleName(t.name))) || (isCto(t) && !!proseAsk(t))));
+  return all.filter((t) => t.state === "live" && ((isBlocked(t) && (isCto(t) || !!roleName(t.name) || isSide(t, all))) || (isCto(t) && !!proseAsk(t))));
 }
 const waiting = (all) => waitingAgents(all).length;
 
@@ -239,7 +253,7 @@ export default class Orquestracao extends View {
   init(_props, cx) {
     this.role = props()?.role ?? "panel";
     if (this.role === "toggle" && !checking())
-      cx.timer.every(3000, (cx) => cx.spawn(async (cx) => { const n = STUCK.size; await pollStuck(); if (STUCK.size !== n) cx.notify(); }));
+      cx.timer.every(3000, (cx) => cx.spawn(async (cx) => { const n = STUCK.size + ON_DIALOG.size * 1000; await pollStuck(); if (STUCK.size + ON_DIALOG.size * 1000 !== n) cx.notify(); }));
     if (this.role === "toggle" && props()?.side === "left" && !checking()) {
       // Before the tabs (which end in the window buttons), the block is as wide as what it shows: no gap.
       cx.timer.every(1500, () => {
@@ -279,7 +293,7 @@ export default class Orquestracao extends View {
     cx.timer.every(2500, (cx) => { if (window()?.visible !== false && !this.doc) this.readScreens(cx); });
     this.asks = {};             // address -> { kind, msg, since } of an agent waiting for the person
     cx.timer.every(3000, (cx) => { if (window()?.visible !== false && !this.doc) this.readAsks(cx); });
-    cx.timer.every(3000, (cx) => cx.spawn(async (cx) => { const n = STUCK.size; await pollStuck(); if (STUCK.size !== n) cx.notify(); }));
+    cx.timer.every(3000, (cx) => cx.spawn(async (cx) => { const n = STUCK.size + ON_DIALOG.size * 1000; await pollStuck(); if (STUCK.size + ON_DIALOG.size * 1000 !== n) cx.notify(); }));
     this.readAsks(cx);
     cx.timer.every(3000, (cx) => { if (window()?.visible !== false && !this.doc) this.pollStatus(cx); });
     this.pollStatus(cx);
@@ -565,6 +579,28 @@ export default class Orquestracao extends View {
       .when(open, (el) => el.children(list.map((r) => this.runCard(t, p, r, all, 1, inGroup))));
   }
 
+  // "Outros agentes": what the CTO opened outside a run (a /bunshin session, a helper), each with its
+  // state and a click to its terminal; nothing when there is none.
+  sideSection(t, p, all, cto) {
+    const list = sideAgents(all, cto);
+    if (!list.length) return null;
+    const k = p.text;
+    return v_flex().pt(2)
+      .child(div().mx(6).px(6).py(3).text_size(12 * k).text_color(t.muted).child(`Outros agentes · ${list.length}`))
+      .children(list.map((x) => {
+        const st = isBlocked(x) ? ["blocked", ON_DIALOG.has(x.address) ? "aviso na tela" : "esperando você"]
+          : x.status === "working" ? ["working", "trabalhando"] : ["idle", "parado"];
+        const go = () => run("agent.focus", { terminal: x.address });
+        return h_flex().id(`side-${x.address}`).mx(6).px(6).py(3).gap(8).rounded(6).items_center().cursor_pointer()
+          .when(this.navItem(`side-${x.address}`, go), (el) => el.bg(t.selected))
+          .hover((s) => s.bg(t.hover)).on_click(go).tooltip("Ir ao terminal")
+          .child(this.dot(t, p, st[0]))
+          .child(div().flex_1().min_w(0).truncate().text_size(12.5 * k).text_color(t.foreground).child(x.name ?? x.address))
+          .child(div().flex_none().text_size(11 * k).text_color(st[0] === "blocked" ? c_blocked(t, p) : t.muted)
+            .child([st[1], x.agent].filter(Boolean).join(" · ")));
+      }));
+  }
+
   // What each waiting agent asks: hc get gives the question (status.msg) and since when (status_ms).
   readAsks(cx) {
     if (this.asking || !prefs().showWaiting) return;
@@ -603,10 +639,11 @@ export default class Orquestracao extends View {
         const rn = roleName(x.name), role = rn && [null, rn.run, rn.role, rn.agent];
         const who = isCto(x) ? (x.name ?? x.address) : role ? `${knownRoles()[role[2]] ?? role[2]} · ${role[1]}` : (x.name ?? x.address);
         const where = baseName(x.labels?.["herdr.project"] ?? x.cwd);
-        const kind = x.status === "error" ? "erro" : STUCK.has(x.address) ? "aviso antes de começar"
+        const kind = x.status === "error" ? "erro" : STUCK.has(x.address) ? "aviso antes de começar" : ON_DIALOG.has(x.address) ? "aviso na tela"
           : ask.kind === "question" ? "pergunta" : ask.kind === "permission" ? "permissão" : "esperando";
         const { question, options } = STUCK.has(x.address) && !ask.msg
           ? { question: "Parou num aviso antes de começar. Clique para abrir o terminal e responder.", options: null }
+          : ON_DIALOG.has(x.address) && !ask.msg ? { question: "Parou num aviso na tela. Clique para abrir o terminal e responder.", options: null }
           : prose ? { question: ask.msg, options: null } : splitAsk(ask.msg);
         const sel = this.navItem(`ask-${x.address}`, () => run("agent.focus", { terminal: x.address }));
         return v_flex().id(`ask-${x.address}`).mx(6).px(10).py(7).gap(3).rounded(8).cursor_pointer()
@@ -969,7 +1006,7 @@ export default class Orquestracao extends View {
         .children(g.cto ? [icon(`go-${g.key}`, "terminal.svg", "Ir ao terminal do CTO", () => run("agent.focus", { terminal: g.cto.address }))] : []))
       .when(!folded, (el) => el.child(v_flex().ml(17).pl(2).pt(4).border_l(1).border_color(t.border)
         .children(this.splitDone(all, g.runs)[0].map((r) => this.runCard(t, p, r, all, r === firstRun ? 0 : 1, true)))
-        .children([this.doneSection(t, p, g.key, this.splitDone(all, g.runs)[1], all, true)].filter(Boolean))
+        .children([this.doneSection(t, p, g.key, this.splitDone(all, g.runs)[1], all, true), g.cto && this.sideSection(t, p, all, g.cto)].filter(Boolean))
         .children(g.runs.length ? [] : [div().px(10).py(4).text_size(11.5 * k).text_color(t.muted)
           .child(team === null ? "Ainda sem time gravado: o CTO grava o time quando você aprovar a proposta da entrevista." : "Nenhuma orquestração ainda.")])));
   }

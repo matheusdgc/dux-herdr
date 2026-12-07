@@ -193,7 +193,13 @@ $prompt" 2>&1)
     # agy reads as idle while it boots, so the wait below would return at once: wait for it to start.
     for i in $(seq 45); do hc get --json "$t" 2>/dev/null | grep -q '"status":"working"' && break; sleep 2; done
   else
-    out=$(hc run --bg --json --no-notify "${place[@]}" --name "$t" --cwd "$cwd" "$tpl" "$prompt" 2>&1)
+    # The role's own model and effort for this agent (MODELS="codex-dev=gpt-6.2-sol:high ..." from herdr-role):
+    # a copy of the template with them (herdr-models variant), under the same terminal name.
+    run_tpl=$tpl
+    for kv in $MODELS; do
+      [ "${kv%%=*}" = "$tpl" ] && v=$(python "$(dirname "$0")/herdr-models" variant "$tpl" "${kv#*=}" 2>/dev/null | tr -d '\r') && [ -n "$v" ] && run_tpl=$v
+    done
+    out=$(hc run --bg --json --no-notify "${place[@]}" --name "$t" --cwd "$cwd" "$run_tpl" "$prompt" 2>&1)
   fi
   if [ "${wrongmodel:-0}" = 1 ]; then wrongmodel=0; continue; fi   # opened with another model: next agent
   [ ${#place[@]} -gt 0 ] && name_tab "$t" &

@@ -1,7 +1,7 @@
 ---
 name: uiux
 description: UI/UX designer. Defines flows, states, layout and visual details before the front-end builds them; may edit styles it is given.
-chain: antigravity-dev claude-dev
+chain: codex-dev antigravity-dev claude-dev
 label: UI/UX
 phase: Design
 ---

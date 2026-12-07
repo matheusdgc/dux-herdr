@@ -40,7 +40,17 @@ def pretty(model):
         return f'DeepSeek {m.group(1).upper()} {rest}'.strip()
     if model in ('opus', 'sonnet', 'haiku', 'fable'):   # an alias in settings.json: no version
         return model.capitalize()
+    m = re.match(r'gpt-([\d.]+)(.*)', model or '')   # gpt-6.2-sol -> GPT-6.2-Sol, as Codex shows it
+    if m:
+        return 'GPT-' + m.group(1) + ''.join(f'-{w.capitalize()}' for w in m.group(2).split('-') if w)
     return model or None
+
+
+def codex_model(toml):
+    # Codex's model and effort from its config.toml text: "GPT-6.2-Sol high".
+    model = re.search(r'^model\s*=\s*"([^"]+)"', toml or '', re.M)
+    effort = re.search(r'^model_reasoning_effort\s*=\s*"([^"]+)"', toml or '', re.M)
+    return ' '.join(x for x in (pretty(model.group(1)) if model else None, effort.group(1) if effort else None) if x) or None
 
 
 def claude_now(folder):
@@ -75,6 +85,12 @@ def default_models():
         out.update({name: m.get('label') or name for name, m in reg.items()})
     except (OSError, ValueError):
         pass
+    try:   # Codex: the model in its own settings, as its screen shows it
+        cx = codex_model((Path.home() / '.codex/config.toml').read_text(encoding='utf-8'))
+    except OSError:
+        cx = None
+    if cx:
+        out['codex'] = cx
     return out
 
 
@@ -305,6 +321,9 @@ def self_test():
     assert pretty('opencode/deepseek-v4.1-flash-free') == 'DeepSeek V4.1 Flash Free'
     assert pretty('opencode/deepseek-v4-pro') == 'DeepSeek V4 Pro'
     assert pretty('opus') == 'Opus'
+    assert pretty('gpt-6.2-sol') == 'GPT-6.2-Sol'
+    assert codex_model('model = "gpt-6.2-sol"\nmodel_reasoning_effort = "high"\n') == 'GPT-6.2-Sol high'
+    assert codex_model('') is None
     # Título: uma regra em maiúsculas ("MODO ANÁLISE:") não é o objetivo.
     got = _frase('MODO ANÁLISE: não edite nada. Só meça.\n\nPedido do dono: antes de subir o zip, análise de peso.')
     assert got == 'Pedido do dono: antes de subir o zip, análise de peso', got

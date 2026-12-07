@@ -18,6 +18,8 @@ Uso:
   herdr-models sync                 regrava os templates a partir do models.json
   herdr-models chain [--json]       a cadeia de modelos de cada papel global (roles/*.md)
   herdr-models chain <papel> <template>...   grava a cadeia do papel, na ordem (ex.: chain back qwen-dev claude-dev)
+  herdr-models model <papel> <template> <modelo[:esforço]>   o modelo e o esforço desse agente no papel (ex.: model front codex-dev gpt-6.2-sol:high); sem modelo, volta ao padrão do agente
+  herdr-models variant <template> <modelo[:esforço]>   cria o template com esse modelo e devolve o nome (usado pelo herdr-delegate)
   herdr-models label <template>     o nome do modelo para a tela (usado pelo herdr-delegate)
   herdr-models --self-test
 <nome>: 2 a 11 letras minúsculas ou números, começando por letra (vai no nome do terminal).
@@ -142,8 +144,9 @@ def chains():
         if not txt.startswith('---'):
             continue
         head = txt.split('\n---', 1)[0]
-        meta = dict(re.findall(r'^(label|chain):\s*(.*?)\s*$', head, re.M))
-        out.append({'role': f.stem, 'label': meta.get('label') or f.stem.capitalize(), 'chain': meta.get('chain', '').split()})
+        meta = dict(re.findall(r'^(label|chain|models):\s*(.*?)\s*$', head, re.M))
+        out.append({'role': f.stem, 'label': meta.get('label') or f.stem.capitalize(), 'chain': meta.get('chain', '').split(),
+                    'models': dict(kv.split('=', 1) for kv in meta.get('models', '').split() if '=' in kv)})
     return out
 
 
@@ -165,6 +168,85 @@ def set_chain(role, chain):
     print(f'{role}: {" ".join(chain)}')
 
 
+CODEX_CACHE = Path.home() / '.codex/models_cache.json'   # the models Codex lists, with their efforts
+CLAUDE = [('opus', 'Opus'), ('sonnet', 'Sonnet'), ('haiku', 'Haiku'), ('fable', 'Fable')]
+CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+
+
+def command(tpl):
+    """A linha command: do template (vazia se não existe)."""
+    try:
+        txt = (CORE / 'templates' / f'{tpl}.md').read_text(encoding='utf-8')
+    except OSError:
+        return ''
+    m = re.search(r'^command:\s*(.*?)\s*$', txt.split('\n---', 1)[0], re.M)
+    return m.group(1) if m else ''
+
+
+def kind(tpl):
+    """'claude' ou 'codex' quando o template abre um deles (os que aceitam modelo e esforço por papel)."""
+    first = command(tpl).split()[:1]
+    return first[0] if first and first[0] in ('claude', 'codex') else None
+
+
+def options():
+    """Por template: os modelos que dá para escolher por papel, cada um com seus esforços."""
+    try:
+        cache = json.loads(CODEX_CACHE.read_text(encoding='utf-8')).get('models', [])
+    except (OSError, ValueError):
+        cache = []
+    codex = [{'id': m['slug'], 'label': m.get('display_name') or m['slug'],
+              'efforts': [e['effort'] for e in m.get('supported_reasoning_levels', [])]}
+             for m in cache if m.get('visibility') == 'list']
+    claude = [{'id': i, 'label': lb, 'efforts': CLAUDE_EFFORTS} for i, lb in CLAUDE]
+    return {t: (claude if kind(t) == 'claude' else codex) for t in templates() if kind(t)}
+
+
+def set_model(role, tpl, spec):
+    """Grava o modelo e o esforço de um template num papel global (models: tpl=modelo:esforço). Vazio ou "padrão" tira."""
+    f = CORE / 'roles' / f'{role}.md'
+    c = next((x for x in chains() if x['role'] == role), None) if re.fullmatch(r'[a-z0-9-]+', role) else None
+    if not c or tpl not in c['chain']:
+        sys.exit(f'{tpl} não está na cadeia de {role}')
+    spec = '' if spec in ('', 'padrão', 'padrao') else spec
+    if spec:
+        model, _, effort = spec.partition(':')
+        opt = next((m for m in options().get(tpl, []) if m['id'] == model), None)
+        if not opt or (effort and effort not in opt['efforts']):
+            sys.exit(f'{tpl} não tem {spec}')
+    chosen = {**c['models'], tpl: spec}
+    line = ' '.join(f'{t}={s}' for t, s in chosen.items() if s)
+    txt = f.read_text(encoding='utf-8')
+    head, sep, body = txt.partition('\n---')
+    head = re.sub(r'\nmodels:.*', '', head)
+    if line:
+        head += f'\nmodels: {line}'
+    f.write_text(head + sep + body, encoding='utf-8', newline='\n')
+    print(f'{role}: {tpl} = {spec or "padrão"}')
+
+
+def flags(tpl, spec):
+    """Os argumentos de linha de comando que aplicam modelo:esforço ao agente do template."""
+    model, _, effort = spec.partition(':')
+    if kind(tpl) == 'codex':
+        return ' '.join([f'-m {model}'] + ([f'-c model_reasoning_effort={effort}'] if effort else []))
+    return ' '.join([f'--model {model}'] + ([f'--effort {effort}'] if effort else []))
+
+
+def variant(tpl, spec):
+    """Um template igual a <tpl> com o modelo e o esforço do papel (o herdr-delegate abre esse). Devolve o nome."""
+    name = 'var-' + re.sub(r'-dev$', '', tpl) + '-' + re.sub(r'[^a-z0-9]+', '-', spec.lower()).strip('-')
+    txt = (CORE / 'templates' / f'{tpl}.md').read_text(encoding='utf-8')
+    head, sep, body = txt.partition('\n---')
+    cmd = re.sub(r'\s+(-m|--model|--effort)\s+\S+|\s+-c\s+model_reasoning_effort=\S+', '', command(tpl))
+    head = re.sub(r'^name:.*$', f'name: {name}', head, flags=re.M)
+    head = re.sub(r'^command:.*$', lambda _: f'command: {cmd} {flags(tpl, spec)}', head, flags=re.M)
+    if MARK not in body:   # exportar.sh leaves generated templates out of the repo by this mark
+        body = f'\n{MARK}' + body
+    (CORE / 'templates' / f'{name}.md').write_text(head + sep + body, encoding='utf-8', newline='\n')
+    return name
+
+
 def show(models):
     print(f'{"template":<16}{"modelo":<34}{"na tela"}')
     for name, title in BUILTIN.items():
@@ -180,7 +262,7 @@ def self_test():
     with tempfile.TemporaryDirectory() as t:
         CORE = Path(t)
         (CORE / 'templates').mkdir()
-        (CORE / 'templates/claude-dev.md').write_text('---\nname: claude-dev\n---\nx', encoding='utf-8')
+        (CORE / 'templates/claude-dev.md').write_text('---\nname: claude-dev\ncommand: claude\n---\nx', encoding='utf-8')
         models = load()
         add(['gpt55', 'openai/gpt-5.5'], models)
         add(['qwen', 'openrouter/qwen/qwen3-coder', '--label', 'Qwen3 Coder'], models)
@@ -211,9 +293,9 @@ def self_test():
         # chain (o seletor de modelos de cada papel no painel): lista e grava a cadeia, só com templates que existem.
         (CORE / 'roles/workflows.md').write_text('# Workflows\nsem frontmatter', encoding='utf-8')
         (CORE / 'roles/po.md').write_text('---\nname: po\nlabel: PO\n---\ncorpo do papel\n', encoding='utf-8')
-        assert chains() == [{'role': 'back', 'label': 'Back', 'chain': ['gpt55-dev', 'claude-dev']},
-                            {'role': 'po', 'label': 'PO', 'chain': []},
-                            {'role': 'qa', 'label': 'Qa', 'chain': ['claude-dev']}], chains()
+        assert chains() == [{'role': 'back', 'label': 'Back', 'chain': ['gpt55-dev', 'claude-dev'], 'models': {}},
+                            {'role': 'po', 'label': 'PO', 'chain': [], 'models': {}},
+                            {'role': 'qa', 'label': 'Qa', 'chain': ['claude-dev'], 'models': {}}], chains()
         set_chain('po', ['codex-dev', 'claude-dev', 'codex-dev'])   # repetido sai; papel sem chain: ganha a linha
         txt = (CORE / 'roles/po.md').read_text(encoding='utf-8')
         assert txt == '---\nname: po\nlabel: PO\nchain: codex-dev claude-dev\n---\ncorpo do papel\n', txt
@@ -225,6 +307,36 @@ def self_test():
             except SystemExit:
                 pass
         assert templates() == ['claude-dev', 'codex-dev', 'gpt55-dev'], templates()
+        # model (modelo e esforço de cada papel): as opções do Claude e do Codex, gravadas no papel.
+        global CODEX_CACHE
+        CODEX_CACHE = CORE / 'models_cache.json'
+        CODEX_CACHE.write_text(json.dumps({'models': [
+            {'slug': 'gpt-6.2-sol', 'display_name': 'GPT-6.2-Sol', 'visibility': 'list',
+             'supported_reasoning_levels': [{'effort': 'low'}, {'effort': 'high'}]},
+            {'slug': 'gpt-reserve', 'display_name': 'GPT-Reserve', 'visibility': 'hide', 'supported_reasoning_levels': []}]}), encoding='utf-8')
+        opts = options()
+        assert opts['codex-dev'] == [{'id': 'gpt-6.2-sol', 'label': 'GPT-6.2-Sol', 'efforts': ['low', 'high']}], opts
+        assert [m['id'] for m in opts['claude-dev']] == ['opus', 'sonnet', 'haiku', 'fable'] and 'gpt55-dev' not in opts
+        set_model('po', 'codex-dev', 'gpt-6.2-sol:high')
+        set_model('po', 'claude-dev', 'opus')
+        assert chains()[1]['models'] == {'codex-dev': 'gpt-6.2-sol:high', 'claude-dev': 'opus'}, chains()[1]
+        set_model('po', 'claude-dev', 'padrão')
+        txt = (CORE / 'roles/po.md').read_text(encoding='utf-8')
+        assert txt == '---\nname: po\nlabel: PO\nchain: codex-dev claude-dev\nmodels: codex-dev=gpt-6.2-sol:high\n---\ncorpo do papel\n', txt
+        set_model('po', 'codex-dev', '')
+        assert 'models:' not in (CORE / 'roles/po.md').read_text(encoding='utf-8')
+        for bad in (('po', 'codex-dev', 'gpt-reserve'), ('po', 'codex-dev', 'gpt-6.2-sol:max'), ('po', 'gpt55-dev', 'x'), ('back', 'codex-dev', 'gpt-6.2-sol')):
+            try:
+                set_model(*bad); raise AssertionError(f'aceitou {bad}')
+            except SystemExit:
+                pass
+        assert flags('codex-dev', 'gpt-6.2-sol:high') == '-m gpt-6.2-sol -c model_reasoning_effort=high'
+        assert flags('claude-dev', 'opus:max') == '--model opus --effort max' and flags('claude-dev', 'sonnet') == '--model sonnet'
+        v = variant('codex-dev', 'gpt-6.2-sol:high')
+        assert v == 'var-codex-gpt-6-2-sol-high', v
+        txt = (CORE / f'templates/{v}.md').read_text(encoding='utf-8')
+        assert f'name: {v}\n' in txt and 'command: codex --no-daemon -m gpt-6.2-sol -c model_reasoning_effort=high\n' in txt, txt
+        assert 'herdr-models: gerado' in txt and templates() == ['claude-dev', 'codex-dev', 'gpt55-dev']
     print('self-test ok')
 
 
@@ -244,10 +356,14 @@ if __name__ == '__main__':
             sys.exit(f'não cadastrado: {a[1]}')
         del models[a[1]]; save(models); sync(models); print(f'{a[1]}-dev removido')
     elif cmd == 'chain' and len(a) <= 2:
-        print(json.dumps({'roles': chains(), 'templates': templates()}, ensure_ascii=False)) if '--json' in a \
+        print(json.dumps({'roles': chains(), 'templates': templates(), 'options': options()}, ensure_ascii=False)) if '--json' in a \
             else [print(f'{c["role"]:<10}{" ".join(c["chain"]) or "(sem cadeia)"}') for c in chains()]
     elif cmd == 'chain':
         set_chain(a[1], a[2:])
+    elif cmd == 'model' and len(a) in (3, 4):
+        set_model(a[1], a[2], a[3] if len(a) == 4 else '')
+    elif cmd == 'variant' and len(a) == 3:
+        print(variant(a[1], a[2]))
     elif cmd == 'sync':
         sync(models); print(f'{len(models)} modelo(s) com template')
     elif cmd == 'label' and len(a) == 2:

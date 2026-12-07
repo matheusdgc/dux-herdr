@@ -32,6 +32,20 @@ export function addable(templates, chain) {
   return templates.filter((x) => !chain.includes(x));
 }
 
+// A role's model and effort for one agent ("gpt-6.2-sol:high", herdr-models model) in the person's words:
+// "GPT-6.2-Sol high"; nothing chosen is the agent's own default.
+export function specLabel(spec, opts) {
+  if (!spec) return "padrão";
+  const [id, effort] = spec.split(":");
+  return [opts.find((o) => o.id === id)?.label ?? id, effort].filter(Boolean).join(" ");
+}
+
+// Another model for the role, keeping the effort when the new model has it.
+export function withModel(spec, id, opts) {
+  const effort = (spec ?? "").split(":")[1];
+  return effort && opts.find((o) => o.id === id)?.efforts.includes(effort) ? `${id}:${effort}` : id;
+}
+
 export function tplLabel(tpl, uso, models) {
   const n = tpl.replace(/(-pro)?-dev$/, "");
   const base = uso[n]?.rotulo ?? models.find((m) => m.name === n)?.label ?? n;
@@ -42,7 +56,7 @@ const tool = (args) => exec("python", [`${home()}/.local/bin/herdr-models`, ...a
 const ok = (r) => r.code === 0 || r.exit_code === 0;
 
 export function initModels(v, cx) {
-  v.models = null; v.chains = null; v.mTab = "modelos"; v.addTo = null; v.mMsg = null; v.removing = null; v.adding = false; v.prov = "openrouter"; v.catalog = null;
+  v.models = null; v.chains = null; v.mTab = "modelos"; v.addTo = null; v.pickModel = null; v.mMsg = null; v.removing = null; v.adding = false; v.prov = "openrouter"; v.catalog = null;
   v.mModel = InputState.new({ placeholder: "provedor/modelo, ex.: openrouter/qwen/qwen3-coder" });
   v.mCmd = InputState.new({ placeholder: "ex.: codex --no-daemon" });
   v.mLabel = InputState.new({ placeholder: "Nome na tela (vazio: automático)" });
@@ -165,23 +179,47 @@ function chainsView(v, t, btn) {
   const mini = (id, label, tip, onClick) => div().id(id).px(4).rounded(4).cursor_pointer().text_size(11.5).text_color(t.muted)
     .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).accessibility_label(tip)
     .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(label);
+  const allOpts = v.chains.options ?? {};
+  const setSpec = (cx, r, x, spec) => act(v, cx, ["model", r.role, x, spec || "padrão"], `${r.label}: ${tplLabel(x, uso, models)} com ${specLabel(spec, allOpts[x] ?? [])}`);
+  // The model and effort picker of one agent in one role (Claude and Codex): two rows of choices, each saving at once.
+  const picker = (r, x) => {
+    const opts = allOpts[x] ?? [], spec = r.models?.[x] ?? "", [id, effort] = spec.split(":");
+    const choice = (key, label, on, pick) => div().id(key).px(7).py(2).rounded(6).cursor_pointer().text_size(11.5).border(1)
+      .border_color(on ? t.foreground : t.border).text_color(on ? t.foreground : t.muted).bg(on ? t.selected : t.surface)
+      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => pick(cx)).child(label);
+    const row = (title, items) => h_flex().gap(6).items_start()
+      .child(div().w(52).flex_none().pt(3).text_size(11.5).text_color(t.muted).child(title))
+      .child(h_flex().flex_1().min_w(0).flex_wrap().gap(4).children(items));
+    const efforts = opts.find((o) => o.id === id)?.efforts ?? [];
+    return v_flex().ml(80).p(8).gap(6).rounded(7).border(1).border_color(t.border)
+      .child(row("Modelo", [choice(`pm-${r.role}-${x}-def`, "padrão", !id, (cx) => setSpec(cx, r, x, "")),
+        ...opts.map((o) => choice(`pm-${r.role}-${x}-${o.id}`, o.label, o.id === id, (cx) => setSpec(cx, r, x, withModel(spec, o.id, opts))))]))
+      .children(id ? [row("Esforço", [choice(`pe-${r.role}-${x}-def`, "padrão", !effort, (cx) => setSpec(cx, r, x, id)),
+        ...efforts.map((e) => choice(`pe-${r.role}-${x}-${e}`, e, e === effort, (cx) => setSpec(cx, r, x, `${id}:${e}`)))])] : [])
+      .child(div().text_size(11).text_color(t.muted).child("Padrão: o modelo e o esforço da configuração do próprio agente."));
+  };
   return v.chains.roles.map((r) => {
     const open = v.addTo === r.role, rest = addable(v.chains.templates, r.chain);
+    const picking = r.chain.find((x) => v.pickModel === `${r.role}|${x}`);
     return v_flex().id(`c-${r.role}`).px(10).py(7).gap(6).rounded(7).hover((s) => s.bg(t.hover))
       .child(h_flex().gap(8).items_start()
         .child(div().w(72).flex_none().pt(3).text_size(13).truncate().child(r.label))
         .child(h_flex().flex_1().min_w(0).flex_wrap().gap(4).items_center()
           .children(r.chain.map((x, i) => {
             const name = tplLabel(x, uso, models), why = uso[x.replace(/(-pro)?-dev$/, "")]?.why;
+            const opts = allOpts[x], key = `${r.role}|${x}`;
             return h_flex().id(`c-${r.role}-${x}`).pl(7).pr(3).py(2).gap(3).rounded(6).items_center().border(1).border_color(t.border)
               .bg(t.surface).text_size(12).tooltip(why ? `${name}: ${why}` : name)
               .child(div().text_color(t.muted).child(`${i + 1}.`))
               .child(div().text_color(why ? t.blocked : t.foreground).child(name))
+              .children(opts ? [mini(`mdl-${r.role}-${x}`, `(${specLabel(r.models?.[x], opts)})`, `Escolher o modelo e o esforço de ${name} em ${r.label}`,
+                (cx) => { v.pickModel = v.pickModel === key ? null : key; v.addTo = null; cx.notify(); })] : [])
               .children(i > 0 ? [mini(`up-${r.role}-${x}`, "←", `Passar ${name} para antes`, (cx) => save(cx, r.role, moveEarlier(r.chain, i), r.label))] : [])
               .children(r.chain.length > 1 ? [mini(`rm-${r.role}-${x}`, "×", `Tirar ${name} da cadeia de ${r.label}`, (cx) => save(cx, r.role, r.chain.filter((_y, j) => j !== i), r.label))] : []);
           }))
           .children(rest.length ? [mini(`add-${r.role}`, open ? "fechar" : "+ modelo", `Pôr outro modelo no fim da cadeia de ${r.label}`, (cx) => { v.addTo = open ? null : r.role; cx.notify(); })] : [])))
       .children(open ? [h_flex().pl(80).flex_wrap().gap(4)
-        .children(rest.map((x) => btn(`pick-${r.role}-${x}`, tplLabel(x, uso, models), (cx) => save(cx, r.role, [...r.chain, x], r.label))))] : []);
+        .children(rest.map((x) => btn(`pick-${r.role}-${x}`, tplLabel(x, uso, models), (cx) => save(cx, r.role, [...r.chain, x], r.label))))] : [])
+      .children(picking ? [picker(r, picking)] : []);
   });
 }

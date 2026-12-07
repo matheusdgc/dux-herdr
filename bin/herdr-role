@@ -102,7 +102,7 @@ if ! hc get --json herdr-watch 2>/dev/null | grep -q '"state": *"live"'; then
   hc run --bg --no-parent --name herdr-watch sh -c herdr-watch >/dev/null 2>&1
 fi
 
-HERDR_AGENT_FILE="$ucwd/.herdr/runs/$run/$role.agent.json" CHAIN="${CHAIN:-$(front "$file" chain)}" herdr-delegate "$run-$role" "$cwd" \
+HERDR_AGENT_FILE="$ucwd/.herdr/runs/$run/$role.agent.json" CHAIN="${CHAIN:-$(front "$file" chain)}" MODELS="${MODELS:-$(front "$file" models)}" herdr-delegate "$run-$role" "$cwd" \
   "Você é o papel $role do time. Leia e siga as instruções completas em $brief (papel, tarefa e entrega)."
 code=$?
 if [ $code = 0 ] && ! [ "$ucwd/$report" -nt "$ucwd/$brief" ]; then   # no report written during this run

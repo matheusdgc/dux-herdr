@@ -16,6 +16,7 @@ const FAMILY = {
   claude: /(?:Opus|Sonnet|Haiku|Fable) [0-9][0-9.]*/g,
   deepseek: /DeepSeek V[0-9][0-9.]*(?: (?:Flash|Free|Pro|Chat|Reasoner|Lite|Max))*/g,
   antigravity: /Gemini [0-9][0-9.]*(?: [A-Z][a-zA-Z]+){0,2}/g,
+  codex: /GPT-[0-9][0-9.]*(?:-[A-Za-z0-9]+)*(?: (?:minimal|low|medium|high|xhigh))?/g,
 };
 const ofFamily = (agent, text) => {
   const re = FAMILY[agent];
