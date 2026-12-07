@@ -25,6 +25,21 @@ export function teamLabel(name, siblings, labels = {}, gone = null) {
   return `${role}${tell ? ` · ${tell}` : ""}${gone ? ` (${gone})` : ""}`;
 }
 
+// A CTO's kids grouped by task (the run in <run>-<role>-<agent>), in the order they show up; the others last,
+// as "Outros agentes". No runs: one group with no label, the plain list.
+export function runGroups(kids) {
+  const groups = [];
+  for (const k of kids) {
+    const run = parseRole(k.name)?.[1] ?? null;
+    let g = groups.find((x) => x.run === run);
+    if (!g) groups.push((g = { run, kids: [] }));
+    g.kids.push(k);
+  }
+  groups.sort((a, b) => (a.run === null) - (b.run === null));
+  for (const g of groups) g.label = g.run ? g.run[0].toUpperCase() + g.run.slice(1) : groups.length > 1 ? "Outros agentes" : null;
+  return groups;
+}
+
 function find(node, id) {
   if (node?.id === id) return node;
   for (const child of node?.children ?? []) {
@@ -205,14 +220,36 @@ export default class Agents extends View {
 
   // Live sub-agents of `addr`, depth first, each with the tree lines in front of it.
   tree(all, addr, lead = []) {
-    const kids = all.filter((k) => k.parent === addr && k.state === "live");
-    return kids.flatMap((k, i) => {
-      const last = i === kids.length - 1;
-      return [
-        { t: k, lines: [...lead, last ? "└" : "├"] },
-        ...this.tree(all, k.address, [...lead, last ? "" : "│"]),
-      ];
+    // Under a CTO with tasks, each task gets a header line (head, on its first agent) and its agents one level in.
+    const groups = runGroups(all.filter((k) => k.parent === addr && k.state === "live"));
+    const flat = groups.length === 1 && !groups[0].label;
+    return groups.flatMap((g, gi) => {
+      const lastG = gi === groups.length - 1;
+      const pre = flat ? lead : [...lead, lastG ? "" : "│"];
+      return g.kids.flatMap((k, i) => {
+        const last = i === g.kids.length - 1;
+        return [
+          { t: k, run: g.run, lines: [...pre, last ? "└" : "├"], head: !flat && i === 0 ? { label: g.label, n: g.kids.length, lines: [...lead, lastG ? "└" : "├"] } : null },
+          ...this.tree(all, k.address, [...pre, last ? "" : "│"]),
+        ];
+      });
     });
+  }
+
+  // A task's header under its CTO: the run's name and how many agents work on it.
+  runRow(t, h) {
+    return h_flex()
+      .pl(39)
+      .pr(8)
+      .h(24)
+      .flex_none()
+      .items_center()
+      .text_size(11.5)
+      .children(h.lines.map(l => div().self_start().mt(-4).w(9).h(16).mr(4).flex_none()
+        .when(Boolean(l), el => el.border_l(1.5).border_color(t.input))
+        .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
+      .child(div().flex_1().truncate().font_semibold().text_color(t.muted).child(h.label))
+      .child(div().flex_none().text_color(t.dim).child(String(h.n)));
   }
 
   subRow(t, s, shown, compact) {
@@ -238,7 +275,7 @@ export default class Agents extends View {
         .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted)
-        .child(teamLabel(k.name, terminals().filter((x) => x.parent === k.parent && x.state === "live").map((x) => x.name), shared("orquestracao.roles"), k.program?.agent ? null : "saiu")
+        .child(teamLabel(k.name, terminals().filter((x) => x.parent === k.parent && x.state === "live" && (!s.run || parseRole(x.name)?.[1] === s.run)).map((x) => x.name), shared("orquestracao.roles"), k.program?.agent ? null : "saiu")
           || k.name || k.template || k.program?.name || k.address))
       .when(Boolean(k.name), (el) => el.tooltip(k.name + reportHint(k.address)))
       .child(this.status(t, { status: st }, compact));
@@ -288,7 +325,7 @@ export default class Agents extends View {
       const subs = collapsed ? [] : this.tree(all, a.address);
       const r = row(a, i, subs);
       if (this.folded.has(a.address)) return [r];
-      return [r, ...subs.map((s) => this.subRow(t, s, shown, byPriority))];
+      return [r, ...subs.flatMap((s) => [...(s.head ? [this.runRow(t, s.head)] : []), this.subRow(t, s, shown, byPriority)])];
     };
 
     // The fold chevron; folded, the count too, colored by the most urgent one.
