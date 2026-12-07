@@ -16,6 +16,9 @@ Uso:
   herdr-models add <nome> --comando "<linha de comando>" [--label ...] [--descricao ...]
   herdr-models remove <nome>       qualquer modelo, os prontos inclusive (ficam escondidos); sai das cadeias dos papéis
   herdr-models restore <nome>      põe de volta um modelo pronto removido
+  herdr-models rename <nome> "<Nome na tela>"   o nome na tela de qualquer modelo (vazio: volta ao original)
+  herdr-models chain-all <template>...         a mesma cadeia em todos os papéis globais
+  herdr-models undo                desfaz a última mudança (cadastro, remoção, cadeia, modelo, nome)
   herdr-models removidos           os modelos prontos removidos, um por linha (usado pelo herdr-delegate)
   herdr-models sync                 regrava os templates a partir do models.json
   herdr-models chain [--json]       a cadeia de modelos de cada papel global (roles/*.md)
@@ -101,6 +104,8 @@ def sync(models):
 
 def label(template, models):
     base = re.sub(r'(-pro)?-dev$', '', template)
+    if base in BUILTIN:
+        return load_all().get('rotulos', {}).get(base, '')
     m = models.get(base) or models.get(template)
     return m['label'] if m else ''
 
@@ -140,8 +145,8 @@ def listing(models):
         meta = dict(re.findall(r'^(label|chain):\s*(.+?)\s*$', head, re.M))
         for t in meta.get('chain', '').split():
             uso.setdefault(re.sub(r'(-pro)?-dev$', '', t), []).append(meta.get('label') or f.stem.capitalize())
-    rem = removed()
-    out = [{'name': n, 'template': f'{n}-dev', 'label': title, 'model': None, 'comando': None, 'builtin': True,
+    rem, names = removed(), load_all().get('rotulos', {})
+    out = [{'name': n, 'template': f'{n}-dev', 'label': names.get(n) or title, 'model': None, 'comando': None, 'builtin': True,
             'removed': n in rem, 'roles': uso.get(n, [])} for n, title in BUILTIN.items() if n != 'cto']
     return out + [{'name': n, 'template': f'{n}-dev', 'label': m['label'], 'model': m.get('model'), 'comando': m.get('comando'),
                    'builtin': False, 'removed': False, 'roles': uso.get(n, [])} for n, m in models.items() if n not in BUILTIN]
@@ -198,6 +203,57 @@ def drop_from_chains(tpl):
         new = re.sub(r'\nmodels:$', '', new, flags=re.M)
         if new != head:
             f.write_text(new + sep + body, encoding='utf-8', newline='\n')
+
+
+def rename(name, text):
+    """The on-screen name of any model; a ready-made one keeps it in models.json (rotulos), empty gives the original back."""
+    text = text.strip()
+    data = load_all()
+    if name in data.get('models', {}):
+        data['models'][name]['label'] = text or name
+    elif name in BUILTIN and name != 'cto':
+        names = {k: v for k, v in data.get('rotulos', {}).items() if k != name}
+        data['rotulos'] = {**names, name: text} if text else names
+    else:
+        sys.exit(f'não cadastrado: {name}')
+    (CORE / 'models.json').write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    if name in data.get('models', {}):
+        sync(data['models'])
+    print(f'{name}: {text or "nome original"}')
+
+
+def chain_all(chain):
+    for c in chains():
+        set_chain(c['role'], chain)
+
+
+UNDO = 'desfazer.json'
+
+
+def snap():
+    """Keeps models.json and the global roles as they are now, for one `undo`."""
+    m = CORE / 'models.json'
+    state = {'models': m.read_text(encoding='utf-8') if m.exists() else None,
+             'roles': {f.name: f.read_text(encoding='utf-8') for f in (CORE / 'roles').glob('*.md')}}
+    CORE.mkdir(parents=True, exist_ok=True)
+    (CORE / UNDO).write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
+
+
+def undo():
+    f = CORE / UNDO
+    if not f.exists():
+        sys.exit('nada para desfazer')
+    state = json.loads(f.read_text(encoding='utf-8'))
+    m = CORE / 'models.json'
+    if state['models'] is None:
+        m.unlink(missing_ok=True)
+    else:
+        m.write_text(state['models'], encoding='utf-8')
+    for name, text in state['roles'].items():
+        (CORE / 'roles' / name).write_text(text, encoding='utf-8', newline='\n')
+    f.unlink()
+    sync(load())
+    print('desfeito')
 
 
 def remove(name, models):
@@ -452,6 +508,32 @@ def self_test():
                 remove(bad, load()); raise AssertionError(f'removeu {bad}')
             except SystemExit:
                 pass
+        # undo: a última mudança volta inteira (cadeias, cadastros, removidos), uma vez.
+        back0, data0 = (CORE / 'roles/back.md').read_text(encoding='utf-8'), load_all()
+        snap(); set_chain('back', ['codex-dev']); remove('deepseek', load())
+        assert removed() == ['deepseek'] and chains()[0]['chain'] == ['codex-dev']
+        undo()
+        assert (CORE / 'roles/back.md').read_text(encoding='utf-8') == back0 and load_all() == data0
+        try:
+            undo(); raise AssertionError('desfez duas vezes')
+        except SystemExit:
+            pass
+        snap(); add(['outro', 'x/y'], load()); undo()
+        assert 'outro' not in load() and not (CORE / 'templates/outro-dev.md').exists(), 'desfazer um cadastro tira o template'
+        # rename: o nome na tela de qualquer modelo; vazio volta ao original.
+        rename('claude', 'Claude')
+        assert next(m for m in listing(load()) if m['name'] == 'claude')['label'] == 'Claude' and label('claude-dev', load()) == 'Claude'
+        rename('claude', '')
+        assert next(m for m in listing(load()) if m['name'] == 'claude')['label'] == 'Claude Code' and label('claude-dev', load()) == ''
+        rename('meucodex', 'Meu Codex')
+        assert load()['meucodex']['label'] == 'Meu Codex'
+        try:
+            rename('naoexiste', 'X'); raise AssertionError('renomeou o que não existe')
+        except SystemExit:
+            pass
+        # chain-all: a mesma cadeia em todos os papéis globais.
+        chain_all(['claude-dev', 'codex-dev'])
+        assert all(c['chain'] == ['claude-dev', 'codex-dev'] for c in chains()), chains()
     print('self-test ok')
 
 
@@ -460,6 +542,8 @@ if __name__ == '__main__':
     a = sys.argv[1:]
     cmd = a[0] if a else 'list'
     models = load()
+    if cmd in ('add', 'remove', 'restore', 'model', 'rename', 'chain-all') or (cmd == 'chain' and len(a) > 2):
+        snap()   # one step back for the panel's Desfazer
     if cmd == '--self-test':
         self_test()
     elif cmd == 'list':
@@ -470,6 +554,12 @@ if __name__ == '__main__':
         remove(a[1], models)
     elif cmd == 'restore' and len(a) == 2:
         restore(a[1])
+    elif cmd == 'rename' and len(a) == 3:
+        rename(a[1], a[2])
+    elif cmd == 'chain-all' and len(a) > 1:
+        chain_all(a[1:])
+    elif cmd == 'undo':
+        undo()
     elif cmd == 'removidos':
         print('\n'.join(removed()))
     elif cmd == 'chain' and len(a) <= 2:

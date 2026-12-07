@@ -388,7 +388,7 @@ export default class Orquestracao extends View {
         if (r.stdout) {
           this.usage = JSON.parse(r.stdout); this.usageAt = Date.now(); this.usageError = null;
           // Each agent's name and, when skipped, why: the role rows say who took a task in its place.
-          setShared(USO, Object.fromEntries(this.usage.map((e) => [e.agente, { rotulo: e.rotulo, why: e.estado?.tipo && e.estado.tipo !== "ok" ? STATE_WORD[e.estado.tipo] ?? e.estado.tipo : null }])));
+          setShared(USO, Object.fromEntries(this.usage.map((e) => [e.agente, { rotulo: e.rotulo, why: e.estado?.tipo && e.estado.tipo !== "ok" ? STATE_WORD[e.estado.tipo] ?? e.estado.tipo : null, janelas: e.limites?.janelas ?? [] }])));
         }
         else this.usageError = (r.stderr || "sem resposta").trim().split("\n").pop();
       } catch (e) {

@@ -13,7 +13,8 @@ export const PROVIDERS = [["openrouter", "OpenRouter"], ["openai", "OpenAI"], ["
 const NO_LOGIN = new Set(["ollama", "opencode", "programa"]);
 const CHROME = "mods/workspace-chrome", OWN = "mods/orquestracao/icons";
 const ICON = { x: `${CHROME}/x.svg`, plus: `${CHROME}/plus.svg`, minus: `${CHROME}/minus.svg`, left: `${CHROME}/chevron-left.svg`,
-  down: `${CHROME}/chevron-down.svg`, trash: `${OWN}/trash.svg`, undo: `${OWN}/undo.svg`, retry: `${OWN}/refresh.svg` };
+  down: `${CHROME}/chevron-down.svg`, right: `${CHROME}/chevron-right.svg`, edit: `${CHROME}/square-pen.svg`,
+  sliders: `${OWN}/sliders.svg`, copy: `${OWN}/copy.svg`, trash: `${OWN}/trash.svg`, undo: `${OWN}/undo.svg`, retry: `${OWN}/refresh.svg` };
 // An icon alone, or before a word. The button around it carries the name for screen readers and the tooltip.
 const ico = (name, size, color, text) => {
   const i = svg(ICON[name]).size(size).flex_none().text_color(color);
@@ -35,6 +36,22 @@ export function moveEarlier(chain, i) {
   const c = [...chain];
   [c[i - 1], c[i]] = [c[i], c[i - 1]];
   return c;
+}
+
+export function moveLater(chain, i) {
+  return i >= chain.length - 1 ? [...chain] : moveEarlier(chain, i + 1);
+}
+
+// The usage windows herdr-uso reads for a model ("5 horas", "semana"), with a short name for the row.
+export const windowsOf = (janelas) => (janelas ?? []).filter((j) => typeof j.usado === "number")
+  .map((j) => ({ key: j.nome, short: j.nome === "5 horas" ? "5 h" : j.nome, usado: j.usado }));
+
+// What one save of the edit form runs (herdr-models): a new model or command re-registers it with the name;
+// only the name changed is a rename (a ready-made model has only the name). null: nothing changed.
+export function editArgs(m, label, value) {
+  const was = m.comando ?? m.model ?? "", name = label.trim(), val = value.trim();
+  if (!m.builtin && val && val !== was) return ["add", m.name, ...(m.comando ? ["--comando", val] : [val]), "--label", name || m.name];
+  return name === m.label ? null : ["rename", m.name, name];
 }
 
 export function addable(templates, chain) {
@@ -89,9 +106,12 @@ const ok = (r) => r.code === 0 || r.exit_code === 0;
 export function initModels(v, cx) {
   v.models = null; v.chains = null; v.mTab = "modelos"; v.addTo = null; v.pickModel = null; v.mMsg = null; v.removing = null; v.adding = false; v.prov = "openrouter"; v.catalog = null;
   v.mModel = InputState.new({ placeholder: "provedor/modelo, ex.: openrouter/qwen/qwen3-coder" });
-  v.mCmd = InputState.new({ placeholder: "ex.: codex --no-daemon" });
+  v.mCmd = InputState.new({ placeholder: "ex.: aider --no-auto-commits" });
   v.mLabel = InputState.new({ placeholder: "ex.: Qwen3 Coder" });
   v.mName = InputState.new({ placeholder: "ex.: qwen3coder" });
+  v.eLabel = InputState.new({ placeholder: "Nome na tela" });
+  v.eValue = InputState.new({ placeholder: "" });
+  v.editing = null; v.pzOpen = null; v.canUndo = false;
   v.mModel.on("change", (_e, cx) => cx.notify());
   loadModels(v, cx);
 }
@@ -124,12 +144,14 @@ function loadCatalog(v, cx) {
 
 const failMsg = (r) => `Não deu para gravar (${(r.stderr || r.stdout || "sem resposta").trim().split("\n").pop()}). Tente de novo.`;
 
-function act(v, cx, args, done) {
-  v.mMsg = "Gravando…"; cx.notify();
+// undoable: the message gets a Desfazer (herdr-models keeps one step back of every change).
+function act(v, cx, args, done, undoable = true) {
+  v.mMsg = "Gravando…"; v.canUndo = false; cx.notify();
   cx.spawn(async (cx) => {
     const r = await tool(args);
     v.mMsg = ok(r) ? done : failMsg(r);
-    if (ok(r)) { v.removing = null; v.adding = false; setShared(CHANGED, Date.now()); for (const i of [v.mModel, v.mCmd, v.mLabel, v.mName]) i.set_value(""); }
+    v.canUndo = ok(r) && undoable;
+    if (ok(r)) { v.removing = null; v.adding = false; v.editing = null; setShared(CHANGED, Date.now()); for (const i of [v.mModel, v.mCmd, v.mLabel, v.mName]) i.set_value(""); }
     loadModels(v, cx);
   });
 }
@@ -139,6 +161,7 @@ function setPause(v, cx, args) {
   cx.spawn(async (cx) => {
     const r = await exec("python", [`${home()}/.local/bin/herdr-uso`, "pausa", ...args], { timeout: 30000 });
     v.mMsg = ok(r) ? "Pausa gravada. Vale a partir da próxima tarefa." : failMsg(r);
+    v.canUndo = false;
     loadModels(v, cx);
   });
 }
@@ -146,11 +169,11 @@ function setPause(v, cx, args) {
 function add(v, cx) {
   const model = v.mModel.value().trim(), cmd = v.mCmd.value().trim(), label = v.mLabel.value().trim();
   const program = v.prov === "programa";
-  if (program ? !cmd : !model) { v.formErr = program ? "Escreva o comando do programa, ex.: codex --no-daemon." : "Escreva o modelo, ex.: openrouter/qwen/qwen3-coder."; return cx.notify(); }
+  if (program ? !cmd : !model) { v.formErr = program ? "Escreva o comando do programa, ex.: aider --no-auto-commits." : "Escreva o modelo, ex.: openrouter/qwen/qwen3-coder."; return cx.notify(); }
   v.formErr = null;
   const name = v.mName.value().trim() || shortName(program ? cmd.split(" ")[0] : model);
   const args = ["add", name, ...(program ? ["--comando", cmd] : [model]), ...(label ? ["--label", label] : [])];
-  act(v, cx, args, `${label || name} adicionado. Ele entra na cadeia de um papel pelo configurar.ps1 (passo 7) ou no "chain:" do papel.`);
+  act(v, cx, args, `${label || name} adicionado. Ponha-o na cadeia dos papéis, na aba Papéis.`);
 }
 
 export function modelsView(v, t) {
@@ -167,30 +190,65 @@ export function modelsView(v, t) {
     .child(div().text_size(11.5 * k).text_color(t.muted).child(label))
     .child(Input.new(state).h(32).px(10).rounded(8).border_1().border_color(t.input ?? t.border).bg(t.background).text_size(12.5 * k).text_color(t.foreground).accessibility_label(label))
     .children(help ? [div().text_size(11.5 * k).text_color(t.muted).child(help)] : []);
+  // A usage window as a thin bar, with a tick where the pause starts; past the pause it turns red.
+  const bar = (m, w, pz) => {
+    const stop = pz?.on ? pz[w.key] : null, hot = w.usado >= (stop ?? 90), col = hot ? c.blocked : t.muted, W = 52;
+    return h_flex().gap(5).items_center().flex_none()
+      .tooltip(`${w.short}: ${w.usado}% do limite usado${stop ? ` · pausa em ${stop}%` : ""}`)
+      .child(div().text_size(11.5 * k).text_color(t.muted).child(w.short))
+      .child(div().relative().w(W).h(4).rounded(2).bg(t.border)
+        .child(div().h(4).rounded(2).bg(col).w((W * Math.min(w.usado, 100)) / 100))
+        .children(stop ? [div().absolute().top(-2).left((W * stop) / 100).w(1).h(8).bg(t.foreground)] : []))
+      .child(div().text_size(11.5 * k).text_color(hot ? c.blocked : t.muted).child(`${w.usado}%`));
+  };
   const row = (m) => {
-    const why = uso[m.name]?.why, confirm = v.removing === m.name, pz = v.pauses?.[m.name];
+    const u = uso[m.name], why = u?.why, wins = windowsOf(u?.janelas), confirm = v.removing === m.name;
+    const editing = v.editing === m.name, pz = v.pauses?.[m.name], tuning = pz?.on && v.pzOpen === m.name;
     // The number moves at once; the click saves in the background (two quick clicks count twice).
     const step = (key, arg, d) => (cx) => { pz[key] = stepPct(pz[key], d); cx.notify(); setPause(v, cx, [m.name, arg, String(pz[key])]); };
+    const edit = (cx) => {
+      v.editing = editing ? null : m.name; v.removing = null; v.mMsg = null;
+      v.eLabel.set_value(m.label); v.eValue.set_value(m.comando ?? m.model ?? ""); cx.notify();
+    };
     return v_flex().id(`m-${m.name}`).px(10).py(7).gap(4).rounded(7).hover((s) => s.bg(t.hover))
-      .child(h_flex().gap(8).items_center()
+      .child(h_flex().gap(6).items_center()
         .child(div().size(7).flex_none().rounded(4).bg(why ? c.blocked : c.done))
         .child(div().flex_1().min_w(0).truncate().text_size(13 * k).tooltip(m.label).child(m.label))
-        .child(div().flex_none().text_size(11.5 * k).text_color(why ? c.blocked : t.muted).child(why ?? "disponível"))
-        .children(confirm ? [] : [btn(`rm-${m.name}`, icon("trash"), (cx) => { v.removing = m.name; v.mMsg = null; cx.notify(); }, false, `Remover ${m.label}`)]))
+        // The reason when it is skipped; with usage bars below, "disponível" says nothing more.
+        .children(why || !wins.length ? [div().flex_none().text_size(11.5 * k).text_color(why ? c.blocked : t.muted).child(why ?? "disponível")] : [])
+        .child(btn(`ed-${m.name}`, icon("edit"), edit, false, editing ? `Fechar a edição de ${m.label}` : `Editar ${m.label}`))
+        .children(confirm ? [] : [btn(`rm-${m.name}`, icon("trash"), (cx) => { v.removing = m.name; v.editing = null; v.mMsg = null; cx.notify(); }, false, `Remover ${m.label}`)]))
       .child(div().text_size(11.5 * k).text_color(t.muted).child(m.roles.length ? `Usado por ${m.roles.join(", ")}` : "Nenhum papel usa"))
-      .children(pz ? [h_flex().gap(6).items_center().flex_wrap().pt(2)
-        .child(div().text_size(11.5 * k).text_color(t.muted).child("Pausar perto do limite"))
-        .child(Switch.new(`pz-on-${m.name}`).checked(pz.on).accessibility_label(`Pausar o ${m.label} perto do limite`)
-          .on_change((on, cx) => { pz.on = on; cx.notify(); setPause(v, cx, [m.name, on ? "on" : "off"]); })
-          .flex_none().w(30).h(18).p(2).rounded(9).border(1).flex().items_center().cursor_pointer()
-          .border_color(pz.on ? c.done : t.border).bg(pz.on ? c.done : t.surface).when(pz.on, (el) => el.justify_end())
-          .focus((s) => s.border_color(t.foreground)).child(div().size(12).rounded(6).bg(pz.on ? t.background : t.muted)))
-        .child(div().text_size(11.5 * k).text_color(t.muted).child(pz.on ? "ligada" : "desligada"))
-        .children(pz.on ? [["5h", "5 horas", "5 h"], ["semana", "semana", "semana"]].map(([arg, key, label]) => h_flex().gap(3).items_center().pl(4)
-          .child(div().text_size(11.5 * k).text_color(t.muted).child(label))
+      .children(wins.length || pz ? [h_flex().gap(10).items_center().flex_wrap().pt(2)
+        .children(wins.map((w) => bar(m, w, pz)))
+        .child(div().flex_1())
+        .children(pz ? [h_flex().gap(6).items_center()
+          .child(div().text_size(11.5 * k).text_color(t.muted).child(pz.on ? `Pausa em ${pz["5 horas"]}% · ${pz.semana}%` : "Sem pausa"))
+          .child(Switch.new(`pz-on-${m.name}`).checked(pz.on).accessibility_label(`Pausar o ${m.label} perto do limite`)
+            .tooltip(pz.on ? "Pausa perto do limite: ligada" : "Pausa perto do limite: desligada")
+            .on_change((on, cx) => { pz.on = on; cx.notify(); setPause(v, cx, [m.name, on ? "on" : "off"]); })
+            .flex_none().w(30).h(18).p(2).rounded(9).border(1).flex().items_center().cursor_pointer()
+            .border_color(pz.on ? c.done : t.border).bg(pz.on ? c.done : t.surface).when(pz.on, (el) => el.justify_end())
+            .focus((s) => s.border_color(t.foreground)).child(div().size(12).rounded(6).bg(pz.on ? t.background : t.muted)))
+          .children(pz.on ? [btn(`pz-tune-${m.name}`, icon("sliders"), (cx) => { v.pzOpen = tuning ? null : m.name; cx.notify(); }, tuning,
+            tuning ? "Fechar os ajustes da pausa" : `Ajustar em quanto o ${m.label} pausa`)] : [])] : [])] : [])
+      .children(tuning ? [h_flex().gap(10).items_center().flex_wrap().justify_end()
+        .children([["5h", "5 horas", "5 h"], ["semana", "semana", "semana"]].map(([arg, key, label]) => h_flex().gap(3).items_center()
+          .child(div().text_size(11.5 * k).text_color(t.muted).child(`Pausar ${label} em`))
           .child(btn(`pz-${arg}-down-${m.name}`, icon("minus"), step(key, arg, -5), false, `Baixar a pausa de ${label} do ${m.label} (agora ${pz[key]}%)`))
           .child(div().w(34).text_size(12 * k).flex().justify_center().child(`${pz[key]}%`))
-          .child(btn(`pz-${arg}-up-${m.name}`, icon("plus"), step(key, arg, 5), false, `Subir a pausa de ${label} do ${m.label} (agora ${pz[key]}%)`))) : [])] : [])
+          .child(btn(`pz-${arg}-up-${m.name}`, icon("plus"), step(key, arg, 5), false, `Subir a pausa de ${label} do ${m.label} (agora ${pz[key]}%)`))))] : [])
+      .children(editing ? [v_flex().gap(8).mt(4).p(10).rounded(8).border(1).border_color(t.border)
+        .child(field("Nome na tela", v.eLabel, m.builtin ? "Vazio: volta ao nome original." : null))
+        .children(m.builtin ? [] : [field(m.comando ? "Comando do programa" : "Modelo", v.eValue,
+          m.comando ? null : "provedor/modelo, como o OpenCode lista (opencode models).")])
+        .child(h_flex().gap(6).justify_end()
+          .child(btn(`ed-no-${m.name}`, "Cancelar", (cx) => { v.editing = null; cx.notify(); }))
+          .child(btn(`ed-yes-${m.name}`, "Salvar", (cx) => {
+            const args = editArgs(m, v.eLabel.value(), v.eValue.value());
+            if (!args) { v.editing = null; return cx.notify(); }
+            act(v, cx, args, `${v.eLabel.value().trim() || m.label} salvo.`);
+          }, true)))] : [])
       .children(confirm ? [v_flex().gap(6).pt(2)
         .child(div().text_size(11.5 * k).text_color(c.blocked)
           .child(`Remover ${m.label}?${m.roles.length ? ` ${m.roles.join(", ")} passam para o próximo da cadeia.` : ""}${m.builtin ? " Dá para pôr de volta depois, embaixo da lista." : " Para usar de novo, adicione outra vez."}`))
@@ -251,8 +309,9 @@ export function modelsView(v, t) {
           .child(btn(`back-${m.name}`, icon("undo", "Pôr de volta"), (cx) => act(v, cx, ["restore", m.name], `${m.label} de volta. Ponha-o na cadeia dos papéis, na aba Papéis.`),
             false, `Pôr ${m.label} de volta`))))]))
     // Always there, so a new message is announced; empty, it takes no room.
-    .child(div().id("m-msg").role("status").when(Boolean(v.mMsg), (el) => el.px(14).py(8).border_t(1).border_color(t.border))
-      .text_size(12 * k).text_color(t.muted).child(v.mMsg ?? ""));
+    .child(h_flex().id("m-msg").role("status").gap(8).items_center().when(Boolean(v.mMsg), (el) => el.px(14).py(6).border_t(1).border_color(t.border))
+      .child(div().flex_1().min_w(0).text_size(12 * k).text_color(t.muted).child(v.mMsg ?? ""))
+      .children(v.mMsg && v.canUndo ? [btn("m-undo", icon("undo", "Desfazer"), (cx) => act(v, cx, ["undo"], "Desfeito: voltou como estava.", false), false, "Desfazer a última mudança")] : []));
 }
 
 // Papéis: each global role with its chain in order. ← moves a model up, × takes it out (the last one stays),
@@ -306,11 +365,14 @@ function chainsView(v, t, btn, k, c) {
               .children(opts ? [mini(`mdl-${r.role}-${x}`, shown, `${spec ? specLabel(spec, opts) : "Modelo padrão"}: escolher o modelo e o esforço de ${name} em ${r.label}`,
                 (cx) => { v.pickModel = v.pickModel === key ? null : key; v.addTo = null; cx.notify(); })] : [])
               .children(i > 0 ? [mini(`up-${r.role}-${x}`, ico("left", 12 * k, t.muted), `Passar ${name} para antes`, (cx) => save(cx, r.role, moveEarlier(r.chain, i), r.label))] : [])
+              .children(i < r.chain.length - 1 ? [mini(`dn-${r.role}-${x}`, ico("right", 12 * k, t.muted), `Passar ${name} para depois`, (cx) => save(cx, r.role, moveLater(r.chain, i), r.label))] : [])
               .children(r.chain.length > 1 ? [mini(`rm-${r.role}-${x}`, ico("x", 11 * k, t.muted), `Tirar ${name} da cadeia de ${r.label}`, (cx) => save(cx, r.role, r.chain.filter((_y, j) => j !== i), r.label))] : []);
           }))
           .children(r.chain.length ? [] : [div().pt(3).text_size(11.5 * k).text_color(t.muted).child("Sem modelo próprio: usa a ordem padrão do time.")])
           .children(rest.length ? [mini(`add-${r.role}`, open ? ico("x", 11 * k, t.muted) : ico("plus", 11 * k, t.muted, "Modelo"),
-            open ? `Fechar a lista de modelos de ${r.label}` : `Pôr outro modelo no fim da cadeia de ${r.label}`, (cx) => { v.addTo = open ? null : r.role; cx.notify(); })] : [])))
+            open ? `Fechar a lista de modelos de ${r.label}` : `Pôr outro modelo no fim da cadeia de ${r.label}`, (cx) => { v.addTo = open ? null : r.role; cx.notify(); })] : [])
+          .children(r.chain.length && v.chains.roles.length > 1 ? [mini(`all-${r.role}`, ico("copy", 11 * k, t.muted, "Em todos"), `Usar a ordem de ${r.label} em todos os papéis`,
+            (cx) => act(v, cx, ["chain-all", ...r.chain], `Todos os papéis com a ordem de ${r.label}: ${r.chain.map((x) => tplLabel(x, uso, models)).join(" → ")}`))] : [])))
       .children(open ? [h_flex().pl(80).flex_wrap().gap(4)
         .children(rest.map((x) => btn(`pick-${r.role}-${x}`, tplLabel(x, uso, models), (cx) => save(cx, r.role, [...r.chain, x], r.label))))] : [])
       .children(picking ? [picker(r, picking)] : []);

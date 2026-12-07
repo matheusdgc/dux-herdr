@@ -516,6 +516,7 @@ def entries():
     cache = jload(CACHE, {})
     plans = jload(CORE / 'planos.json', {})
     models = jload(CORE / 'models.json', {}).get('models', {})
+    names = jload(CORE / 'models.json', {}).get('rotulos', {})   # herdr-models rename: the person's name for a ready-made model
     events = last_events()
     team = team_models()
     week = days7()
@@ -525,7 +526,7 @@ def entries():
     def add(nome, rotulo, agente, plano, porDia=None, unidade='tokens', custo=None, saldo=None, serie=True, limites=None):
         porDia = porDia or {}
         out.append({
-            'nome': nome, 'rotulo': rotulo, 'agente': agente, 'plano': plans.get(nome) or plano,
+            'nome': nome, 'rotulo': names.get(nome) or rotulo, 'agente': agente, 'plano': plans.get(nome) or plano,
             'unidade': unidade, 'hoje': porDia.get(today, 0), 'semana': sum(porDia.get(k, 0) for k in week),
             'dias': [porDia.get(k, 0) for k in reversed(week)] if serie else None, 'custo': custo, 'saldo': saldo,
             'estado': state_of(f'{nome}-dev', events), 'limites': limites, 'time': nome in team, 'pausa': pause_cfg(nome),
