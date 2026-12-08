@@ -1,10 +1,10 @@
-// goat-abas: a copy of Herdr's "tabs" mod (Apache-2.0, mod.clone) where the + follows the last tab
+// dux-abas: a copy of Herdr's "tabs" mod (Apache-2.0, mod.clone) where the + follows the last tab
 // (inside the tab strip). Everything else is unchanged.
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, terminals, run, openOverlay, theme, window, shared, layout, settings, hc } from "herdr";
 
-// goat-abas: a team tab named <run>-<role>-<agent> (herdr-role) shows its role, as "Segurança", and the agent
+// dux-abas: a team tab named <run>-<role>-<agent> (herdr-role) shows its role, as "Segurança", and the agent
 // only when the role repeats in the team ("Front · DeepSeek"); "(saiu)" when only a shell is left, "(encerrada)"
 // when the terminal itself is gone.
 const ROLE = { po: "PO", uiux: "UI/UX", back: "Back", front: "Front", qa: "QA", security: "Segurança", devops: "DevOps" };
@@ -41,8 +41,8 @@ export function taskOrder(kids, paneList, tasks = {}) {
   }));
 }
 
-// The panel's report and verdict for a role terminal (goat-herdr.reports), as an extra tooltip line.
-const reportHint = (addr) => { const r = (shared("goat-herdr.reports") ?? {})[addr]; return r ? `\nRelatório: ${r.report}${r.verdict ? ` · ${r.verdict}` : ""}` : ""; };
+// The panel's report and verdict for a role terminal (dux-herdr.reports), as an extra tooltip line.
+const reportHint = (addr) => { const r = (shared("dux-herdr.reports") ?? {})[addr]; return r ? `\nRelatório: ${r.report}${r.verdict ? ` · ${r.verdict}` : ""}` : ""; };
 
 export function teamLabel(name, siblings, labels = {}, gone = null) {
   const m = parseRole(name);
@@ -54,7 +54,7 @@ export function teamLabel(name, siblings, labels = {}, gone = null) {
   return `${role}${tell ? ` · ${tell}` : ""}${gone ? ` (${gone})` : ""}`;
 }
 
-// goat-abas: a tab whose terminal was started by a terminal in another tab of this space (the CTO starts
+// dux-abas: a tab whose terminal was started by a terminal in another tab of this space (the CTO starts
 // each role) joins that tab's group. Returns { child tab id: root tab id }.
 export function groupTabs(tabs, paneList, termList) {
   const parent = new Map(termList.map((x) => [x.address, x.parent]));
@@ -101,34 +101,34 @@ function label(tab, lead) {
   return (tab.name === prog || !tab.named) && telling ? live : base;
 }
 
-// goat-abas: "Atualizar" opens a tab running herdr-atualizar (it checks, installs the new version or says it is
-// up to date). The orquestracao panel keeps shared("goat-herdr.update") current: with a new version the
+// dux-abas: "Atualizar" opens a tab running herdr-atualizar (it checks, installs the new version or says it is
+// up to date). The orquestracao panel keeps shared("dux-herdr.update") current: with a new version the
 // button shows its name and the accent border; otherwise it is a quiet icon.
 function updateButton(t, stop) {
-  const u = shared("goat-herdr.update"), novo = u?.codigo === 0;
+  const u = shared("dux-herdr.update"), novo = u?.codigo === 0;
   const tip = novo
-    ? `Goat Herdr: atualização disponível (${u.mudancas} ${u.mudancas === 1 ? "mudança" : "mudanças"}). Abre uma aba que baixa e instala.`
-    : "Atualizar o Goat Herdr: abre uma aba que confere e instala a versão nova, se houver.";
-  return h_flex().id("goat-update").h(26).px(novo ? 8 : 6).gap(5).flex_none().items_center().rounded(6).text_size(12)
+    ? `Dux Herdr: atualização disponível (${u.mudancas} ${u.mudancas === 1 ? "mudança" : "mudanças"}). Abre uma aba que baixa e instala.`
+    : "Atualizar o Dux Herdr: abre uma aba que confere e instala a versão nova, se houver.";
+  return h_flex().id("dux-update").h(26).px(novo ? 8 : 6).gap(5).flex_none().items_center().rounded(6).text_size(12)
     .border(1).border_color(novo ? t.accent : t.chrome).text_color(novo ? t.foreground : t.dim)
     .hover(s => s.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", stop)
-    .tooltip(tip).accessibility_label("Atualizar o Goat Herdr")
-    .on_click(() => run("tab.new", { name: "Atualizando Goat Herdr", argv: ["C:\\Program Files\\Git\\bin\\bash.exe", "-lc", "herdr-atualizar"], focus: true }))
-    .child(svg("mods/goat-abas/download.svg").size(14))
+    .tooltip(tip).accessibility_label("Atualizar o Dux Herdr")
+    .on_click(() => run("tab.new", { name: "Atualizando Dux Herdr", argv: ["C:\\Program Files\\Git\\bin\\bash.exe", "-lc", "herdr-atualizar"], focus: true }))
+    .child(svg("mods/dux-abas/download.svg").size(14))
     .when(novo, el => el.child("Atualizar"));
 }
 
 export default class Tabs extends View {
   init() {
     this.pressed = null;
-    this.widths = [];   // goat-abas: each slot's width in the strip, for wheel()
+    this.widths = [];   // dux-abas: each slot's width in the strip, for wheel()
     this.scroll = ScrollHandle.new();
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
     if (!this.panels || typeof this.panels !== "object" || Array.isArray(this.panels)) this.panels = {};
     try { this.open = new Set(JSON.parse(localStorage.getItem("groups-open") ?? "[]")); } catch { this.open = new Set(); }
   }
 
-  // goat-abas: the button right after a group's first tab: "+6 abas" shows the team's tabs, a fold icon («) hides them.
+  // dux-abas: the button right after a group's first tab: "+6 abas" shows the team's tabs, a fold icon («) hides them.
   // It stays in the same place either way, so the same click undoes it.
   groupChip(t, root, kids, open, stop) {
     const hidden = kids.filter((k) => !k.active);
@@ -146,15 +146,15 @@ export default class Tabs extends View {
         localStorage.setItem("groups-open", JSON.stringify([...this.open]));
         cx.notify();
       })
-      .child(open ? svg("mods/goat-abas/fold.svg").size(14) : `+${hidden.length} ${hidden.length === 1 ? "aba" : "abas"}`)
+      .child(open ? svg("mods/dux-abas/fold.svg").size(14) : `+${hidden.length} ${hidden.length === 1 ? "aba" : "abas"}`)
       .when(!open && busy, (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
       .when(!open && waiting, (el) => el.child(div().size(6).rounded(3).bg(t.blocked)));
   }
 
-  // goat-abas: right click on a group's button: "Fechar N abas de quem entregou?" with Fechar / Cancelar, beside it.
-  // The panel publishes who already delivered (goat-herdr.leftovers); the close re-reads it, so one back at work stays.
+  // dux-abas: right click on a group's button: "Fechar N abas de quem entregou?" with Fechar / Cancelar, beside it.
+  // The panel publishes who already delivered (dux-herdr.leftovers); the close re-reads it, so one back at work stays.
   closeAsk(t, root, kids, stop) {
-    const done = new Set(shared("goat-herdr.leftovers") ?? []);
+    const done = new Set(shared("dux-herdr.leftovers") ?? []);
     const termOf = (k) => panes().find((p) => p.tab === k.id && p.terminal)?.terminal;
     const list = kids.filter((k) => !termOf(k) || done.has(termOf(k)));   // finished, or the tab is empty
     const btn = (id, text, fn, strong) => div().id(id).h(24).px(8).flex().items_center().rounded(6).flex_none().text_size(12)
@@ -165,7 +165,7 @@ export default class Tabs extends View {
       .tooltip(list.map((k) => k.name).join("\n") || "Ninguém deste time terminou ainda.")
       .child(list.length ? `Fechar ${list.length} ${list.length === 1 ? "aba" : "abas"} de quem entregou?` : "Ninguém deste time terminou ainda.")
       .when(list.length > 0, (el) => el.child(btn(`close-yes-${root.id}`, "Fechar", (cx) => {
-        const now = new Set(shared("goat-herdr.leftovers") ?? []);
+        const now = new Set(shared("dux-herdr.leftovers") ?? []);
         const addrs = list.map(termOf).filter((a) => now.has(a));
         for (const k of list) if (!termOf(k)) run("tab.close", { id: k.id });
         this.closing = null; cx.notify();
@@ -174,7 +174,7 @@ export default class Tabs extends View {
       .child(btn(`close-no-${root.id}`, list.length ? "Cancelar" : "Ok", cancel));
   }
 
-  // goat-abas: the wheel scrolls the strip without switching tabs (GPUI does not turn a vertical wheel into a
+  // dux-abas: the wheel scrolls the strip without switching tabs (GPUI does not turn a vertical wheel into a
   // sideways scroll here): each notch, or 40 px of a touchpad, reveals the next tab hidden on that side.
   wheel(e, cx, count) {
     this.acc = (this.acc ?? 0) + (e.delta_lines ? e.delta_lines.x || e.delta_lines.y : (e.delta.x || e.delta.y) / 40);
@@ -234,7 +234,7 @@ export default class Tabs extends View {
     const shown = space?.tabs ?? [];
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
-    // goat-abas: a team's tabs follow its first tab; then its button; a closed group shows only the active one of the rest.
+    // dux-abas: a team's tabs follow its first tab; then its button; a closed group shows only the active one of the rest.
     const rootOf = groupTabs(shown, panes(), terminals());
     const kidsOf = {};
     for (const c of shown) if (rootOf[c.id]) (kidsOf[rootOf[c.id]] ??= []).push(c);
@@ -253,7 +253,7 @@ export default class Tabs extends View {
       if (this.closing === c.id) slots.push({ c, i, g, kids, ask: true });
       // Open, each task starts with its name; a role then only says its role ("QA"), not its task.
       const labels = shared("orquestracao.roles");
-      for (const task of taskOrder(kids, panes(), shared("goat-herdr.tasks"))) {
+      for (const task of taskOrder(kids, panes(), shared("dux-herdr.tasks"))) {
         const names = task.items.map((x) => x.c.name);
         if (open && task.label) slots.push({ c, g, task });
         for (const { c: k, gone } of task.items) if (open || k.active) {
@@ -331,12 +331,12 @@ export default class Tabs extends View {
                 .text_size(11.5).font_semibold().text_color(t.dim).when(Boolean(x.task.title), (el) => el.tooltip(x.task.title)).child(x.task.label)
               : item(x.c, x.i, x.short, Boolean(x.g), x.gone));
         }))
-        .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))   // goat-abas: the + right after the last tab
+        .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))   // dux-abas: the + right after the last tab
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
-      .child(updateButton(t, stop))   // goat-abas: atualizar o Goat Herdr
-      .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/goat-abas/win-min.svg").size(16) : "−", () => run("window.minimize")))
-        .child(button("maximize", w.platform === "windows" ? svg(`mods/goat-abas/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
-        .child(button("close-window", w.platform === "windows" ? svg("mods/goat-abas/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));
+      .child(updateButton(t, stop))   // dux-abas: atualizar o Dux Herdr
+      .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/dux-abas/win-min.svg").size(16) : "−", () => run("window.minimize")))
+        .child(button("maximize", w.platform === "windows" ? svg(`mods/dux-abas/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
+        .child(button("close-window", w.platform === "windows" ? svg("mods/dux-abas/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));
   }
 }

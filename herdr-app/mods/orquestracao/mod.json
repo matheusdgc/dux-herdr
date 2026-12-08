@@ -1,41 +1,41 @@
 {
   "place": "right",
   "size": 340,
-  "title": "Goat Herdr",
+  "title": "Dux Herdr",
   "focusable": true,
   "palette": [
     {
-      "title": "Goat Herdr: painel da orquestração",
+      "title": "Dux Herdr: painel da orquestração",
       "command": "tab.new",
       "args": {
         "mod": "orquestracao",
-        "name": "Goat Herdr"
+        "name": "Dux Herdr"
       },
-      "words": "time agentes cto papéis runs goat herdr"
+      "words": "time agentes cto papéis runs dux herdr"
     },
     {
-      "title": "Goat Herdr: mostrar ou recolher o painel",
+      "title": "Dux Herdr: mostrar ou recolher o painel",
       "command": "layout.toggle",
       "args": {
         "id": "orquestracao-panel"
       },
-      "words": "painel orquestração recolher esconder mostrar cto goat herdr"
+      "words": "painel orquestração recolher esconder mostrar cto dux herdr"
     },
     {
-      "title": "Goat Herdr: layout de uma tela",
+      "title": "Dux Herdr: layout de uma tela",
       "command": "layout.switch",
       "args": {
         "name": "tela-unica"
       },
-      "words": "tela telas monitor layout orquestração goat herdr"
+      "words": "tela telas monitor layout orquestração dux herdr"
     },
     {
-      "title": "Goat Herdr: layout só com terminais (a orquestração na outra tela)",
+      "title": "Dux Herdr: layout só com terminais (a orquestração na outra tela)",
       "command": "layout.switch",
       "args": {
         "name": "trabalho"
       },
-      "words": "tela telas monitor layout orquestração goat herdr"
+      "words": "tela telas monitor layout orquestração dux herdr"
     }
   ]
 }

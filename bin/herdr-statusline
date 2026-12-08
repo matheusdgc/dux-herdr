@@ -5,7 +5,7 @@ Antigravity (statusLine em ~/.gemini/antigravity-cli/settings.json).
 O Claude Code passa a quem desenha a linha de status quanto do limite do plano já foi usado
 (rate_limits: janela de 5 horas e semana, em %, com a hora em que zera). Este script mostra isso
 na linha e grava em %APPDATA%/herdr-core/claude-limites.json, que o herdr-uso lê para o painel
-do Goat Herdr. Não faz nenhuma chamada de rede.
+do Dux Herdr. Não faz nenhuma chamada de rede.
 
 Do Antigravity vêm quota.<janela>.remaining_fraction e plan_tier, gravados em agy-limites.json.
 

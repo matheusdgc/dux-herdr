@@ -1,4 +1,4 @@
-﻿# Configura o Goat Herdr do seu jeito: telas, aparência do painel, agentes, modelos de qualquer
+﻿# Configura o Dux Herdr do seu jeito: telas, aparência do painel, agentes, modelos de qualquer
 # provedor (OpenRouter, OpenAI, Anthropic, Google, Groq, Ollama...) e a ordem dos modelos nos papéis.
 # O instalar.ps1 chama este menu na primeira instalação; rode de novo quando quiser mudar:
 #   powershell -ExecutionPolicy Bypass -File .\configurar.ps1
@@ -19,7 +19,7 @@ if ($App -eq (Join-Path $HOME ".config\herdr-app") -and (Get-Process herdr-app -
 }
 
 $TELAS = [ordered]@{
-  "unica"             = @("Uma tela: Visão geral", "terminais e o painel do Goat Herdr", "tela-unica")
+  "unica"             = @("Uma tela: Visão geral", "terminais e o painel do Dux Herdr", "tela-unica")
   "unica-foco"        = @("Uma tela: Foco", "terminais largos; painel recolhido com o contador de espera", "tela-unica-foco")
   "vertical-unica"    = @("Uma tela vertical: Tudo numa coluna", "abas, terminais, painel e, embaixo, espaços e agentes", "tela-vertical")
   "horizontal"        = @("Duas telas lado a lado: Acompanhar", "na 2ª tela, painel e canvas", "trabalho")
@@ -68,7 +68,7 @@ if ($Respostas) {
   $ans = @{ telas = $a.telas; texto = $a.texto; densidade = $a.densidade; paleta = $a.paleta; agentes = @($a.agentes)
     modelos = @($a.modelos | Where-Object { $_ }); cadeias = $a.cadeias; ordem = @($a.ordem | Where-Object { $_ }) }
 } else {
-  Write-Host "Configurar o Goat Herdr" -ForegroundColor Green
+  Write-Host "Configurar o Dux Herdr" -ForegroundColor Green
   Write-Host "Responda com o número da opção. Enter aceita o padrão."
   $ans = @{ modelos = @() }
 
@@ -123,7 +123,7 @@ if ($Respostas) {
 
   $avail = @("claude-dev") + @($ans.agentes | Where-Object { $_ -ne "claude" } | ForEach-Object { "$_-dev" }) + @($ans.modelos | ForEach-Object { "$($_.nome)-dev" })
   $c = Read-Choice "7. Qual modelo cada papel usa" @(
-    "Manter as cadeias do Goat Herdr, tirando o que você não usa (recomendado)",
+    "Manter as cadeias do Dux Herdr, tirando o que você não usa (recomendado)",
     "Usar a minha ordem de preferência em todos os papéis") 1
   $ans.cadeias = @("padrao", "ordem")[$c - 1]
   if ($ans.cadeias -eq "ordem") {
@@ -138,7 +138,7 @@ if ($Respostas) {
   Write-Host "  Painel: texto $($ans.texto), densidade $($ans.densidade), cores $($ans.paleta)"
   Write-Host "  Agentes: $($ans.agentes -join ', ')"
   if ($ans.modelos.Count) { Write-Host "  Modelos: $(($ans.modelos | ForEach-Object { "$($_.nome) ($(if ($_.comando) { $_.comando } else { $_.modelo }))" }) -join ', ')" }
-  Write-Host "  Cadeias: $(if ($ans.cadeias -eq 'ordem') { $ans.ordem -join ' > ' } else { 'as do Goat Herdr' })"
+  Write-Host "  Cadeias: $(if ($ans.cadeias -eq 'ordem') { $ans.ordem -join ' > ' } else { 'as do Dux Herdr' })"
   if (-not (Read-YesNo "Aplicar?" $true)) { Write-Host "Nada mudou."; exit 0 }
 }
 
@@ -189,10 +189,10 @@ if ($TELAS.Contains([string]$ans.telas)) { $s | Add-Member -Force -NotePropertyN
 Write-JsonFile $s $shared
 
 # The answers, to start from them next time.
-Write-JsonFile $ans (Join-Path $Core "goat-herdr.json")
+Write-JsonFile $ans (Join-Path $Core "dux-herdr.json")
 
 Write-Host ""
-Write-Host "Goat Herdr configurado." -ForegroundColor Green
+Write-Host "Dux Herdr configurado." -ForegroundColor Green
 if ($ans.telas -in @("horizontal", "horizontal-canvas", "vertical", "vertical-lista")) {
   Write-Host "Com o Herdr aberto, abra a segunda tela em exibir → Telas → $($TELAS[$ans.telas][0])."
 }

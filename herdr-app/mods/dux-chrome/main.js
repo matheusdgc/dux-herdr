@@ -1,5 +1,5 @@
-// goat-chrome: a copy of Herdr's "workspace-chrome" mod (Apache-2.0, mod.clone) with the Goat Herdr logo
-// in the sidebar's brand row instead of Herdr's (the goat alone on the rail). Everything else is unchanged.
+// dux-chrome: a copy of Herdr's "workspace-chrome" mod (Apache-2.0, mod.clone) with the Dux Herdr logo
+// in the sidebar's brand row instead of Herdr's (the Dux mark alone on the rail). Everything else is unchanged.
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, run, props, window, shared, setShared, updates, layout } from "herdr";
@@ -38,7 +38,7 @@ export default class WorkspaceChrome extends View {
       const row = (id, icon, label, dim, action) => h_flex().id(id).h(28).px(8).gap(9).items_center().rounded(8)
         .when(collapsed, el => el.relative().w(32).px(0).justify_center().tooltip(label))
         .text_color(dim ? t.dim : t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
-        .on_click(action).child(svg(`mods/goat-chrome/${icon}.svg`).size(14))
+        .on_click(action).child(svg(`mods/dux-chrome/${icon}.svg`).size(14))
         .when(!collapsed, el => el.child(label));
       const ready = div().size(6).rounded_full().bg(t.accent);
       return v_flex().size_full().bg(t.chrome).border_t(1).border_color(t.border).px(8).pt(4).pb(8).text_size(13)
@@ -49,12 +49,12 @@ export default class WorkspaceChrome extends View {
     }
     return h_flex().size_full().bg(t.chrome).pl(collapsed ? 6 : 14).pr(10).gap(4).items_center().text_size(13.5)
       .when(window()?.platform === "macos" && !window()?.fullscreen && !collapsed, el => el.pl(76))
-      .when(!collapsed, el => el.child(h_flex().flex_1().items_center().child(svg("mods/goat-chrome/goat-herdr-logo.svg").h(30).w(119).text_color(t.foreground).accessibility_label("Goat Herdr"))))
-      .when(!collapsed, el => el.child(this.button("search", svg("mods/goat-chrome/search.svg").size(15), () => run("mod.open", { name: "picker" }))))
+      .when(!collapsed, el => el.child(h_flex().flex_1().items_center().child(svg("mods/dux-chrome/dux-herdr-logo.svg").h(30).w(115).text_color(t.foreground).accessibility_label("Dux Herdr"))))
+      .when(!collapsed, el => el.child(this.button("search", svg("mods/dux-chrome/search.svg").size(15), () => run("mod.open", { name: "picker" }))))
       // On the macOS rail the traffic lights fill the row; the agents list's » unfolds it.
       .when(!(collapsed && window()?.platform === "macos"), el => el.child(collapsed
-        // On the rail the goat stands in for the logo, and still opens the sidebar.
-        ? this.button("sidebar-toggle", svg("mods/goat-chrome/goat.svg").size(20).text_color(t.foreground), toggleSidebar).tooltip("Goat Herdr: abrir a barra lateral").accessibility_label("Goat Herdr: abrir a barra lateral")
-        : this.button("sidebar-toggle", svg("mods/goat-chrome/sidebar.svg").size(15), toggleSidebar)));
+        // On the rail the Dux mark stands in for the logo, and still opens the sidebar.
+        ? this.button("sidebar-toggle", svg("mods/dux-chrome/dux.svg").size(20).text_color(t.foreground), toggleSidebar).tooltip("Dux Herdr: abrir a barra lateral").accessibility_label("Dux Herdr: abrir a barra lateral")
+        : this.button("sidebar-toggle", svg("mods/dux-chrome/sidebar.svg").size(15), toggleSidebar)));
   }
 }

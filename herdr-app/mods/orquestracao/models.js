@@ -20,7 +20,7 @@ const ico = (name, size, color, text) => {
   const i = svg(ICON[name]).size(size).flex_none().text_color(color);
   return text ? h_flex().gap(5).items_center().child(i).child(text) : i;
 };
-export const CHANGED = "goat-herdr.models-changed";   // the limits block reads herdr-uso again when this changes
+export const CHANGED = "dux-herdr.models-changed";   // the limits block reads herdr-uso again when this changes
 
 // The short name of a model, as configurar.ps1 suggests it: "openrouter/qwen/qwen3-coder" -> "qwen3coder".
 export function shortName(model) {
@@ -233,7 +233,7 @@ function add(v, cx) {
 }
 
 export function modelsView(v, t) {
-  const uso = shared("goat-herdr.uso") ?? {};
+  const uso = shared("dux-herdr.uso") ?? {};
   const p = prefs(), k = p.text, c = stateColors(t, p);
   // A real button: Tab reaches it, Enter/Space press it, the focus ring shows. name: what a screen reader says.
   const btn = (id, label, onClick, strong = false, name = label, selected) => Button.new(id).when(selected !== undefined, (el) => el.selected(selected)).flex_none().min_h(24).px(9).py(3).flex().items_center().justify_center().rounded(6).cursor_pointer().text_size(12 * k)
@@ -374,7 +374,7 @@ export function modelsView(v, t) {
 // "+ modelo" lists the others. Every click saves at once (herdr-models chain).
 function chainsView(v, t, btn, k, c) {
   if (!v.chains) return [div().px(10).text_size(12 * k).text_color(t.muted).child("Lendo os papéis…")];
-  const uso = shared("goat-herdr.uso") ?? {}, models = v.models ?? [];
+  const uso = shared("dux-herdr.uso") ?? {}, models = v.models ?? [];
   const save = (cx, role, chain, label) => { v.addTo = null; act(v, cx, ["chain", role, ...chain], `${label}: ${chain.map((x) => tplLabel(x, uso, models)).join(" → ")}`); };
   // Small chip buttons, at least 24x24 so ← and × are easy to hit apart.
   const mini = (id, label, tip, onClick) => Button.new(id).min_w(24).h(24).px(4).flex().items_center().justify_center().rounded(4).cursor_pointer()

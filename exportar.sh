@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# exportar.sh: copia o Goat Herdr desta máquina para este repositório, faz o commit
+# exportar.sh: copia o Dux Herdr desta máquina para este repositório, faz o commit
 # e manda para o GitHub. Rode depois de qualquer mudança (Git Bash):
 #   ./exportar.sh "o que mudou"
 # Sem mensagem, só copia e mostra o que mudou, sem commit.
@@ -15,7 +15,7 @@ cp "$HOME"/.local/bin/herdr-{delegate,role,runs,watch,preflight,ctos,models,uso,
 cp -r "$core/templates" "$core/roles" "$core/prompts" "$core/config.toml" "$repo/herdr-core/"
 # Fora: os templates que o herdr-models gera em cada máquina (cada uma gera os seus no sync).
 { grep -lZ 'herdr-models: gerado' "$repo/herdr-core/templates/"*.md || true; } | xargs -0 -r rm --
-for m in orquestracao orquestracao-canvas goat-abas goat-chrome goat-agentes; do
+for m in orquestracao orquestracao-canvas dux-abas dux-chrome dux-agentes; do
   cp -r "$app/mods/$m" "$repo/herdr-app/mods/"
 done
 cp "$app"/layouts/{orquestra,tela-unica,tela-unica-foco,tela-vertical,trabalho,trabalho-foco}.json "$repo/herdr-app/layouts/"

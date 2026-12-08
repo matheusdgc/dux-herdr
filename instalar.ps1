@@ -1,4 +1,4 @@
-﻿# Instala o Goat Herdr (o time de agentes do Herdr: mods, scripts e templates) nesta máquina.
+﻿# Instala o Dux Herdr (o time de agentes do Herdr: mods, scripts e templates) nesta máquina.
 # Vem do repositório matheusdgc/goat-herdr: git clone, depois este script.
 # Na primeira vez, rode com o Herdr FECHADO:  powershell -ExecutionPolicy Bypass -File .\instalar.ps1
 # Depois disso, atualize pelo botão Atualizar do painel, ou com `herdr-atualizar` no Git Bash.
@@ -13,7 +13,7 @@ $src = $PSScriptRoot
 $bin = Join-Path $HOME ".local\bin"
 $core = Join-Path $env:APPDATA "herdr-core"
 $app = Join-Path $HOME ".config\herdr-app"
-$primeira = -not (Test-Path (Join-Path $core "goat-herdr-instalacao.json"))
+$primeira = -not ((Test-Path (Join-Path $core "dux-herdr-instalacao.json")) -or (Test-Path (Join-Path $core "goat-herdr-instalacao.json")))   # goat-: instalação de antes do Dux Herdr
 
 Write-Host "1/4 Conferindo o que precisa estar instalado"
 $faltam = @()
@@ -62,9 +62,9 @@ if ($Respostas) { & (Join-Path $src "configurar.ps1") -Respostas $Respostas @men
 elseif (-not $SemPerguntas -and ($primeira -or $Configurar)) { & (Join-Path $src "configurar.ps1") @menu }
 Write-Host ""
 if ($SemPerguntas) {
-  Write-Host "Goat Herdr instalado. Abra o Herdr e escolha as telas em exibir → Telas (ou rode configurar.ps1)." -ForegroundColor Green
+  Write-Host "Dux Herdr instalado. Abra o Herdr e escolha as telas em exibir → Telas (ou rode configurar.ps1)." -ForegroundColor Green
 } else {
-  Write-Host "Goat Herdr instalado. Abra o Herdr." -ForegroundColor Green
+  Write-Host "Dux Herdr instalado. Abra o Herdr." -ForegroundColor Green
 }
 if (-not (Test-Path (Join-Path $app "mods\skillshare"))) {
   Write-Host "O layout orquestra tem o painel skillshare: instale o mod dele (veja o README)." -ForegroundColor Yellow

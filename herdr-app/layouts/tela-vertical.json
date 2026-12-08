@@ -56,7 +56,7 @@
           "id": "tabs",
           "type": "block",
           "content": {
-            "mod": "goat-abas"
+            "mod": "dux-abas"
           },
           "window_drag": true
         }

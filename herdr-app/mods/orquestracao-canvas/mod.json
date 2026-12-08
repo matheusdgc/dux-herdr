@@ -1,36 +1,36 @@
 {
   "place": "none",
-  "title": "Goat Herdr · Canvas",
+  "title": "Dux Herdr · Canvas",
   "overlay": {
     "width": 1800,
     "height": 930
   },
   "palette": [
     {
-      "title": "Goat Herdr: canvas",
+      "title": "Dux Herdr: canvas",
       "command": "mod.open",
       "args": {
         "name": "orquestracao-canvas"
       },
-      "words": "time agentes cto papéis fluxo diagrama canvas goat herdr"
+      "words": "time agentes cto papéis fluxo diagrama canvas dux herdr"
     },
     {
-      "title": "Goat Herdr: canvas em tela dividida",
+      "title": "Dux Herdr: canvas em tela dividida",
       "command": "pane.split",
       "args": {
         "direction": "right",
         "mod": "orquestracao-canvas"
       },
-      "words": "time agentes cto canvas dividir lado split goat herdr"
+      "words": "time agentes cto canvas dividir lado split dux herdr"
     },
     {
-      "title": "Goat Herdr: canvas em aba",
+      "title": "Dux Herdr: canvas em aba",
       "command": "tab.new",
       "args": {
         "mod": "orquestracao-canvas",
-        "name": "Goat Herdr"
+        "name": "Dux Herdr"
       },
-      "words": "time agentes cto papéis fluxo diagrama canvas aba goat herdr"
+      "words": "time agentes cto papéis fluxo diagrama canvas aba dux herdr"
     }
   ]
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""herdr-models: os modelos de LLM que o time do Goat Herdr pode usar, além dos templates prontos
+"""herdr-models: os modelos de LLM que o time do Dux Herdr pode usar, além dos templates prontos
 (claude-dev, codex-dev, antigravity-dev, deepseek-dev). Cada modelo cadastrado vira um template <nome>-dev
 que os papéis usam na cadeia (chain:) e o herdr-delegate roda com failover.
 
@@ -117,7 +117,7 @@ def add(args, models):
     if not NAME.match(name):
         sys.exit(f'nome inválido: {name} (2 a 11 letras minúsculas ou números, começando por letra)')
     if name in BUILTIN:
-        sys.exit(f'{name} é um template pronto do Goat Herdr; escolha outro nome')
+        sys.exit(f'{name} é um template pronto do Dux Herdr; escolha outro nome')
     opts, pos, i = {}, [], 0
     while i < len(rest):
         if rest[i] in ('--label', '--descricao', '--comando') and i + 1 < len(rest):
@@ -497,7 +497,7 @@ def self_test():
         assert 'claude-dev' not in templates() and removed() == ['claude'], (templates(), removed())
         assert chains()[0]['chain'] == ['gpt55-dev'] and chains()[0]['models'] == {}, chains()[0]
         assert chains()[2]['chain'] == [], chains()[2]   # qa só tinha o Claude: fica sem cadeia e usa a ordem padrão
-        assert (CORE / 'templates/claude-dev.md').exists()   # o arquivo fica: atualizar o Goat Herdr não traz de volta
+        assert (CORE / 'templates/claude-dev.md').exists()   # o arquivo fica: atualizar o Dux Herdr não traz de volta
         assert load()['gpt55'], 'remover um pronto não apaga os cadastrados'
         restore('claude')
         assert removed() == [] and 'claude-dev' in templates()

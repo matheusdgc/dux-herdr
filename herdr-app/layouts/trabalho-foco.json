@@ -14,7 +14,7 @@
           "id": "brand",
           "type": "block",
           "content": {
-            "mod": "goat-chrome"
+            "mod": "dux-chrome"
           },
           "size": {
             "px": 46
@@ -40,7 +40,7 @@
               "id": "agents",
               "type": "block",
               "content": {
-                "mod": "goat-agentes"
+                "mod": "dux-agentes"
               },
               "size": {
                 "weight": 1
@@ -125,7 +125,7 @@
               "id": "tabs",
               "type": "block",
               "content": {
-                "mod": "goat-abas"
+                "mod": "dux-abas"
               },
               "window_drag": true
             }

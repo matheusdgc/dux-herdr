@@ -1,19 +1,19 @@
-// goat-agentes: a copy of Herdr's "agents" mod (Apache-2.0, mod.clone) where a team's terminals show the short
-// role names of the tab bar (goat-abas): "Segurança", "Front · DeepSeek", "(saiu)". Everything else is unchanged.
+// dux-agentes: a copy of Herdr's "agents" mod (Apache-2.0, mod.clone) where a team's terminals show the short
+// role names of the tab bar (dux-abas): "Segurança", "Front · DeepSeek", "(saiu)". Everything else is unchanged.
 // Agents in grouped or priority views; parents take their most urgent sub-agent's place.
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
 
-// goat-agentes (copy of the goat-abas helper): a team terminal named <run>-<role>-<agent> (herdr-role) shows its role, as "Segurança", and the agent
+// dux-agentes (copy of the dux-abas helper): a team terminal named <run>-<role>-<agent> (herdr-role) shows its role, as "Segurança", and the agent
 // only when the role repeats in the team ("Front · DeepSeek"); "(saiu)" when only a shell is left, "(encerrada)"
 // when the terminal itself is gone.
 const ROLE = { po: "PO", uiux: "UI/UX", back: "Back", front: "Front", qa: "QA", security: "Segurança", devops: "DevOps" };
 const AGENT = { claude: "Claude", deepseek: "DeepSeek", antigravity: "Antigravity" };
 const parseRole = (name) => /^([a-z0-9-]+)-([a-z][a-z0-9]{1,10})-([a-z][a-z0-9]*)$/.exec(name ?? "");
-// The panel's report and verdict for a role terminal (goat-herdr.reports), as an extra tooltip line.
-const reportHint = (addr) => { const r = (shared("goat-herdr.reports") ?? {})[addr]; return r ? `\nRelatório: ${r.report}${r.verdict ? ` · ${r.verdict}` : ""}` : ""; };
+// The panel's report and verdict for a role terminal (dux-herdr.reports), as an extra tooltip line.
+const reportHint = (addr) => { const r = (shared("dux-herdr.reports") ?? {})[addr]; return r ? `\nRelatório: ${r.report}${r.verdict ? ` · ${r.verdict}` : ""}` : ""; };
 
 export function teamLabel(name, siblings, labels = {}, gone = null) {
   const m = parseRole(name);
@@ -231,7 +231,7 @@ export default class Agents extends View {
   tree(all, addr, lead = []) {
     // Under a CTO with tasks, each task gets a header line (head, on its first agent) and its agents one level in.
     // grp: the task an agent (and everything under it) belongs to, so folding the task hides them all.
-    const groups = runGroups(all.filter((k) => k.parent === addr && k.state === "live"), shared("goat-herdr.tasks"));
+    const groups = runGroups(all.filter((k) => k.parent === addr && k.state === "live"), shared("dux-herdr.tasks"));
     const flat = groups.length === 1 && !groups[0].label;
     return groups.flatMap((g, gi) => {
       const lastG = gi === groups.length - 1;
@@ -542,7 +542,7 @@ export default class Agents extends View {
                 .text_size(11)
                 .text_color(t.dim)
                 .hover((s) => s.text_color(t.foreground))
-                .on_click(() => openOverlay({ mod: "goat-agentes", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }))
+                .on_click(() => openOverlay({ mod: "dux-agentes", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }))
                 .tooltip(`Sort agents: ${sort.label}`)
                 .child(svg(`mods/workspace-chrome/${sort.icon}.svg`).size(14)),
             ),

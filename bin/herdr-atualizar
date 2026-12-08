@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""herdr-atualizar: instala e atualiza o Goat Herdr a partir do clone do repositório, sem trocar o
+"""herdr-atualizar: instala e atualiza o Dux Herdr a partir do clone do repositório, sem trocar o
 que a pessoa configurou ou editou.
 
 Uso:
@@ -20,7 +20,10 @@ os.environ.setdefault('GCM_INTERACTIVE', 'never')
 from pathlib import Path
 
 MARCA_GERADO = 'herdr-models: gerado'
-MODS = ('orquestracao', 'orquestracao-canvas', 'goat-abas', 'goat-chrome', 'goat-agentes')
+MODS = ('orquestracao', 'orquestracao-canvas', 'dux-abas', 'dux-chrome', 'dux-agentes')
+# Os nomes de antes do Dux Herdr: a instalação antiga migra sozinha (manifesto, configuração, layouts, pastas).
+ANTIGOS = {'goat-abas': 'dux-abas', 'goat-chrome': 'dux-chrome', 'goat-agentes': 'dux-agentes'}
+MOD_ANTIGO = re.compile(r'"(goat-(?:abas|chrome|agentes))"')
 CHAIN = re.compile(r'(?m)^chain:[ \t]*(.*?)[ \t]*(?=\r?$)')
 TRAVA_VELHA = 1800   # segundos: uma trava mais velha é de uma aba fechada no meio
 
@@ -127,14 +130,28 @@ class FalhaTroca(Exception):
 
 
 def manifesto_em(appdata):
+    return Path(appdata) / 'herdr-core/dux-herdr-instalacao.json'
+
+
+def manifesto_antigo(appdata):
     return Path(appdata) / 'herdr-core/goat-herdr-instalacao.json'
 
 
 def ler_manifesto(appdata):
-    try:
-        return json.loads(manifesto_em(appdata).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return None
+    for m in (manifesto_em(appdata), manifesto_antigo(appdata)):
+        try:
+            return json.loads(m.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+def _incompleta(clone, home):
+    """Um arquivo de mod do clone que não está nesta máquina: o atualizador de antes do Dux Herdr
+    puxou a versão nova mas só instalou os mods com os nomes antigos."""
+    clone, app = Path(clone), Path(home) / '.config/herdr-app'
+    return any(not (app / f.relative_to(clone / 'herdr-app')).exists()
+               for m in MODS for f in _arquivos(clone / 'herdr-app/mods' / m))
 
 
 def git(clone, *args, check=True):
@@ -157,9 +174,14 @@ def _anterior(clone, commit, origem):
 def _uso(appdata):
     """Agentes e modelos em uso nesta máquina, para filtrar a cadeia de um papel novo."""
     core = Path(appdata) / 'herdr-core'
-    try:
-        agentes = json.loads((core / 'goat-herdr.json').read_text(encoding='utf-8')).get('agentes') or []
-    except (OSError, ValueError):   # instalado antes do configurar.ps1: vale o que tem template aqui
+    agentes = None
+    for nome in ('dux-herdr.json', 'goat-herdr.json'):   # goat-herdr.json: respostas de antes do Dux Herdr
+        try:
+            agentes = json.loads((core / nome).read_text(encoding='utf-8')).get('agentes') or []
+            break
+        except (OSError, ValueError):
+            pass
+    if agentes is None:   # instalado antes do configurar.ps1: vale o que tem template aqui
         agentes = [p.stem[:-4] for p in (core / 'templates').glob('*-dev.md')]
     try:
         modelos = list(json.loads((core / 'models.json').read_text(encoding='utf-8')).get('models') or {})
@@ -248,6 +270,14 @@ def instalar(clone, home, appdata, anterior_commit=None, primeira=False):
         elif decisao == 'novo':
             trocas.append((dest.with_name(dest.name + '.novo'), novo))
             novos.append(str(dest.with_name(dest.name + '.novo')))
+    # Layouts da pessoa (os dela e os que ela editou) com os mods de antes do Dux Herdr: só o nome muda.
+    agendados = {d for d, _ in trocas}
+    for lay in sorted((home / '.config/herdr-app/layouts').glob('*.json')):
+        if lay not in agendados:
+            txt = lay.read_text(encoding='utf-8', errors='replace')
+            novo_txt = MOD_ANTIGO.sub(lambda m: f'"{ANTIGOS[m.group(1)]}"', txt)
+            if novo_txt != txt:
+                trocas.append((lay, novo_txt.encode('utf-8')))
     for dest, acao in remover(man, set(mapa.values())):
         (apagados if acao == 'apagar' else mantidos).append(str(dest))
     shared = home / '.config/herdr-app/shared.json'
@@ -265,8 +295,9 @@ def instalar(clone, home, appdata, anterior_commit=None, primeira=False):
     commit = git(clone, 'rev-parse', 'HEAD', check=False)
     manifesto = {'clone': str(clone), 'commit': commit.stdout.decode().strip() if commit.returncode == 0 else None,
                  'arquivos': novo_man}
-    mudou = trocas or apagados or ler_manifesto(appdata) != manifesto
+    mudou = trocas or apagados or ler_manifesto(appdata) != manifesto or manifesto_antigo(appdata).exists()
     if not mudou:
+        _podar_antigos(home)
         return r
     trocas.append((manifesto_em(appdata), json.dumps(manifesto, ensure_ascii=False, indent=2).encode('utf-8')))
 
@@ -310,8 +341,18 @@ def instalar(clone, home, appdata, anterior_commit=None, primeira=False):
                 p.unlink(missing_ok=True)
             except OSError:
                 pass
+    manifesto_antigo(appdata).unlink(missing_ok=True)
+    _podar_antigos(home)
     podar_backups(home)
     return r
+
+
+def _podar_antigos(home):
+    """As pastas dos mods com nome antigo saem quando não sobrou arquivo nelas."""
+    for m in ANTIGOS:
+        d = Path(home) / '.config/herdr-app/mods' / m
+        if d.is_dir() and not _arquivos(d):
+            shutil.rmtree(d, ignore_errors=True)
 
 
 def self_test():
@@ -363,7 +404,7 @@ def self_test():
             for rel, txt in [('bin/herdr-uso', 'x'), ('herdr-app/layouts/orquestra.json', '{}'),
                              ('herdr-core/templates/qwen-dev.md', f'<!-- {MARCA_GERADO}; edite com herdr-models, não à mão -->'),
                              ('herdr-core/templates/claude-dev.md', 'c'), ('herdr-core/config.toml', 't'),
-                             ('herdr-app/mods/goat-abas/main.js', 'js'), ('herdr-app/prefs.json', '{}'), ('README.md', 'r')]:
+                             ('herdr-app/mods/dux-abas/main.js', 'js'), ('herdr-app/prefs.json', '{}'), ('README.md', 'r')]:
                 (clone / rel).parent.mkdir(parents=True, exist_ok=True)
                 (clone / rel).write_text(txt, encoding='utf-8')
             d = destinos(clone, home, appdata)
@@ -371,7 +412,7 @@ def self_test():
             assert d[clone / 'herdr-app/layouts/orquestra.json'] == home / '.config/herdr-app/layouts/orquestra.json'
             assert d[clone / 'herdr-core/templates/claude-dev.md'] == appdata / 'herdr-core/templates/claude-dev.md'
             assert d[clone / 'herdr-core/config.toml'] == appdata / 'herdr-core/config.toml'
-            assert d[clone / 'herdr-app/mods/goat-abas/main.js'] == home / '.config/herdr-app/mods/goat-abas/main.js'
+            assert d[clone / 'herdr-app/mods/dux-abas/main.js'] == home / '.config/herdr-app/mods/dux-abas/main.js'
             assert clone / 'herdr-core/templates/qwen-dev.md' not in d, 'template gerado'
             assert clone / 'README.md' not in d and clone / 'herdr-app/prefs.json' not in d
 
@@ -402,7 +443,7 @@ def self_test():
                 (c / rel).write_text(txt, encoding='utf-8')
             return c, h, a
 
-        man_de = lambda a: json.loads((a / 'herdr-core/goat-herdr-instalacao.json').read_text(encoding='utf-8'))
+        man_de = lambda a: json.loads((a / 'herdr-core/dux-herdr-instalacao.json').read_text(encoding='utf-8'))
         bin_ = lambda h, n: h / '.local/bin' / n
 
         def t_instala_e_grava_manifesto():
@@ -434,7 +475,7 @@ def self_test():
         def t_papel_mantem_cadeia():
             c, h, a = cenario('papel')
             (a / 'herdr-core').mkdir(parents=True)
-            (a / 'herdr-core/goat-herdr.json').write_text('{"agentes": ["claude", "deepseek"]}', encoding='utf-8')
+            (a / 'herdr-core/dux-herdr.json').write_text('{"agentes": ["claude", "deepseek"]}', encoding='utf-8')
             instalar(c, h, a, None, True)
             papel = a / 'herdr-core/roles/front.md'
             assert 'chain: claude-dev\n' in papel.read_text(encoding='utf-8'), 'papel novo filtrado'
@@ -554,7 +595,37 @@ def self_test():
             podar_backups(h)
             assert sorted(p.name for p in h.iterdir()) == [f'herdr-backup-2026010{i}-0000' for i in range(3, 8)]
 
-        for nome, fn in [('instala_e_grava_manifesto', t_instala_e_grava_manifesto),
+        def t_migra_de_goat():
+            c, h, a = cenario('goat')
+            velho = h / '.config/herdr-app/mods/goat-abas/main.js'
+            velho.parent.mkdir(parents=True)
+            velho.write_text('antigo', encoding='utf-8')
+            (a / 'herdr-core').mkdir(parents=True)
+            (a / 'herdr-core/goat-herdr-instalacao.json').write_text(json.dumps(
+                {'clone': str(c), 'commit': None, 'arquivos': {str(velho): sha(velho)}}), encoding='utf-8')
+            meu = h / '.config/herdr-app/layouts/meu.json'
+            meu.parent.mkdir(parents=True)
+            meu.write_text('{"a": {"mod": "goat-abas"}, "b": {"mod": "goat-chrome"}, "c": {"mod": "goat-agentes"}}', encoding='utf-8')
+            (c / 'herdr-app/mods/dux-abas').mkdir(parents=True)
+            (c / 'herdr-app/mods/dux-abas/main.js').write_text('novo', encoding='utf-8')
+            assert ler_manifesto(a)['clone'] == str(c), 'lê o manifesto com o nome antigo'
+            r = instalar(c, h, a, None, False)
+            assert (h / '.config/herdr-app/mods/dux-abas/main.js').read_text(encoding='utf-8') == 'novo'
+            assert not velho.parent.exists(), 'a pasta antiga sai inteira'
+            assert man_de(a)['clone'] == str(c) and not (a / 'herdr-core/goat-herdr-instalacao.json').exists()
+            assert json.loads(meu.read_text(encoding='utf-8')) == {'a': {'mod': 'dux-abas'}, 'b': {'mod': 'dux-chrome'}, 'c': {'mod': 'dux-agentes'}}
+            assert Path(r['backup'], 'home/.config/herdr-app/layouts/meu.json').exists(), 'o layout da pessoa tem backup'
+
+        def t_uso_le_config_antiga():
+            a = tmp / 'uso-antigo'
+            (a / 'herdr-core').mkdir(parents=True)
+            (a / 'herdr-core/goat-herdr.json').write_text('{"agentes": ["codex"]}', encoding='utf-8')
+            assert _uso(a)[0] == ['codex']
+            (a / 'herdr-core/dux-herdr.json').write_text('{"agentes": ["claude"]}', encoding='utf-8')
+            assert _uso(a)[0] == ['claude']
+
+        for nome, fn in [('migra_de_goat', t_migra_de_goat), ('uso_le_config_antiga', t_uso_le_config_antiga),
+                         ('instala_e_grava_manifesto', t_instala_e_grava_manifesto),
                          ('atualiza_respeitando_edicao', t_atualiza_respeitando_edicao),
                          ('papel_mantem_cadeia', t_papel_mantem_cadeia), ('apaga_o_que_saiu', t_apaga_o_que_saiu),
                          ('falha_no_meio_restaura', t_falha_no_meio_restaura), ('arquivo_travado_restaura_o_resto', t_arquivo_travado_restaura_o_resto), ('apaga_papel_que_saiu', t_apaga_papel_que_saiu), ('manifesto_ignora_maiusculas', t_manifesto_ignora_maiusculas),
@@ -603,13 +674,13 @@ def self_test():
 
         def t_verificar_em_dia():
             src, origin, c, h, a = repo('em-dia')
-            codigo, info = verificar(a)
+            codigo, info = verificar(a, h)
             assert codigo == 1 and info['mudancas'] == 0, info
 
         def t_verificar_com_nova():
             src, origin, c, h, a = repo('nova')
             publicar(src, origin, 'bin/herdr-x', 'x2', 'Melhora o x')
-            codigo, info = verificar(a)
+            codigo, info = verificar(a, h)
             assert codigo == 0 and info['mudancas'] == 1 and info['resumo'] == ['Melhora o x'], info
             assert info['atual'] == head(c)[:7] and len(info['nova']) == 7, info
 
@@ -678,10 +749,21 @@ def self_test():
                 os.environ['PATH'] = path
             assert codigo == 2 and info.get('erro'), info
 
+        def t_termina_instalacao_incompleta():
+            src, origin, c, h, a = repo('incompleta')
+            mod = c / 'herdr-app/mods/dux-abas/mod.json'   # o atualizador antigo não instalou este mod
+            mod.parent.mkdir(parents=True)
+            mod.write_text('{}', encoding='utf-8')
+            codigo, info = verificar(a, h)
+            assert codigo == 0 and info['mudancas'] >= 1, info
+            assert atualizar(True, h, a) == 0
+            assert (h / '.config/herdr-app/mods/dux-abas/mod.json').exists()
+            assert verificar(a, h)[0] == 1
+
         def t_atualizacao_em_andamento():
             src, origin, c, h, a = repo('trava')
             publicar(src, origin, 'bin/herdr-x', 'x2', 'Melhora o x')
-            trava = a / 'herdr-core/goat-herdr-atualizando.lock'
+            trava = a / 'herdr-core/dux-herdr-atualizando.lock'
             trava.write_text('outra', encoding='utf-8')
             assert atualizar(True, h, a) == 6
             assert (h / '.local/bin/herdr-x').read_text(encoding='utf-8') == 'x1'
@@ -694,7 +776,8 @@ def self_test():
                              ('clone_sujo_para', t_clone_sujo_para), ('selftest_falha_volta', t_selftest_falha_volta),
                              ('agente_trabalhando_pergunta', t_agente_trabalhando_pergunta),
                              ('status_como_objeto', t_status_como_objeto), ('sem_git', t_sem_git),
-                             ('atualizacao_em_andamento', t_atualizacao_em_andamento)]:
+                             ('atualizacao_em_andamento', t_atualizacao_em_andamento),
+                             ('termina_instalacao_incompleta', t_termina_instalacao_incompleta)]:
                 with contextlib.redirect_stdout(io.StringIO()):   # só o código de saída importa aqui
                     caso(nome, fn)
         finally:
@@ -718,7 +801,7 @@ def mostrar(r):
         for n in r['novos']:
             print(f'     {n}')
     if r['mantidos']:
-        print('   Saíram do Goat Herdr, mas ficaram porque você tinha mudado:')
+        print('   Saíram do Dux Herdr, mas ficaram porque você tinha mudado:')
         for n in r['mantidos']:
             print(f'     {n}')
     if r['backup']:
@@ -782,7 +865,7 @@ def _buscar(clone):
     return _curto(r.stderr.decode('utf-8', 'replace')) if r.returncode else None
 
 
-def verificar(appdata=APPDATA):
+def verificar(appdata=APPDATA, home=HOME):
     """(0 versão nova | 1 em dia | 2 erro, info)."""
     man, clone = _clone(appdata)
     if clone is None:
@@ -798,6 +881,8 @@ def verificar(appdata=APPDATA):
         resumo = git(clone, 'log', '--format=%s', '-10', faixa).stdout.decode('utf-8', 'replace').splitlines()
     except RuntimeError as e:
         return 2, {'erro': _curto(str(e))}
+    if _incompleta(clone, home):
+        mudancas, resumo = max(mudancas, 1), resumo or ['Terminar a instalação da versão nova']
     return (0 if mudancas else 1), {'atual': atual[:7], 'nova': nova[:7], 'mudancas': mudancas, 'resumo': resumo}
 
 
@@ -844,7 +929,7 @@ def _recarregar_layout():
 
 def _travar(appdata):
     """Uma atualização por vez (o botão da faixa e o de Exibir podem ser clicados juntos)."""
-    trava = Path(appdata) / 'herdr-core/goat-herdr-atualizando.lock'
+    trava = Path(appdata) / 'herdr-core/dux-herdr-atualizando.lock'
     trava.parent.mkdir(parents=True, exist_ok=True)
     try:
         if time.time() - trava.stat().st_mtime > TRAVA_VELHA:
@@ -891,7 +976,7 @@ def _atualizar(sim, home, appdata, entrada):
         print(f'Envie (git push) ou desfaça esses commits no clone ({clone}) e rode de novo.')
         return 3
     nova = git(clone, 'rev-parse', '@{u}').stdout.decode().strip()
-    if nova == anterior and man.get('commit') == anterior:
+    if nova == anterior and man.get('commit') == anterior and not _incompleta(clone, home):
         print(f'Já está na versão mais nova ({anterior[:7]}).')
         print('Pronto. Pode fechar esta aba.')
         return 0
@@ -923,7 +1008,7 @@ def _atualizar(sim, home, appdata, entrada):
     _recarregar_layout()
     instalado = man.get('commit') if man.get('commit') and git(clone, 'cat-file', '-e', man['commit'], check=False).returncode == 0 else anterior
     titulos = git(clone, 'log', '--format=%s', f'{instalado}..HEAD').stdout.decode('utf-8', 'replace').splitlines()
-    print(f'Goat Herdr atualizado: {instalado[:7]} → {nova[:7]}')
+    print(f'Dux Herdr atualizado: {instalado[:7]} → {nova[:7]}')
     for t in titulos:
         print(f'   · {t}')
     mostrar(r)

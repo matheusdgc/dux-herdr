@@ -138,7 +138,7 @@ function backShort(w) {
   return `volta ${["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][d.getDay()]} ${d.getHours()}h`;
 }
 
-const USO = "goat-herdr.uso";   // agent -> { rotulo, why }, from herdr-uso
+const USO = "dux-herdr.uso";   // agent -> { rotulo, why }, from herdr-uso
 
 // "Claude no lugar de DeepSeek (sem cota)": the role's first agent was skipped and another one took the task.
 export function swapNote(first, agent, uso = {}) {
@@ -211,12 +211,12 @@ export function openNewCto() {
   return openOverlay({ mod: "orquestracao", props: { role: "newcto" }, kind: "dialog", width: 480, height: 600 });
 }
 
-// Atualização do Goat Herdr: herdr-atualizar --verificar faz git fetch no clone. O resultado fica em
+// Atualização do Dux Herdr: herdr-atualizar --verificar faz git fetch no clone. O resultado fica em
 // shared, para a outra janela e o diálogo Exibir não repetirem o fetch.
 // { em, codigo: 0 versão nova | 1 em dia | 2 erro, atual, nova, mudancas, resumo, erro? }
-const UPDATE = "goat-herdr.update";
+const UPDATE = "dux-herdr.update";
 const UPDATE_EVERY = 6 * 3600 * 1000;
-const MANIFEST = () => `${home()}/AppData/Roaming/herdr-core/goat-herdr-instalacao.json`;
+const MANIFEST = () => `${home()}/AppData/Roaming/herdr-core/dux-herdr-instalacao.json`;
 // Due when the last check is older than 6 h; a check in progress (busy) counts for 5 min at most.
 // The installed commit in the manifest changed (an update by the button, the terminal or exportar.sh,
 // or one rolled back after a failed self-test): check again, so the strip goes away or comes back.
@@ -246,7 +246,7 @@ async function checkUpdate() {
 function startUpdate() {
   // The strip stays until the manifest changes (updateDue): if the update fails, it is still there.
   // tab.new runs argv inside the person's shell, which stays open after it: the summary stays readable.
-  run("tab.new", { name: "Atualizando Goat Herdr", argv: ["C:\\Program Files\\Git\\bin\\bash.exe", "-lc", "herdr-atualizar"], focus: true });
+  run("tab.new", { name: "Atualizando Dux Herdr", argv: ["C:\\Program Files\\Git\\bin\\bash.exe", "-lc", "herdr-atualizar"], focus: true });
 }
 const changes = (n) => `${n} ${n === 1 ? "mudança" : "mudanças"}`;
 
@@ -330,18 +330,18 @@ export default class Orquestracao extends View {
     }
   }
 
-  // "Goat Herdr: atualização disponível": under the header, only when the clone has a new version.
+  // "Dux Herdr: atualização disponível": under the header, only when the clone has a new version.
   updateStrip(t, p) {
     const u = shared(UPDATE);
     if (u?.codigo !== 0) return null;
-    const title = `Goat Herdr: atualização disponível · ${changes(u.mudancas)}`;
+    const title = `Dux Herdr: atualização disponível · ${changes(u.mudancas)}`;
     return h_flex().id("update").mx(12).mb(6).pl(10).pr(4).py(4).gap(8).items_center().rounded(8)
       .border(1).border_color(t.accent).bg(t.background)
       .child(div().id("update-text").flex_1().min_w(0).truncate().text_size(12 * p.text).text_color(t.foreground)
         .tooltip([title, ...(u.resumo ?? []).map((s) => `· ${s}`)].join("\n")).child(title))
       .child(div().id("update-go").px(8).py(3).rounded(6).flex_none().cursor_pointer().border(1).border_color(t.accent)
         .text_size(12 * p.text).font_semibold().text_color(t.foreground).hover((s) => s.bg(t.hover))
-        .tooltip("Abre uma aba que baixa e instala a versão nova").accessibility_label("Atualizar o Goat Herdr")
+        .tooltip("Abre uma aba que baixa e instala a versão nova").accessibility_label("Atualizar o Dux Herdr")
         .on_click(() => startUpdate()).child("Atualizar"));
   }
 
@@ -823,9 +823,9 @@ export default class Orquestracao extends View {
   // "Fechar N terminais de quem já entregou": lists them and asks before closing (the screen history goes too).
   leftoverSection(t, p, all) {
     const list = this.leftovers(all), k = p.text;
-    // The tab bar (goat-abas) closes a team's finished tabs from its group button with this list.
+    // The tab bar (dux-abas) closes a team's finished tabs from its group button with this list.
     const addrs = list.map((x) => x.address);
-    if (JSON.stringify(addrs) !== JSON.stringify(shared("goat-herdr.leftovers") ?? [])) setShared("goat-herdr.leftovers", addrs);
+    if (JSON.stringify(addrs) !== JSON.stringify(shared("dux-herdr.leftovers") ?? [])) setShared("dux-herdr.leftovers", addrs);
     // The tab bar and the Agents list show each role terminal's report and verdict on hover.
     const runs = [...this.runs, ...this.runs.flatMap((r) => r.earlier ?? [])], reports = {};
     for (const x of all) {
@@ -833,10 +833,10 @@ export default class Orquestracao extends View {
       const info = rn && runs.find((r) => r.run === rn.run)?.roles.find((y) => y.role === rn.role);
       if (info?.report) reports[x.address] = { report: info.report.replace(/\\/g, "/").replace(/^.*?(?=\.herdr\/)/, ""), verdict: info.verdict ? `${info.verdict}${info.verdict_old ? " (rodada anterior)" : ""}` : null };
     }
-    if (JSON.stringify(reports) !== JSON.stringify(shared("goat-herdr.reports") ?? {})) setShared("goat-herdr.reports", reports);
+    if (JSON.stringify(reports) !== JSON.stringify(shared("dux-herdr.reports") ?? {})) setShared("dux-herdr.reports", reports);
     // The Agents list names each task under its CTO by the task's objective.
     const tasks = Object.fromEntries(runs.filter((r) => r.objetivo).map((r) => [r.run, r.objetivo]));
-    if (JSON.stringify(tasks) !== JSON.stringify(shared("goat-herdr.tasks") ?? {})) setShared("goat-herdr.tasks", tasks);
+    if (JSON.stringify(tasks) !== JSON.stringify(shared("dux-herdr.tasks") ?? {})) setShared("dux-herdr.tasks", tasks);
     if (!list.length) { this.closing = null; return null; }
     if (!this.closing) {
       const label = `Fechar ${list.length} termina${list.length > 1 ? "is" : "l"} de quem já entregou`;
@@ -1357,7 +1357,7 @@ export default class Orquestracao extends View {
         .child(this.group(t, "Cores de estado", [
           this.seg(t, p, "palette", "Paleta", [["herdr", "Do tema"], ["vivid", "Viva"], ["calm", "Discreta"]]),
         ]))
-        .child(this.group(t, "Versão do Goat Herdr", this.versionRows(t, p))));
+        .child(this.group(t, "Versão do Dux Herdr", this.versionRows(t, p))));
   }
 
   // ---- "Novo CTO" (props.role === "newcto"): pick the project; the CTO interviews you there
@@ -1454,7 +1454,7 @@ export default class Orquestracao extends View {
     const node = findNode(layout(), PANEL), on = node && !node.hidden;
     const n = waiting(terminals()), c = stateColors(t, prefs());
     const text = prefs().buttons === "text";
-    const label = `Goat Herdr: ${on ? "esconder" : "mostrar"} o painel${n ? ` · ${n} esperando você` : ""}`;
+    const label = `Dux Herdr: ${on ? "esconder" : "mostrar"} o painel${n ? ` · ${n} esperando você` : ""}`;
     const left = props()?.side === "left";   // before the tabs, like skillshare's "left"
     return h_flex().size_full().when(left, (el) => el.pl(10)).when(!left, (el) => el.pr(6).justify_end()).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .child(Button.new("toggle-orquestracao").h(26).px(text ? 8 : 6).gap(6).flex().flex_none().items_center().rounded(6).cursor_pointer()
@@ -1464,8 +1464,8 @@ export default class Orquestracao extends View {
           const first = waitingAgents(terminals())[0];
           return first ? run("agent.focus", { terminal: first.address }) : run("mod.open", { name: "orquestracao" });
         })
-        .child(svg("mods/orquestracao/icons/goat.svg").size(18).flex_none().text_color(t.foreground))   // the Goat Herdr mark, white on the dark theme
-        .children(text ? ["Goat Herdr"] : [])
+        .child(svg("mods/orquestracao/icons/dux.svg").size(18).flex_none().text_color(t.foreground))   // the Dux Herdr mark, white on the dark theme
+        .children(text ? ["Dux Herdr"] : [])
         .children(n ? [h_flex().px(6).h(16).rounded(8).items_center().bg(c.blocked).text_size(10.5).text_color(t.background).child(`${n} esperando`)] : []));
   }
 

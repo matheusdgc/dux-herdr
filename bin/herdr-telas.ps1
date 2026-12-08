@@ -1,6 +1,6 @@
 ﻿# herdr-telas: arruma o Herdr para o jeito de usar as telas. Duas opções por organização:
 #   unica              Uma tela, Visão geral: terminais e o painel da orquestração (layout tela-unica).
-#   unica-foco         Uma tela, Foco: terminais largos; o painel fica recolhido e o botão Goat Herdr da barra de
+#   unica-foco         Uma tela, Foco: terminais largos; o painel fica recolhido e o botão Dux Herdr da barra de
 #                      abas mostra quantos esperam você (layout tela-unica-foco).
 #   vertical-unica     Uma tela vertical, Tudo numa coluna: abas em cima, terminais, o painel da
 #                      orquestração e, embaixo, espaços e agentes lado a lado (layout tela-vertical).
