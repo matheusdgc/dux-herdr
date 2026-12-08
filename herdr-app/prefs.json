@@ -13,6 +13,7 @@
   "usageStyle": "simples",
   "activeOnly": false,
   "runs": 8,
+  "canvasFollow": true,
   "fit": "fit",
   "palette": "herdr",
   "canvasOpen": "split",

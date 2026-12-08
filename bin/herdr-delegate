@@ -91,6 +91,9 @@ if [ "$1" = "--self-test" ]; then
   got=$(PAUSE_POLL=1 MODEL_WAIT=2 wait_model teste-back "x")
   [ -z "$got" ] || { echo "MODEL PICK TIMEOUT: '$got'"; ok=0; }
   rm -rf "$HERDR_CORE_DIR"; unset HERDR_CORE_DIR
+  # The pause toast (wait_pause) fires during the quota check: the toast's path must be set before it.
+  n_notify=$(grep -n '^NOTIFY=' "$0" | cut -d: -f1); n_cota=$(grep -n '^if \[ -z "\$HERDR_IGNORE_COTA" \]' "$0" | cut -d: -f1)
+  [ -n "$n_notify" ] && [ -n "$n_cota" ] && [ "$n_notify" -lt "$n_cota" ] || { echo "PAUSE TOAST WITHOUT PATH ($n_notify, $n_cota)"; ok=0; }
   # "Continuar" keeps it first; "Passar para Y" moves it to the end; "Pular X" (no next one) drops it.
   for c in "continuar qwen-dev first" "proximo qwen-dev last" "proximo '' skip"; do
     eval "set -- $c"; got=$(after_pause "$1" "$2")
@@ -143,6 +146,8 @@ log_uso() { printf '%s	%s	%s	%s
 # Quota first (herdr-uso --pode): a model out of quota is skipped until its window resets, and one
 # past its reserve (small plans: Claude keeps room for the CTO) goes to the end of the chain, used
 # only if the others fail. HERDR_IGNORE_COTA=1 turns this off.
+# Toasts (herdr-notify.ps1): set before the quota check, whose pause sends one.
+NOTIFY=$(cygpath -w "$(dirname "$0")/herdr-notify.ps1" 2>/dev/null)
 if [ -z "$HERDR_IGNORE_COTA" ]; then
   first=(); last=()
   for tpl in "${chain[@]}"; do
@@ -162,7 +167,6 @@ if [ -z "$HERDR_IGNORE_COTA" ]; then
   done
   chain=("${first[@]}" "${last[@]}")
 fi
-NOTIFY=$(cygpath -w "$(dirname "$0")/herdr-notify.ps1" 2>/dev/null)
 
 # The window shows a terminal labelled herdr.space=<id> as a tab in that space: use the caller's.
 place=()
