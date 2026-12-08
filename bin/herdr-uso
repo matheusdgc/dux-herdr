@@ -25,6 +25,7 @@ Uso:
   herdr-uso pausa <nome> 5h|semana <1-99> a porcentagem do limite que pausa (padrão: 80)
   herdr-uso pedir <terminal> <template> "<motivo>" <próximo>   (herdr-delegate) pergunta à pessoa
   herdr-uso pendentes | escolha <terminal> | escolher <terminal> continuar|proximo | fim <terminal>
+  herdr-uso rotulo <template>             o nome do modelo na tela (o que você deu em Modelos do time)
   herdr-uso pedir-modelo <terminal> "<motivo>" | escolher <terminal> usar <template>   (sem modelo: só para essa tarefa)
   herdr-uso pausas                        a pausa de cada modelo com limite de 5 horas ou semanal (JSON)
   herdr-uso continuar <nome>              usa o modelo mesmo em pausa, até a janela zerar
@@ -513,6 +514,17 @@ def can_use(tpl):
 
 # ---- Junta tudo
 
+ROTULO = {'claude': 'Claude', 'deepseek': 'DeepSeek', 'antigravity': 'Antigravity', 'codex': 'Codex'}
+
+
+def screen_name(tpl):
+    """O nome do modelo na tela (painel, aviso do Windows): o que a pessoa deu em Modelos do time, senão o padrão."""
+    nome = re.sub(r'(-pro)?-dev$', '', tpl)
+    mj = jload(CORE / 'models.json', {})
+    return (mj.get('rotulos', {}).get(nome) or ROTULO.get(nome) or mj.get('models', {}).get(nome, {}).get('label')
+            or nome.capitalize())
+
+
 def entries():
     cache = jload(CACHE, {})
     plans = jload(CORE / 'planos.json', {})
@@ -534,7 +546,7 @@ def entries():
         })
 
     if shutil.which('claude'):
-        add('claude', 'Claude', 'claude', claude_plan(), claude_tokens(cache), limites=claude_limits())
+        add('claude', ROTULO['claude'], 'claude', claude_plan(), claude_tokens(cache), limites=claude_limits())
 
     if shutil.which('opencode'):
         today_oc, week_oc = opencode_stats(0), opencode_stats(7)
@@ -548,7 +560,7 @@ def entries():
             return {today: t, week[1]: max(w - t, 0)}, c
 
         ds, cost = oc_days(lambda k: 'deepseek' in k and k not in claimed)
-        add('deepseek', 'DeepSeek', 'deepseek', 'OpenCode grátis', ds, custo=cost or None, serie=False, limites=opencode_free_limit())
+        add('deepseek', ROTULO['deepseek'], 'deepseek', 'OpenCode grátis', ds, custo=cost or None, serie=False, limites=opencode_free_limit())
         for nome, m in models.items():
             if not m.get('model'):
                 continue
@@ -562,12 +574,12 @@ def entries():
 
     if shutil.which('agy'):
         lim = agy_limits()
-        add('antigravity', 'Antigravity', 'antigravity', (lim or {}).get('plano') or 'Conta Google', agy_prompts(), unidade='pedidos', limites=lim)
+        add('antigravity', ROTULO['antigravity'], 'antigravity', (lim or {}).get('plano') or 'Conta Google', agy_prompts(), unidade='pedidos', limites=lim)
 
     codex_cmd = {n for n, m in models.items() if (m.get('comando') or '').split()[:1] == ['codex']}
     if not codex_cmd and (shutil.which('codex') or (HOME / '.codex/sessions').is_dir()):
         lim = codex_limits()
-        add('codex', 'Codex', 'codex', f"ChatGPT {lim['plano']}" if (lim or {}).get('plano') else 'Conta ChatGPT', serie=False, limites=lim)
+        add('codex', ROTULO['codex'], 'codex', f"ChatGPT {lim['plano']}" if (lim or {}).get('plano') else 'Conta ChatGPT', serie=False, limites=lim)
 
     for nome, m in models.items():   # programas cadastrados por comando: sem fonte de consumo (o Codex tem a cota)
         if m.get('comando'):
@@ -709,6 +721,13 @@ def self_test():
         if main(['escolher', 'venda-back', 'usar', '../x']) == 0 or choice('venda-back') != 'usar:qwen-dev':
             print('template inválido aceito', choice('venda-back')); ok = False
         main(['fim', 'venda-back'])
+        # O nome na tela do modelo (o do painel e o do aviso do Windows): o que a pessoa deu, senão o padrão.
+        mj = jload(CORE / 'models.json', {})
+        jsave(CORE / 'models.json', {'models': {'qwen': {'model': 'openrouter/q', 'label': 'Qwen3 Coder'}}, 'rotulos': {'codex': 'Meu Codex'}})
+        got = [screen_name(t) for t in ('claude-dev', 'codex-dev', 'qwen-dev', 'deepseek-pro-dev', 'zz-dev')]
+        if got != ['Claude', 'Meu Codex', 'Qwen3 Coder', 'DeepSeek', 'Zz']:
+            print('nome na tela', got); ok = False
+        jsave(CORE / 'models.json', mj)
         main(['fim', 'venda-front'])
         if pending():
             print('pergunta respondida devia sair'); ok = False
@@ -804,6 +823,9 @@ def main(argv):
         if argv[2] == 'continuar':
             keep_using(d['modelo'])
         jsave(f, {**d, 'escolha': argv[2]})
+        return 0
+    if argv[:1] == ['rotulo'] and len(argv) == 2:
+        print(screen_name(argv[1]))
         return 0
     if argv[:1] == ['escolha'] and len(argv) == 2:
         print(choice(argv[1]) or '')

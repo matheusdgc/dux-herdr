@@ -48,7 +48,7 @@ uso() { python "$(dirname "$0")/herdr-uso" "$@"; }
 wait_pause() {   # <terminal> <template> <why> <next template>
   uso pedir "$1" "$2" "$3" "$4" >/dev/null 2>&1
   [ -n "$NOTIFY" ] && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$NOTIFY" "Herdr: $1 em pausa" \
-    "${2%-dev} está em $3. Escolha no painel: continuar com ele ou passar para o próximo." >/dev/null 2>&1 &
+    "$(uso rotulo "$2" 2>/dev/null | tr -d '\r') está em $3. Escolha no painel: continuar com ele ou passar para o próximo." >/dev/null 2>&1 &
   local e="" i
   for i in $(seq $((14400 / ${PAUSE_POLL:-5}))); do
     e=$(uso escolha "$1" 2>/dev/null | tr -d '\r'); [ -n "$e" ] && break
