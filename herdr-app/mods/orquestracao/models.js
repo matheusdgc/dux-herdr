@@ -85,27 +85,54 @@ export function tplLabel(tpl, uso, models) {
   return /-pro-dev$/.test(tpl) ? `${base} Pro` : base;
 }
 
-// A pause near a model's limit (herdr-uso pendentes): who waits, why, and the two choices.
-export function pauseCard(p, uso, roles) {
+// "13:30" today, "09/12 07:05" another day: when a limit resets (epoch seconds).
+export function whenLabel(sec, now = Date.now()) {
+  const d = new Date(sec * 1000), n = new Date(now), p2 = (v) => String(v).padStart(2, "0");
+  const hm = `${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  return d.toDateString() === n.toDateString() ? hm : `${p2(d.getDate())}/${p2(d.getMonth() + 1)} ${hm}`;
+}
+
+// A pause near a model's limit (herdr-uso pendentes): who waits, why, and the choices: go on with it, wait for its
+// limit to reset (the task then starts by itself), pass to the next one (or skip it) or use another model for this task.
+export function pauseCard(p, uso, roles, now = Date.now()) {
   const name = (n) => uso?.[n]?.rotulo || n[0].toUpperCase() + n.slice(1);
   const m = /^(.+)-([a-z][a-z0-9]{1,10})$/.exec(p.terminal);
   const who = m ? `${roles?.[m[2]] ?? m[2]} · ${m[1]}` : p.terminal;
   // No model left (herdr-uso pedir-modelo): the task stops until the person picks one for it.
   if (p.tipo === "sem-modelo") return { who, keep: null, next: null, pick: "Continuar",
     question: `Nenhum modelo sobrou para esta tarefa (${p.motivo}). Ela fica parada até você continuar.` };
+  const at = p.volta ? ` (${whenLabel(p.volta, now)})` : "";
+  if (p.escolha === "esperar") return { who, question: `Esperando o limite do ${name(p.modelo)} zerar${at}. A tarefa começa sozinha.`,
+    keep: "Continuar agora", next: null, wait: null, other: "Usar outro modelo…", waiting: true };
   return {
     who,
     question: `${name(p.modelo)} está em ${p.motivo}. A tarefa só começa quando você escolher.`,
     keep: `Continuar com ${name(p.modelo)}`,
     next: p.proximo ? `Passar para ${name(p.proximo)}` : `Pular ${name(p.modelo)}`,
+    wait: p.volta ? `Esperar zerar${at}` : "Esperar o limite baixar",
+    other: "Usar outro modelo…",
   };
 }
 
-// The models the person can continue a stopped task with (herdr-models list --json, minus the removed ones),
+// "Fazer o mesmo nas outras": the other pauses of the same model still without a choice (or, after a pick on a
+// stopped task, the other stopped tasks).
+export const sameTargets = (pauses, last) => !last ? [] : (pauses ?? []).filter((y) => y.terminal !== last.terminal && !y.escolha
+  && (last.tipo === "sem-modelo" ? y.tipo === "sem-modelo" : y.tipo !== "sem-modelo" && y.modelo === last.modelo));
+
+// The models the person can give a task to (herdr-models list --json, minus the removed ones and the paused one),
 // with what they know of each: its usage now ("5 h 84%"), or else why it was last skipped ("sem login").
-export const pickOptions = (models, uso = {}) => (models ?? []).filter((x) => !x.removed).map((x) => ({
-  template: x.template, label: uso[x.name]?.rotulo || x.label,
-  hint: windowsOf(uso[x.name]?.janelas).map((w) => `${w.short} ${w.usado}%`).join(" · ") || uso[x.name]?.why || "" }));
+// The role's chain comes first, in its order; a model out of limit now goes last, marked, with when it is back.
+export function pickOptions(models, uso = {}, cadeia = [], exclude = null, now = Date.now()) {
+  const list = (models ?? []).filter((x) => !x.removed && x.name !== exclude).map((x, i) => {
+    const jan = uso[x.name]?.janelas ?? [], full = jan.filter((j) => j.usado >= 100);
+    const back = full.map((j) => j.volta).filter(Boolean).sort((a, b) => b - a)[0];
+    const hint = windowsOf(jan).map((w) => `${w.short} ${w.usado}%`).join(" · ") || uso[x.name]?.why || "";
+    const at = cadeia.indexOf(x.name);
+    return { o: { template: x.template, label: uso[x.name]?.rotulo || x.label, hint: back ? `${hint} · volta ${whenLabel(back, now)}` : hint, bad: full.length > 0 },
+      key: [full.length ? 2 : at >= 0 ? 0 : 1, at >= 0 ? at : i] };
+  });
+  return list.sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1]).map((x) => x.o);
+}
 
 // The pause percentage, in steps of 5 between 5% and 95%.
 export const stepPct = (v, d) => Math.max(5, Math.min(95, v + d));

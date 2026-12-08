@@ -43,26 +43,40 @@ model_matches() {
 quote_tail() { grep -v '^\s*$' | grep -viE "$LIMIT_RE" | tail -15; }
 
 # A model near its limit (herdr-uso --pode exit 5): the panel asks the person, in "Esperando você", whether to
-# go on with it or pass to the next one; this waits (up to 4 h, then the next one) and prints the choice.
+# go on with it, wait for its limit to reset, pass to the next one or use another model for this task. This waits
+# (up to 4 h for an answer, then the next one; up to 8 days after "esperar") and prints the choice:
+# continuar | proximo | usar:<template>. After "esperar" it returns "continuar" once the limit is below the pause.
 uso() { python "$(dirname "$0")/herdr-uso" "$@"; }
-wait_pause() {   # <terminal> <template> <why> <next template>
-  uso pedir "$1" "$2" "$3" "$4" >/dev/null 2>&1
+still_paused() { uso --pode "$1" >/dev/null 2>&1; [ $? -eq 5 ]; }
+wait_pause() {   # <terminal> <template> <why> <next template> [role chain...]
+  local term=$1 tpl=$2 why=$3 nxt=$4; shift 4
+  uso pedir "$term" "$tpl" "$why" "$nxt" "$@" >/dev/null 2>&1
+  set -- "$term" "$tpl" "$why" "$nxt"
   [ -n "$NOTIFY" ] && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$NOTIFY" "Herdr: $1 em pausa" \
-    "$(uso rotulo "$2" 2>/dev/null | tr -d '\r') está em $3. Escolha no painel: continuar com ele ou passar para o próximo." >/dev/null 2>&1 &
-  local e="" i
-  for i in $(seq $((14400 / ${PAUSE_POLL:-5}))); do
-    e=$(uso escolha "$1" 2>/dev/null | tr -d '\r'); [ -n "$e" ] && break
-    sleep "${PAUSE_POLL:-5}"
+    "$(uso rotulo "$2" 2>/dev/null | tr -d '\r') está em $3. Escolha no painel: continuar, esperar o limite zerar ou usar outro modelo." >/dev/null 2>&1 &
+  local e="" waited=0 limit=14400 checked=0 poll=${PAUSE_POLL:-5}
+  while [ $waited -lt $limit ]; do
+    e=$(uso escolha "$1" 2>/dev/null | tr -d '\r')
+    if [ "$e" = esperar ]; then
+      limit=${RESET_WAIT:-691200}
+      # The limit, once a minute: below the pause again, the task opens with this model.
+      if [ $((waited - checked)) -ge "${RESET_POLL:-60}" ] || [ $checked = 0 ]; then
+        checked=$waited; [ $checked = 0 ] && checked=1
+        still_paused "$2" || { e=continuar; break; }
+      fi
+    elif [ -n "$e" ]; then break; fi
+    sleep "$poll"; waited=$((waited + poll))
   done
   uso fim "$1" >/dev/null 2>&1
-  echo "${e:-proximo}"
+  case "$e" in ''|esperar) echo proximo ;; *) echo "$e" ;; esac
 }
 # Where a paused model goes after the person's choice: "first" (Continuar), "last" (Passar para <next>: it
-# stays as the fallback), or "skip" (Pular: there is no next one, so it must not open at all).
+# stays as the fallback), "skip" (Pular: there is no next one, so it must not open at all), or "only"
+# (Usar outro modelo: that one alone does this task; the role's chain stays as it is).
 # No model left for the task: it stops, and the panel ("Esperando você") lists the models to continue with.
 # Waits up to a day (MODEL_WAIT seconds) and prints the chosen template, used only for this task; empty if none.
-wait_model() {   # <terminal> <why>
-  uso pedir-modelo "$1" "$2" >/dev/null 2>&1
+wait_model() {   # <terminal> <why> [role chain...]
+  uso pedir-modelo "$@" >/dev/null 2>&1
   [ -n "$NOTIFY" ] && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$NOTIFY" "Herdr: $1 parada" \
     "Nenhum modelo sobrou para a tarefa ($2). Para continuar, escolha um modelo no painel." >/dev/null 2>&1 &
   local e="" i
@@ -73,7 +87,7 @@ wait_model() {   # <terminal> <why>
   uso fim "$1" >/dev/null 2>&1
   case "$e" in usar:*) echo "${e#usar:}" ;; esac
 }
-after_pause() { if [ "$1" = continuar ]; then echo first; elif [ -n "$2" ]; then echo last; else echo skip; fi; }
+after_pause() { case "$1" in continuar) echo first ;; usar:*) echo only ;; *) if [ -n "$2" ]; then echo last; else echo skip; fi ;; esac; }
 
 if [ "$1" = "--self-test" ]; then
   ok=1
@@ -82,6 +96,16 @@ if [ "$1" = "--self-test" ]; then
   (sleep 2; uso escolher teste-front proximo) &
   got=$(PAUSE_POLL=1 wait_pause teste-front codex-dev "81% do limite de 5 horas" qwen-dev)
   [ "$got" = proximo ] || { echo "PAUSE CHOICE: '$got'"; ok=0; }
+  # Esperar zerar: a espera segue até o limite baixar e então devolve "continuar".
+  still_paused() { return 1; }
+  (sleep 1; uso escolher teste-qa esperar) &
+  got=$(PAUSE_POLL=1 RESET_POLL=1 wait_pause teste-qa claude-dev "91% do limite de 5 horas" "" claude-dev)
+  [ "$got" = continuar ] || { echo "WAIT RESET: '$got'"; ok=0; }
+  # Mudar de ideia enquanto espera: outro modelo, só para esta tarefa.
+  still_paused() { return 0; }
+  (sleep 1; uso escolher teste-qa esperar; sleep 3; uso escolher teste-qa usar qwen-dev) &
+  got=$(PAUSE_POLL=1 RESET_POLL=1 wait_pause teste-qa claude-dev "91% do limite de 5 horas" "" claude-dev)
+  [ "$got" = usar:qwen-dev ] || { echo "WAIT THEN OTHER MODEL: '$got'"; ok=0; }
   [ "$(uso pendentes | tr -d '\r')" = "[]" ] || { echo "PAUSE LEFT A QUESTION"; ok=0; }
   # Sem modelo: a tarefa para, o painel lista os modelos e a espera devolve o escolhido (só para esta tarefa).
   (sleep 2; uso escolher teste-back usar qwen-dev) &
@@ -95,7 +119,7 @@ if [ "$1" = "--self-test" ]; then
   n_notify=$(grep -n '^NOTIFY=' "$0" | cut -d: -f1); n_cota=$(grep -n '^if \[ -z "\$HERDR_IGNORE_COTA" \]' "$0" | cut -d: -f1)
   [ -n "$n_notify" ] && [ -n "$n_cota" ] && [ "$n_notify" -lt "$n_cota" ] || { echo "PAUSE TOAST WITHOUT PATH ($n_notify, $n_cota)"; ok=0; }
   # "Continuar" keeps it first; "Passar para Y" moves it to the end; "Pular X" (no next one) drops it.
-  for c in "continuar qwen-dev first" "proximo qwen-dev last" "proximo '' skip"; do
+  for c in "continuar qwen-dev first" "proximo qwen-dev last" "proximo '' skip" "usar:qwen-dev '' only" "usar:qwen-dev deepseek-dev only"; do
     eval "set -- $c"; got=$(after_pause "$1" "$2")
     [ "$got" = "$3" ] || { echo "AFTER PAUSE '$1' '$2': '$got', want $3"; ok=0; }
   done
@@ -133,6 +157,7 @@ name=$1 cwd=$2 task=$3
 [ -n "$name" ] && [ -n "$cwd" ] && [ -n "$task" ] || { sed -n '6,9p' "$0"; exit 64; }
 # antigravity-dev last: agy asks approval for every terminal command, which stalls an unattended chain.
 chain=(${CHAIN:-deepseek-dev claude-dev antigravity-dev})
+role_chain=("${chain[@]}")   # the role's order, for the panel's list of models
 first_tpl=${chain[0]}   # the role's first choice, before quota reorders the chain: the panel's "X no lugar de Y"
 report=""; [ -n "$HC_TERMINAL_ID" ] && report=" Endereço do pai para hc send: $HC_TERMINAL_ID."
 prompt="Tarefa \"$name\": $task$report"
@@ -157,7 +182,9 @@ if [ -z "$HERDR_IGNORE_COTA" ]; then
       4) echo "[herdr-delegate] $tpl: $why; pulado" >&2; log_uso "$tpl" sem-cota "$why" ;;
       5) nxt=$(printf '%s\n' "${chain[@]}" | grep -A1 -xF "$tpl" | sed -n 2p)
          echo "[herdr-delegate] $tpl: $why; pausa, esperando a escolha no painel" >&2
-         case $(after_pause "$(wait_pause "$name" "$tpl" "$why" "$nxt")" "$nxt") in
+         c=$(wait_pause "$name" "$tpl" "$why" "$nxt" "${role_chain[@]}")
+         case $(after_pause "$c" "$nxt") in
+           only)  only=${c#usar:}; echo "[herdr-delegate] $name: você escolheu $only só para esta tarefa" >&2; break ;;
            first) first+=("$tpl") ;;
            last)  last+=("$tpl") ;;
            skip)  skipped=1; echo "[herdr-delegate] $tpl: pulado por você no painel" >&2 ;;
@@ -166,6 +193,7 @@ if [ -z "$HERDR_IGNORE_COTA" ]; then
     esac
   done
   chain=("${first[@]}" "${last[@]}")
+  [ -n "$only" ] && chain=("$only")
 fi
 
 # The window shows a terminal labelled herdr.space=<id> as a tab in that space: use the caller's.
@@ -332,7 +360,7 @@ if [ -n "$skipped" ] && [ ${#chain[@]} -eq 0 ]; then why="você pulou o último 
 else why="nenhum modelo da cadeia pôde fazer a tarefa (limite, login do provedor ou template ausente)"; fi
 skipped=""
 echo "[herdr-delegate] $name: $why; tarefa parada, esperando você escolher um modelo no painel (Esperando você)" >&2
-pick=$(wait_model "$name" "$why")
+pick=$(wait_model "$name" "$why" "${role_chain[@]}")
 if [ -z "$pick" ]; then
   echo "[herdr-delegate] $name: ninguém escolheu um modelo em 24 h; a tarefa não foi feita" >&2
   exit 3

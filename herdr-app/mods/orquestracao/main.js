@@ -7,10 +7,10 @@
 // Esta mesma view é também um diálogo, props.role "prefs" (Exibir) ou "newcto" (Novo CTO), e o botão
 // "toggle" da barra de abas, que mostra ou recolhe o painel (nó PANEL do layout).
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, TextView, InputState, Input, Button } from "gpui-base";
 import { exec, hc, home, spaces, panes, terminals, run, theme, window, readTextFile, checking, props, openOverlay, closeOverlay, pickFolder, layout, shared, setShared, nextCommand } from "herdr";
 import { modelOf, modelTag } from "./model.js";
-import { initModels, modelsView, CHANGED, pauseCard, pickOptions } from "./models.js";
+import { initModels, modelsView, CHANGED, pauseCard, pickOptions, sameTargets } from "./models.js";
 import { prefs, setPref, resetPrefs, stateColors, splitArgs, splitCanvas, openCanvas, orderRuns, toggleRole } from "./prefs.js";
 import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName, isCto, roleTarget, failWord, fixRequest, readStatus, forHow, nowDoing, readQuestions, proseAsk, dismissAsk, isSide, sideAgents, onDialog } from "./team.js";
 
@@ -77,13 +77,14 @@ async function readPauses() {
   pausing = true;
   try {
     const r = await exec("python", [`${home()}/.local/bin/herdr-uso`, "pendentes"], { timeout: 30000 });
-    const list = JSON.parse(r.stdout || "[]").filter((x) => !x.escolha);
+    const list = JSON.parse(r.stdout || "[]").filter((x) => !x.escolha || x.escolha === "esperar");
     const changed = JSON.stringify(list) !== JSON.stringify(PAUSES);
     PAUSES = list;
     return changed;
   } catch { return false; } finally { pausing = false; }
 }
-const waiting = (all) => waitingAgents(all).length + PAUSES.length;
+const asking = () => PAUSES.filter((x) => x.escolha !== "esperar");   // "esperar": waiting for the limit, not for the person
+const waiting = (all) => waitingAgents(all).length + asking().length;
 
 // "answer: <question> (<option> · <option>)" from the agent's status -> question and options, trimmed.
 function splitAsk(msg) {
@@ -649,9 +650,10 @@ export default class Orquestracao extends View {
     const c = stateColors(t, p), k = p.text;
     return v_flex().gap(4).pb(6)
       .child(h_flex().px(12).pt(10).pb(2).gap(6).items_center()
-        .child(div().text_size(11 * k).text_color(c.blocked).child("Esperando você"))
-        .child(div().text_size(11 * k).text_color(t.muted).child(String(list.length + PAUSES.length))))
+        .child(div().text_size(11 * k).text_color(list.length + asking().length ? c.blocked : t.muted).child(list.length + asking().length ? "Esperando você" : "Esperando o limite"))
+        .children(list.length + asking().length ? [div().text_size(11 * k).text_color(t.muted).child(String(list.length + asking().length))] : []))
       .children(PAUSES.map((x) => this.pauseCard(t, p, x)))
+      .children([this.sameBar(t, p)].filter(Boolean))
       .children(list.map(({ t: x, ask, prose }) => {
         const rn = roleName(x.name), role = rn && [null, rn.run, rn.role, rn.agent];
         const who = isCto(x) ? (x.name ?? x.address) : role ? `${knownRoles()[role[2]] ?? role[2]} · ${role[1]}` : (x.name ?? x.address);
@@ -681,55 +683,85 @@ export default class Orquestracao extends View {
       }));
   }
 
-  // A task held before a model near its limit: continue with that model or pass to the next in the chain.
-  // The choice goes to herdr-uso; herdr-delegate, waiting for it, opens the agent.
+  // A small button of the "Esperando você" cards: reachable by Tab, with a focus ring and a name for screen readers.
+  cardBtn(t, k, id, label, onClick, strong = false, name = label, color) {
+    return Button.new(id).flex_none().px(8).py(3).rounded(6).cursor_pointer().text_size(11.5 * k)
+      .border(1).border_color(t.border).bg(strong ? t.selected : t.surface).text_color(color ?? (strong ? t.foreground : t.muted))
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).focus((s) => s.border_color(t.foreground))
+      .accessibility_label(name).when(name !== label, (el) => el.tooltip(name))
+      .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(label);
+  }
+
+  // Sends a choice for a held task to herdr-uso (herdr-delegate, waiting for it, acts on it). "esperar" keeps the
+  // card, now waiting for the limit; any other choice takes it off the list.
+  answerPause(x, what, label, cx) {
+    PAUSES = what[0] === "esperar" ? PAUSES.map((y) => y.terminal === x.terminal ? { ...y, escolha: "esperar" } : y)
+      : PAUSES.filter((y) => y.terminal !== x.terminal);
+    if (this.picking === x.terminal) this.picking = null;
+    cx.spawn(async (cx) => { await exec("python", [`${home()}/.local/bin/herdr-uso`, "escolher", x.terminal, ...what], { timeout: 30000 }); cx.notify(); });
+  }
+
+  // A task held before a model near its limit: go on with it, wait for its limit to reset, pass to the next one
+  // (or skip it), or use another model for this task only. A task with no model left lists the models to continue.
   pauseCard(t, p, x) {
-    const c = stateColors(t, p), k = p.text, card = pauseCard(x, shared(USO) ?? {}, knownRoles());
-    const choose = (what) => (_e, cx) => {
-      cx.stop_propagation();
-      PAUSES = PAUSES.filter((y) => y.terminal !== x.terminal);
-      cx.spawn(async (cx) => { await exec("python", [`${home()}/.local/bin/herdr-uso`, "escolher", x.terminal, what], { timeout: 30000 }); cx.notify(); });
+    const c = stateColors(t, p), k = p.text, uso = shared(USO) ?? {}, card = pauseCard(x, uso, knownRoles());
+    const choose = (what, label) => (cx) => {
+      this.answerPause(x, what, label, cx);
+      if (!card.waiting) this.lastChoice = { terminal: x.terminal, modelo: x.modelo, tipo: x.tipo, what, label };
       cx.notify();
     };
-    const choice = (id, label, what, strong) => div().id(id).px(8).py(3).rounded(6).cursor_pointer().text_size(11.5 * k)
-      .border(1).border_color(t.border).bg(strong ? t.selected : t.surface).text_color(strong ? t.foreground : t.muted)
-      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(typeof what === "function" ? what : choose(what)).child(label);
-    // No model left: "Continuar" lists the models; the one picked runs only this task (the role's chain stays).
-    let actions;
-    if (card.pick) {
-      const open = this.picking === x.terminal;
-      const toggle = (_e, cx) => {
-        cx.stop_propagation();
-        this.picking = open ? null : x.terminal;
-        if (!open) cx.spawn(async (cx) => {
-          const r = await exec("python", [`${home()}/.local/bin/herdr-models`, "list", "--json"], { timeout: 30000 });
-          try { this.pickModels = JSON.parse(r.stdout); } catch { this.pickModels = []; }
-          cx.notify();
-        });
+    const open = this.picking === x.terminal;
+    const toggle = (cx) => {
+      this.picking = open ? null : x.terminal;
+      if (!open) cx.spawn(async (cx) => {
+        const r = await exec("python", [`${home()}/.local/bin/herdr-models`, "list", "--json"], { timeout: 30000 });
+        try { this.pickModels = JSON.parse(r.stdout); } catch { this.pickModels = []; }
         cx.notify();
-      };
-      const use = (tpl) => (_e, cx) => {
-        cx.stop_propagation();
-        PAUSES = PAUSES.filter((y) => y.terminal !== x.terminal); this.picking = null;
-        cx.spawn(async (cx) => { await exec("python", [`${home()}/.local/bin/herdr-uso`, "escolher", x.terminal, "usar", tpl], { timeout: 30000 }); cx.notify(); });
-        cx.notify();
-      };
-      const opts = open ? pickOptions(this.pickModels, shared(USO) ?? {}) : [];
-      actions = v_flex().gap(5)
-        .child(h_flex().gap(6).child(choice(`pick-${x.terminal}`, open ? "Fechar a lista" : `${card.pick}…`, toggle, !open)))
-        .children(open ? [div().text_size(11 * k).text_color(t.muted).child(this.pickModels ? "Com qual modelo? Vale só para esta tarefa; a ordem do papel não muda." : "Lendo os modelos…"),
-          h_flex().gap(6).flex_wrap().children(opts.map((o) => choice(`use-${x.terminal}-${o.template}`, o.hint ? `${o.label} · ${o.hint}` : o.label, use(o.template), false)))] : []);
-    } else actions = h_flex().gap(6).flex_wrap()
-      .child(choice(`keep-${x.terminal}`, card.keep, "continuar", false))
-      .child(choice(`next-${x.terminal}`, card.next, "proximo", true));
+      });
+      cx.notify();
+    };
+    const b = (id, label, fn, strong, name) => this.cardBtn(t, k, `${id}-${x.terminal}`, label, fn, strong, name);
+    const listLabel = card.pick ?? card.other;
+    const buttons = [
+      card.keep && b("keep", card.keep, choose(["continuar"], card.keep), false),
+      card.wait && b("wait", card.wait, choose(["esperar"], card.wait), false, `${card.wait}: a tarefa começa sozinha quando o limite baixar`),
+      card.next && b("next", card.next, choose(["proximo"], card.next), true),
+      b("pick", open ? "Fechar a lista" : card.pick ? `${card.pick}…` : listLabel, toggle, !!card.pick && !open,
+        open ? "Fechar a lista de modelos" : `${card.pick ?? "Usar outro modelo"}: escolher o modelo desta tarefa`),
+    ].filter(Boolean);
+    const opts = open ? pickOptions(this.pickModels, uso, x.cadeia ?? [], x.tipo === "sem-modelo" ? null : x.modelo) : [];
+    const list = !open ? [] : [div().text_size(11 * k).text_color(t.muted).child(this.pickModels ? "Com qual modelo? Vale só para esta tarefa; a ordem do papel não muda." : "Lendo os modelos…"),
+      h_flex().gap(6).flex_wrap().children(opts.map((o) => {
+        const label = o.hint ? `${o.label} · ${o.hint}` : o.label;
+        return b(`use-${o.template}`, label, choose(["usar", o.template], `Usar ${o.label}`), false,
+          `Usar ${o.label} nesta tarefa${o.hint ? ` (${o.hint})` : ""}${o.bad ? ", sem limite agora" : ""}`, o.bad ? c.blocked : undefined);
+      }))];
+    const kind = card.pick ? "tarefa parada" : card.waiting ? "esperando o limite" : "pausa de limite";
     return v_flex().id(`pause-${x.terminal}`).mx(6).px(10).py(7).gap(5).rounded(8)
-      .border(1).border_color(c.blocked).bg(t.surface)
+      .border(1).border_color(card.waiting ? t.border : c.blocked).bg(t.surface)
       .child(h_flex().gap(6).items_center().min_w(0)
-        .child(this.dot(t, p, "blocked"))
+        .child(this.dot(t, p, card.waiting ? "idle" : "blocked"))
         .child(div().flex_1().min_w(0).truncate().text_size(12.5 * k).font_semibold().text_color(t.foreground).child(card.who))
-        .child(div().flex_none().text_size(10.5 * k).text_color(t.muted).child([card.pick ? "tarefa parada" : "pausa de limite", x.em ? ago(x.em * 1000) : null].filter(Boolean).join(" · "))))
+        .child(div().flex_none().text_size(10.5 * k).text_color(t.muted).child([kind, x.em ? ago(x.em * 1000) : null].filter(Boolean).join(" · "))))
       .child(div().text_size(12 * k).line_height(`${16 * k}px`).text_color(t.muted).child(card.question))
-      .child(actions);
+      .child(h_flex().gap(6).flex_wrap().children(buttons))
+      .children(list);
+  }
+
+  // After answering one pause: "Fazer o mesmo nas outras" for the other pauses of the same model (or the other
+  // stopped tasks), so a limit that holds several roles takes one decision.
+  sameBar(t, p) {
+    const k = p.text, last = this.lastChoice, targets = sameTargets(PAUSES, last);
+    if (!targets.length) return null;
+    const n = targets.length, apply = `Fazer o mesmo ${n === 1 ? "na outra" : `nas outras ${n}`}`;
+    return v_flex().mx(6).px(10).py(6).gap(5).rounded(8).border(1).border_color(t.border).bg(t.surface)
+      .child(div().text_size(11.5 * k).text_color(t.muted).child(`Você escolheu "${last.label}". ${n === 1 ? "Outra tarefa espera" : `Outras ${n} tarefas esperam`} pelo mesmo motivo.`))
+      .child(h_flex().gap(6)
+        .child(this.cardBtn(t, k, "same-apply", apply, (cx) => {
+          for (const y of targets) this.answerPause(y, last.what, last.label, cx);
+          this.lastChoice = null; cx.notify();
+        }, true, `${apply}: "${last.label}" em ${targets.map((y) => y.terminal).join(", ")}`))
+        .child(this.cardBtn(t, k, "same-no", "Agora não", (cx) => { this.lastChoice = null; cx.notify(); })));
   }
 
   // Since when each CTO and role at work (or waiting) is in that state, and what it says it does.
@@ -916,7 +948,7 @@ export default class Orquestracao extends View {
       this.foldCto.set(ctoKey(r, all), false); this.toggled.set(r.dir, true); this.selId = `run-${r.dir}`; cx.notify();
     };
     const first = waitList.length ? `ir a ${who(waitList[0])}` : f ? "abrir a tarefa reprovada" : busy ? `ir a ${who(busyList[0])}` : null;
-    const tip = [n && `Esperando você: ${[...waitList.map(who), ...PAUSES.map((x) => `${x.terminal} (${x.tipo === "sem-modelo" ? "tarefa parada" : "pausa de limite"})`)].join(", ")}`, busy && `Trabalhando: ${busyList.map(who).join(", ")}`,
+    const tip = [n && `Esperando você: ${[...waitList.map(who), ...asking().map((x) => `${x.terminal} (${x.tipo === "sem-modelo" ? "tarefa parada" : "pausa de limite"})`)].join(", ")}`, busy && `Trabalhando: ${busyList.map(who).join(", ")}`,
       f && `Reprovada sem correção: ${failed.map((r) => r.titulo ?? r.run).join(", ")}`, first && `Clique: ${first}`].filter(Boolean).join("\n");
     const go = (cx) => (waitList.length ? run("agent.focus", { terminal: waitList[0].address }) : f ? show(cx) : busyList.length ? run("agent.focus", { terminal: busyList[0].address }) : null);
     return div().id("summary").flex_1().min_w(0).truncate().text_size(13 * p.text).font_semibold()

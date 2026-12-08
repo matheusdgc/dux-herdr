@@ -24,7 +24,7 @@ Uso:
   herdr-uso pausa <nome> on|off           liga ou desliga a pausa do modelo (padrão: ligada)
   herdr-uso pausa <nome> 5h|semana <1-99> a porcentagem do limite que pausa (padrão: 80)
   herdr-uso pedir <terminal> <template> "<motivo>" <próximo>   (herdr-delegate) pergunta à pessoa
-  herdr-uso pendentes | escolha <terminal> | escolher <terminal> continuar|proximo | fim <terminal>
+  herdr-uso pendentes | escolha <terminal> | escolher <terminal> continuar|proximo|esperar | fim <terminal>
   herdr-uso rotulo <template>             o nome do modelo na tela (o que você deu em Modelos do time)
   herdr-uso pedir-modelo <terminal> "<motivo>" | escolher <terminal> usar <template>   (sem modelo: só para essa tarefa)
   herdr-uso pausas                        a pausa de cada modelo com limite de 5 horas ou semanal (JSON)
@@ -517,6 +517,11 @@ def can_use(tpl):
 ROTULO = {'claude': 'Claude', 'deepseek': 'DeepSeek', 'antigravity': 'Antigravity', 'codex': 'Codex'}
 
 
+def modelo(tpl):
+    """claude-dev -> claude (deepseek-pro-dev -> deepseek); vazio -> None."""
+    return re.sub(r'(-pro)?-dev$', '', tpl) if tpl else None
+
+
 def screen_name(tpl):
     """O nome do modelo na tela (painel, aviso do Windows): o que a pessoa deu em Modelos do time, senão o padrão."""
     nome = re.sub(r'(-pro)?-dev$', '', tpl)
@@ -728,6 +733,18 @@ def self_test():
         if got != ['Claude', 'Meu Codex', 'Qwen3 Coder', 'DeepSeek', 'Zz']:
             print('nome na tela', got); ok = False
         jsave(CORE / 'models.json', mj)
+        # A pausa guarda a hora em que o limite zera e a cadeia do papel; "esperar" fica gravado até o limite baixar.
+        main(['pedir', 'venda-qa', 'claude-dev', '91% do limite de 5 horas', '', 'claude-dev', 'deepseek-pro-dev'])
+        pq = next(x for x in pending() if x['terminal'] == 'venda-qa')
+        if pq.get('cadeia') != ['claude', 'deepseek'] or 'volta' not in pq or pq['proximo'] is not None:
+            print('pausa com cadeia e volta', pq); ok = False
+        if main(['escolher', 'venda-qa', 'esperar']) != 0 or choice('venda-qa') != 'esperar':
+            print('esperar zerar', choice('venda-qa')); ok = False
+        main(['fim', 'venda-qa'])
+        main(['pedir-modelo', 'venda-dev', 'nenhum modelo', 'qwen-dev', 'claude-dev'])
+        if next(x for x in pending() if x['terminal'] == 'venda-dev').get('cadeia') != ['qwen', 'claude']:
+            print('sem modelo com cadeia', pending()); ok = False
+        main(['fim', 'venda-dev'])
         main(['fim', 'venda-front'])
         if pending():
             print('pergunta respondida devia sair'); ok = False
@@ -798,15 +815,19 @@ def main(argv):
     if argv[:1] == ['continuar'] and len(argv) == 2:
         keep_using(argv[1])
         return 0
-    if argv[:1] == ['pedir'] and len(argv) == 5:
-        modelo = lambda tpl: re.sub(r'(-pro)?-dev$', '', tpl) if tpl else None
-        jsave(CORE / PENDENTES / f'{argv[1]}.json', {'terminal': argv[1], 'modelo': modelo(argv[2]), 'motivo': argv[3],
-                                                     'proximo': modelo(argv[4]), 'escolha': None, 'em': int(time.time())})
+    # pedir <terminal> <template> <motivo> <próximo> [cadeia do papel...]: também a hora em que o limite zera.
+    if argv[:1] == ['pedir'] and len(argv) >= 5:
+        nome = modelo(argv[2])
+        cache = jload(CACHE, {})
+        volta = (paused_by(nome, limits_of(nome, cache)) or {}).get('volta')
+        jsave(CORE / PENDENTES / f'{argv[1]}.json', {'terminal': argv[1], 'modelo': nome, 'motivo': argv[3],
+                                                     'proximo': modelo(argv[4]), 'volta': volta, 'cadeia': [modelo(t) for t in argv[5:]],
+                                                     'escolha': None, 'em': int(time.time())})
         return 0
     # Sem modelo na cadeia (todos pulados ou no limite): a tarefa para até a pessoa escolher um, só para ela.
-    if argv[:1] == ['pedir-modelo'] and len(argv) == 3:
+    if argv[:1] == ['pedir-modelo'] and len(argv) >= 3:
         jsave(CORE / PENDENTES / f'{argv[1]}.json', {'terminal': argv[1], 'tipo': 'sem-modelo', 'motivo': argv[2],
-                                                     'escolha': None, 'em': int(time.time())})
+                                                     'cadeia': [modelo(t) for t in argv[3:]], 'escolha': None, 'em': int(time.time())})
         return 0
     if argv[:1] == ['escolher'] and len(argv) == 4 and argv[2] == 'usar' and re.fullmatch(r'[a-z0-9][a-z0-9-]{0,60}', argv[3]):
         f = CORE / PENDENTES / f'{argv[1]}.json'
@@ -815,7 +836,7 @@ def main(argv):
             return 1
         jsave(f, {**d, 'escolha': f'usar:{argv[3]}'})
         return 0
-    if argv[:1] == ['escolher'] and len(argv) == 3 and argv[2] in ('continuar', 'proximo'):
+    if argv[:1] == ['escolher'] and len(argv) == 3 and argv[2] in ('continuar', 'proximo', 'esperar'):
         f = CORE / PENDENTES / f'{argv[1]}.json'
         d = jload(f, None)
         if not d:
