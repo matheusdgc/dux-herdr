@@ -8,7 +8,7 @@
 #        herdr-delegate --self-test
 # A model near its limit (herdr-uso pausa) waits for the person's choice in the panel before opening.
 # Exit: 0 finished (terminal left open: hc read <name>-<template minus -dev>), 2 a question on the
-#       agent's screen went unanswered for 4h, 3 every agent in the chain hit its limit.
+#       agent's screen went unanswered for 4h, 3 no model could do it and nobody picked one in the panel for 24h.
 # A question on the agent's screen (trust, MCP, permission) sends a Windows toast; once the person
 # answers, the agent gets the task (if it never did) or a "continue". Roles open as tabs in the
 # caller's Herdr space.
@@ -59,6 +59,20 @@ wait_pause() {   # <terminal> <template> <why> <next template>
 }
 # Where a paused model goes after the person's choice: "first" (Continuar), "last" (Passar para <next>: it
 # stays as the fallback), or "skip" (Pular: there is no next one, so it must not open at all).
+# No model left for the task: it stops, and the panel ("Esperando você") lists the models to continue with.
+# Waits up to a day (MODEL_WAIT seconds) and prints the chosen template, used only for this task; empty if none.
+wait_model() {   # <terminal> <why>
+  uso pedir-modelo "$1" "$2" >/dev/null 2>&1
+  [ -n "$NOTIFY" ] && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$NOTIFY" "Herdr: $1 parada" \
+    "Nenhum modelo sobrou para a tarefa ($2). Para continuar, escolha um modelo no painel." >/dev/null 2>&1 &
+  local e="" i
+  for i in $(seq $((${MODEL_WAIT:-86400} / ${PAUSE_POLL:-5}))); do
+    e=$(uso escolha "$1" 2>/dev/null | tr -d '\r'); [ -n "$e" ] && break
+    sleep "${PAUSE_POLL:-5}"
+  done
+  uso fim "$1" >/dev/null 2>&1
+  case "$e" in usar:*) echo "${e#usar:}" ;; esac
+}
 after_pause() { if [ "$1" = continuar ]; then echo first; elif [ -n "$2" ]; then echo last; else echo skip; fi; }
 
 if [ "$1" = "--self-test" ]; then
@@ -69,6 +83,13 @@ if [ "$1" = "--self-test" ]; then
   got=$(PAUSE_POLL=1 wait_pause teste-front codex-dev "81% do limite de 5 horas" qwen-dev)
   [ "$got" = proximo ] || { echo "PAUSE CHOICE: '$got'"; ok=0; }
   [ "$(uso pendentes | tr -d '\r')" = "[]" ] || { echo "PAUSE LEFT A QUESTION"; ok=0; }
+  # Sem modelo: a tarefa para, o painel lista os modelos e a espera devolve o escolhido (só para esta tarefa).
+  (sleep 2; uso escolher teste-back usar qwen-dev) &
+  got=$(PAUSE_POLL=1 wait_model teste-back "você pulou o último modelo da cadeia")
+  [ "$got" = qwen-dev ] || { echo "MODEL PICK: '$got'"; ok=0; }
+  [ "$(uso pendentes | tr -d '\r')" = "[]" ] || { echo "MODEL PICK LEFT A QUESTION"; ok=0; }
+  got=$(PAUSE_POLL=1 MODEL_WAIT=2 wait_model teste-back "x")
+  [ -z "$got" ] || { echo "MODEL PICK TIMEOUT: '$got'"; ok=0; }
   rm -rf "$HERDR_CORE_DIR"; unset HERDR_CORE_DIR
   # "Continuar" keeps it first; "Passar para Y" moves it to the end; "Pular X" (no next one) drops it.
   for c in "continuar qwen-dev first" "proximo qwen-dev last" "proximo '' skip"; do
@@ -140,10 +161,6 @@ if [ -z "$HERDR_IGNORE_COTA" ]; then
     esac
   done
   chain=("${first[@]}" "${last[@]}")
-  if [ ${#chain[@]} -eq 0 ] && [ -n "$skipped" ]; then
-    echo "[herdr-delegate] $name: não sobrou modelo na cadeia depois do pulo; a tarefa não começou. Ponha outro modelo no papel (Modelos do time, aba Papéis) e mande de novo." >&2
-    exit 3
-  fi
 fi
 NOTIFY=$(cygpath -w "$(dirname "$0")/herdr-notify.ps1" 2>/dev/null)
 
@@ -179,6 +196,7 @@ wait_answer() {
 
 # Ready-made models the person removed in Modelos do time: their template stays on disk, so skip them by name.
 removed=" $(python "$(dirname "$0")/herdr-models" removidos 2>/dev/null | tr -d '\r' | tr '\n' ' ') "
+while :; do
 for tpl in "${chain[@]}"; do
   t="$name-${tpl%-dev}"   # hc names max 32 chars: login-front-antigravity
   case "$removed" in *" ${tpl%-dev} "*) echo "[herdr-delegate] $t: ${tpl%-dev} foi removido em Modelos do time; passando para o próximo" >&2; continue ;; esac
@@ -303,5 +321,18 @@ $prompt" 2>&1)
   fi
   echo "$t"; exit 0
 done
-echo "[herdr-delegate] nenhum agente da cadeia pôde fazer a tarefa (limite, login do provedor ou template ausente): ${chain[*]}" >&2
-exit 3
+# No model could do it (skipped in the panel, at its limit, no provider login, template missing): the task
+# stops and waits for the person to pick one in the panel. The pick runs only this task; the role's chain
+# order stays as the person set it.
+if [ -n "$skipped" ] && [ ${#chain[@]} -eq 0 ]; then why="você pulou o último modelo da cadeia"
+else why="nenhum modelo da cadeia pôde fazer a tarefa (limite, login do provedor ou template ausente)"; fi
+skipped=""
+echo "[herdr-delegate] $name: $why; tarefa parada, esperando você escolher um modelo no painel (Esperando você)" >&2
+pick=$(wait_model "$name" "$why")
+if [ -z "$pick" ]; then
+  echo "[herdr-delegate] $name: ninguém escolheu um modelo em 24 h; a tarefa não foi feita" >&2
+  exit 3
+fi
+echo "[herdr-delegate] $name: você escolheu $pick só para esta tarefa" >&2
+chain=("$pick")
+done

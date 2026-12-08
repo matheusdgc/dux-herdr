@@ -89,13 +89,23 @@ export function tplLabel(tpl, uso, models) {
 export function pauseCard(p, uso, roles) {
   const name = (n) => uso?.[n]?.rotulo || n[0].toUpperCase() + n.slice(1);
   const m = /^(.+)-([a-z][a-z0-9]{1,10})$/.exec(p.terminal);
+  const who = m ? `${roles?.[m[2]] ?? m[2]} · ${m[1]}` : p.terminal;
+  // No model left (herdr-uso pedir-modelo): the task stops until the person picks one for it.
+  if (p.tipo === "sem-modelo") return { who, keep: null, next: null, pick: "Continuar",
+    question: `Nenhum modelo sobrou para esta tarefa (${p.motivo}). Ela fica parada até você continuar.` };
   return {
-    who: m ? `${roles?.[m[2]] ?? m[2]} · ${m[1]}` : p.terminal,
+    who,
     question: `${name(p.modelo)} está em ${p.motivo}. A tarefa só começa quando você escolher.`,
     keep: `Continuar com ${name(p.modelo)}`,
     next: p.proximo ? `Passar para ${name(p.proximo)}` : `Pular ${name(p.modelo)}`,
   };
 }
+
+// The models the person can continue a stopped task with (herdr-models list --json, minus the removed ones),
+// with what they know of each: its usage now ("5 h 84%"), or else why it was last skipped ("sem login").
+export const pickOptions = (models, uso = {}) => (models ?? []).filter((x) => !x.removed).map((x) => ({
+  template: x.template, label: uso[x.name]?.rotulo || x.label,
+  hint: windowsOf(uso[x.name]?.janelas).map((w) => `${w.short} ${w.usado}%`).join(" · ") || uso[x.name]?.why || "" }));
 
 // The pause percentage, in steps of 5 between 5% and 95%.
 export const stepPct = (v, d) => Math.max(5, Math.min(95, v + d));

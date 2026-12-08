@@ -25,6 +25,7 @@ Uso:
   herdr-uso pausa <nome> 5h|semana <1-99> a porcentagem do limite que pausa (padrão: 80)
   herdr-uso pedir <terminal> <template> "<motivo>" <próximo>   (herdr-delegate) pergunta à pessoa
   herdr-uso pendentes | escolha <terminal> | escolher <terminal> continuar|proximo | fim <terminal>
+  herdr-uso pedir-modelo <terminal> "<motivo>" | escolher <terminal> usar <template>   (sem modelo: só para essa tarefa)
   herdr-uso pausas                        a pausa de cada modelo com limite de 5 horas ou semanal (JSON)
   herdr-uso continuar <nome>              usa o modelo mesmo em pausa, até a janela zerar
   herdr-uso --self-test
@@ -696,6 +697,18 @@ def self_test():
         (CORE / 'models.json').write_text(json.dumps({'models': {'gpt': {'comando': 'codex -m x'}, 'qwen': {'model': 'openrouter/q'}}}), encoding='utf-8')
         if sorted(pause_all()) != ['antigravity', 'claude', 'codex', 'gpt'] or pause_all()['claude']['5 horas'] != 90:
             print('modelos com pausa (os que têm limite de 5 horas ou semanal)', pause_all()); ok = False
+        # Sem modelo: a tarefa para e espera a pessoa escolher um modelo só para ela (a cadeia não muda).
+        main(['pedir-modelo', 'venda-back', 'Claude pulado por você'])
+        pb = [x for x in pending() if x['terminal'] == 'venda-back']
+        if [(x.get('tipo'), x.get('motivo'), x['escolha']) for x in pb] != [('sem-modelo', 'Claude pulado por você', None)]:
+            print('pausa sem modelo', pb); ok = False
+        cont = jload(CORE / 'pausa-continuar.json', {})
+        if main(['escolher', 'venda-back', 'usar', 'qwen-dev']) != 0 or choice('venda-back') != 'usar:qwen-dev' \
+                or jload(CORE / 'pausa-continuar.json', {}) != cont:
+            print('modelo escolhido só para a tarefa', choice('venda-back')); ok = False
+        if main(['escolher', 'venda-back', 'usar', '../x']) == 0 or choice('venda-back') != 'usar:qwen-dev':
+            print('template inválido aceito', choice('venda-back')); ok = False
+        main(['fim', 'venda-back'])
         main(['fim', 'venda-front'])
         if pending():
             print('pergunta respondida devia sair'); ok = False
@@ -770,6 +783,18 @@ def main(argv):
         modelo = lambda tpl: re.sub(r'(-pro)?-dev$', '', tpl) if tpl else None
         jsave(CORE / PENDENTES / f'{argv[1]}.json', {'terminal': argv[1], 'modelo': modelo(argv[2]), 'motivo': argv[3],
                                                      'proximo': modelo(argv[4]), 'escolha': None, 'em': int(time.time())})
+        return 0
+    # Sem modelo na cadeia (todos pulados ou no limite): a tarefa para até a pessoa escolher um, só para ela.
+    if argv[:1] == ['pedir-modelo'] and len(argv) == 3:
+        jsave(CORE / PENDENTES / f'{argv[1]}.json', {'terminal': argv[1], 'tipo': 'sem-modelo', 'motivo': argv[2],
+                                                     'escolha': None, 'em': int(time.time())})
+        return 0
+    if argv[:1] == ['escolher'] and len(argv) == 4 and argv[2] == 'usar' and re.fullmatch(r'[a-z0-9][a-z0-9-]{0,60}', argv[3]):
+        f = CORE / PENDENTES / f'{argv[1]}.json'
+        d = jload(f, None)
+        if not d:
+            return 1
+        jsave(f, {**d, 'escolha': f'usar:{argv[3]}'})
         return 0
     if argv[:1] == ['escolher'] and len(argv) == 3 and argv[2] in ('continuar', 'proximo'):
         f = CORE / PENDENTES / f'{argv[1]}.json'

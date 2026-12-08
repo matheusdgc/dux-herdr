@@ -10,7 +10,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
 import { exec, hc, home, spaces, panes, terminals, run, theme, window, readTextFile, checking, props, openOverlay, closeOverlay, pickFolder, layout, shared, setShared, nextCommand } from "herdr";
 import { modelOf, modelTag } from "./model.js";
-import { initModels, modelsView, CHANGED, pauseCard } from "./models.js";
+import { initModels, modelsView, CHANGED, pauseCard, pickOptions } from "./models.js";
 import { prefs, setPref, resetPrefs, stateColors, splitArgs, splitCanvas, openCanvas, orderRuns, toggleRole } from "./prefs.js";
 import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName, isCto, roleTarget, failWord, fixRequest, readStatus, forHow, nowDoing, readQuestions, proseAsk, dismissAsk, isSide, sideAgents, onDialog } from "./team.js";
 
@@ -693,17 +693,43 @@ export default class Orquestracao extends View {
     };
     const choice = (id, label, what, strong) => div().id(id).px(8).py(3).rounded(6).cursor_pointer().text_size(11.5 * k)
       .border(1).border_color(t.border).bg(strong ? t.selected : t.surface).text_color(strong ? t.foreground : t.muted)
-      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(choose(what)).child(label);
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(typeof what === "function" ? what : choose(what)).child(label);
+    // No model left: "Continuar" lists the models; the one picked runs only this task (the role's chain stays).
+    let actions;
+    if (card.pick) {
+      const open = this.picking === x.terminal;
+      const toggle = (_e, cx) => {
+        cx.stop_propagation();
+        this.picking = open ? null : x.terminal;
+        if (!open) cx.spawn(async (cx) => {
+          const r = await exec("python", [`${home()}/.local/bin/herdr-models`, "list", "--json"], { timeout: 30000 });
+          try { this.pickModels = JSON.parse(r.stdout); } catch { this.pickModels = []; }
+          cx.notify();
+        });
+        cx.notify();
+      };
+      const use = (tpl) => (_e, cx) => {
+        cx.stop_propagation();
+        PAUSES = PAUSES.filter((y) => y.terminal !== x.terminal); this.picking = null;
+        cx.spawn(async (cx) => { await exec("python", [`${home()}/.local/bin/herdr-uso`, "escolher", x.terminal, "usar", tpl], { timeout: 30000 }); cx.notify(); });
+        cx.notify();
+      };
+      const opts = open ? pickOptions(this.pickModels, shared(USO) ?? {}) : [];
+      actions = v_flex().gap(5)
+        .child(h_flex().gap(6).child(choice(`pick-${x.terminal}`, open ? "Fechar a lista" : `${card.pick}…`, toggle, !open)))
+        .children(open ? [div().text_size(11 * k).text_color(t.muted).child(this.pickModels ? "Com qual modelo? Vale só para esta tarefa; a ordem do papel não muda." : "Lendo os modelos…"),
+          h_flex().gap(6).flex_wrap().children(opts.map((o) => choice(`use-${x.terminal}-${o.template}`, o.hint ? `${o.label} · ${o.hint}` : o.label, use(o.template), false)))] : []);
+    } else actions = h_flex().gap(6).flex_wrap()
+      .child(choice(`keep-${x.terminal}`, card.keep, "continuar", false))
+      .child(choice(`next-${x.terminal}`, card.next, "proximo", true));
     return v_flex().id(`pause-${x.terminal}`).mx(6).px(10).py(7).gap(5).rounded(8)
       .border(1).border_color(c.blocked).bg(t.surface)
       .child(h_flex().gap(6).items_center().min_w(0)
         .child(this.dot(t, p, "blocked"))
         .child(div().flex_1().min_w(0).truncate().text_size(12.5 * k).font_semibold().text_color(t.foreground).child(card.who))
-        .child(div().flex_none().text_size(10.5 * k).text_color(t.muted).child(["pausa de limite", x.em ? ago(x.em * 1000) : null].filter(Boolean).join(" · "))))
+        .child(div().flex_none().text_size(10.5 * k).text_color(t.muted).child([card.pick ? "tarefa parada" : "pausa de limite", x.em ? ago(x.em * 1000) : null].filter(Boolean).join(" · "))))
       .child(div().text_size(12 * k).line_height(`${16 * k}px`).text_color(t.muted).child(card.question))
-      .child(h_flex().gap(6).flex_wrap()
-        .child(choice(`keep-${x.terminal}`, card.keep, "continuar", false))
-        .child(choice(`next-${x.terminal}`, card.next, "proximo", true)));
+      .child(actions);
   }
 
   // Since when each CTO and role at work (or waiting) is in that state, and what it says it does.
@@ -890,7 +916,7 @@ export default class Orquestracao extends View {
       this.foldCto.set(ctoKey(r, all), false); this.toggled.set(r.dir, true); this.selId = `run-${r.dir}`; cx.notify();
     };
     const first = waitList.length ? `ir a ${who(waitList[0])}` : f ? "abrir a tarefa reprovada" : busy ? `ir a ${who(busyList[0])}` : null;
-    const tip = [n && `Esperando você: ${[...waitList.map(who), ...PAUSES.map((x) => `${x.terminal} (pausa de limite)`)].join(", ")}`, busy && `Trabalhando: ${busyList.map(who).join(", ")}`,
+    const tip = [n && `Esperando você: ${[...waitList.map(who), ...PAUSES.map((x) => `${x.terminal} (${x.tipo === "sem-modelo" ? "tarefa parada" : "pausa de limite"})`)].join(", ")}`, busy && `Trabalhando: ${busyList.map(who).join(", ")}`,
       f && `Reprovada sem correção: ${failed.map((r) => r.titulo ?? r.run).join(", ")}`, first && `Clique: ${first}`].filter(Boolean).join("\n");
     const go = (cx) => (waitList.length ? run("agent.focus", { terminal: waitList[0].address }) : f ? show(cx) : busyList.length ? run("agent.focus", { terminal: busyList[0].address }) : null);
     return div().id("summary").flex_1().min_w(0).truncate().text_size(13 * p.text).font_semibold()
