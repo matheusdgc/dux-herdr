@@ -57,6 +57,9 @@ wait_pause() {   # <terminal> <template> <why> <next template>
   uso fim "$1" >/dev/null 2>&1
   echo "${e:-proximo}"
 }
+# Where a paused model goes after the person's choice: "first" (Continuar), "last" (Passar para <next>: it
+# stays as the fallback), or "skip" (Pular: there is no next one, so it must not open at all).
+after_pause() { if [ "$1" = continuar ]; then echo first; elif [ -n "$2" ]; then echo last; else echo skip; fi; }
 
 if [ "$1" = "--self-test" ]; then
   ok=1
@@ -67,6 +70,11 @@ if [ "$1" = "--self-test" ]; then
   [ "$got" = proximo ] || { echo "PAUSE CHOICE: '$got'"; ok=0; }
   [ "$(uso pendentes | tr -d '\r')" = "[]" ] || { echo "PAUSE LEFT A QUESTION"; ok=0; }
   rm -rf "$HERDR_CORE_DIR"; unset HERDR_CORE_DIR
+  # "Continuar" keeps it first; "Passar para Y" moves it to the end; "Pular X" (no next one) drops it.
+  for c in "continuar qwen-dev first" "proximo qwen-dev last" "proximo '' skip"; do
+    eval "set -- $c"; got=$(after_pause "$1" "$2")
+    [ "$got" = "$3" ] || { echo "AFTER PAUSE '$1' '$2': '$got', want $3"; ok=0; }
+  done
   for s in "Personal is out of credits" "Error: 429 Too Many Requests" "You've hit your limit · resets 5pm" \
            "RESOURCE_EXHAUSTED: quota exceeded" "Claude usage limit reached" \
            "You've used today's free messages" "You’ve used all of today’s free messages. Try again tomorrow." \
@@ -123,12 +131,19 @@ if [ -z "$HERDR_IGNORE_COTA" ]; then
       4) echo "[herdr-delegate] $tpl: $why; pulado" >&2; log_uso "$tpl" sem-cota "$why" ;;
       5) nxt=$(printf '%s\n' "${chain[@]}" | grep -A1 -xF "$tpl" | sed -n 2p)
          echo "[herdr-delegate] $tpl: $why; pausa, esperando a escolha no painel" >&2
-         # Next: this one goes to the end of the chain, used only if the others fail.
-         if [ "$(wait_pause "$name" "$tpl" "$why" "$nxt")" = continuar ]; then first+=("$tpl"); else last+=("$tpl"); fi ;;
+         case $(after_pause "$(wait_pause "$name" "$tpl" "$why" "$nxt")" "$nxt") in
+           first) first+=("$tpl") ;;
+           last)  last+=("$tpl") ;;
+           skip)  skipped=1; echo "[herdr-delegate] $tpl: pulado por você no painel" >&2 ;;
+         esac ;;
       *) first+=("$tpl") ;;   # ok, or herdr-uso missing/failed: don't block the chain on a meter
     esac
   done
   chain=("${first[@]}" "${last[@]}")
+  if [ ${#chain[@]} -eq 0 ] && [ -n "$skipped" ]; then
+    echo "[herdr-delegate] $name: não sobrou modelo na cadeia depois do pulo; a tarefa não começou. Ponha outro modelo no papel (Modelos do time, aba Papéis) e mande de novo." >&2
+    exit 3
+  fi
 fi
 NOTIFY=$(cygpath -w "$(dirname "$0")/herdr-notify.ps1" 2>/dev/null)
 

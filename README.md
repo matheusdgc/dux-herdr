@@ -178,7 +178,7 @@ Os planos pequenos acabam rápido. O Goat Herdr economiza de dois jeitos:
 | Situação | O que acontece |
 |---|---|
 | Esgotado: alguma janela do limite em 100% (Antigravity sem cota da semana, OpenCode grátis no limite) | o modelo é pulado até a janela zerar, sem abrir o agente |
-| Pausa: o limite de 5 horas ou o semanal chegou na porcentagem de pausa do modelo (padrão 80%) | a tarefa espera, e o painel pergunta em **Esperando você**: **Continuar com** o modelo (vale até aquela janela zerar) ou **Passar para** o próximo da cadeia (o modelo pausado vai para o fim, só entra se os outros falharem). Sem resposta em 4 horas, passa para o próximo |
+| Pausa: o limite de 5 horas ou o semanal chegou na porcentagem de pausa do modelo (padrão 80%) | a tarefa espera, e o painel pergunta em **Esperando você**: **Continuar com** o modelo (vale até aquela janela zerar) ou **Passar para** o próximo da cadeia (o modelo pausado vai para o fim, só entra se os outros falharem). Quando ele é o último da cadeia, o botão é **Pular**: ele não abre, e se não sobrar nenhum modelo a tarefa não começa e o CTO recebe o aviso. Sem resposta em 4 horas, passa para o próximo |
 | Acima da reserva: Claude acima de 80% (sobra para o CTO), Antigravity acima de 90% | vai para o fim da cadeia e só entra se os outros falharem |
 | Abaixo da reserva, ou sem dados de limite | segue na ordem da cadeia |
 
