@@ -10,7 +10,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, Button } from "gpui-base";
 import { exec, hc, home, spaces, panes, terminals, run, theme, window, readTextFile, checking, props, openOverlay, closeOverlay, pickFolder, layout, shared, setShared, nextCommand } from "herdr";
 import { modelOf, modelTag } from "./model.js";
-import { initModels, modelsView, CHANGED, pauseCard, pickOptions, sameTargets } from "./models.js";
+import { initModels, modelsView, CHANGED, pauseCard, pickOptions, sameTargets, tightest, STATE_WORD } from "./models.js";
 import { prefs, setPref, resetPrefs, stateColors, splitArgs, splitCanvas, openCanvas, orderRuns, toggleRole } from "./prefs.js";
 import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName, isCto, roleTarget, failWord, fixRequest, readStatus, forHow, nowDoing, readQuestions, proseAsk, dismissAsk, isSide, sideAgents, onDialog } from "./team.js";
 
@@ -138,8 +138,6 @@ function backShort(w) {
   return `volta ${["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][d.getDay()]} ${d.getHours()}h`;
 }
 
-// herdr-uso states in the person's words: "pulado" alone does not say why the failover skipped it.
-const STATE_WORD = { "sem-login": "sem login", limite: "sem cota" };
 const USO = "goat-herdr.uso";   // agent -> { rotulo, why }, from herdr-uso
 
 // "Claude no lugar de DeepSeek (sem cota)": the role's first agent was skipped and another one took the task.
@@ -147,17 +145,6 @@ export function swapNote(first, agent, uso = {}) {
   if (!first || !agent || first === agent) return null;
   const name = (a) => uso[a]?.rotulo || a[0].toUpperCase() + a.slice(1);
   return `${name(agent)} no lugar de ${name(first)}${uso[first]?.why ? ` (${uso[first].why})` : ""}`;
-}
-
-// The tightest limit of a model (herdr-uso entry): the window most used, else the balance, else its state.
-// { pct: 0-100 | null, text: "5 h: 40%" | "semana: esgotado" | "ok", bad, w }
-function tightest(e) {
-  const w = (e.limites?.janelas ?? []).reduce((a, b) => (b.usado > (a?.usado ?? -1) ? b : a), null);
-  const warn = e.estado && e.estado.tipo !== "ok";
-  if (w) return { pct: w.usado, text: `${w.nome}: ${w.usado >= 100 ? "esgotado" : `${w.usado}%`}`, bad: w.usado > 85 || warn, w };
-  if (e.saldo?.usado != null) return { pct: Math.round(e.saldo.usado * 100), text: `saldo ${e.saldo.texto}`, bad: e.saldo.usado > 0.85 || warn };
-  // A state like "pulado às 15:01: sem cota": the short word on the right, the reason on the line below.
-  return { pct: null, text: warn ? STATE_WORD[e.estado.tipo] ?? e.estado.texto.split(/[\s:]/)[0] : "ok", bad: !!warn };
 }
 
 // What a role shows: a live terminal wins; otherwise its report on disk.
@@ -419,22 +406,19 @@ export default class Orquestracao extends View {
     if (find_narrow()) {   // the rail: one dot per model, the detail on hover
       return box.items_center().pt(8).gap(6).children(list.map((e) => {
         const x = tightest(e);
-        return div().id(`u-${e.agente}`).w(8).h(8).rounded(4).bg(x.bad ? c.blocked : c.done)
+        return div().id(`u-${e.agente}`).w(8).h(8).rounded(4).when(x.bad, (el) => el.bg(c.blocked)).when(!x.bad, (el) => el.border(1).border_color(c.done))
           .tooltip(`${e.rotulo}: ${x.text}`).accessibility_label(`${e.rotulo}: ${x.text}`);
       }));
     }
     const head = h_flex().px(14).pt(8).pb(4).gap(6).items_center()
       .child(svg("mods/orquestracao/icons/gauge.svg").size(12 * k).flex_none().text_color(t.dim))
-      .child(div().flex_1().text_size(11 * k).text_color(t.muted).child("Limites dos modelos"))
+      .child(div().flex_1().text_size(11.5 * k).text_color(t.muted).child("Limites dos modelos"))
       .children(this.usageBusy ? [div().text_size(10.5 * k).text_color(t.muted).child("lendo…")] : [])
-      .child(div().id("manage-models").p(3).rounded(5).flex_none().cursor_pointer().text_color(t.dim)
-        .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Gerenciar modelos: adicionar ou remover")
-        .accessibility_label("Gerenciar modelos").on_click(() => openModels())
-        .child(svg("mods/orquestracao/icons/sliders.svg").size(12 * k)));
+      .child(this.iconBtn(t, k, "manage-models", "mods/orquestracao/icons/sliders.svg", "Gerenciar modelos: adicionar ou remover", () => openModels(), 12));
     if (!p.showUsage) return box.child(head.child(div().text_size(10.5 * k).text_color(t.muted).child("desligado em Exibir")));
     const body = this.usageError && !list.length
-      ? [div().px(14).text_size(11 * k).text_color(c.blocked).child(`Não deu para ler: ${this.usageError}`)]
-      : !list.length ? [div().px(14).text_size(11 * k).text_color(t.muted).child("Lendo o consumo…")]
+      ? [div().px(14).text_size(11.5 * k).text_color(c.blocked).child(`Não deu para ler os limites (${this.usageError}). Nova tentativa em 5 min.`)]
+      : !list.length ? [div().px(14).text_size(11.5 * k).text_color(t.muted).child("Lendo o consumo…")]
       : p.usageStyle === "simples" ? list.map((e) => this.usageSimple(t, p, e))
       : p.usageStyle === "compacta" ? list.map((e) => this.usageCompact(t, p, e))
       : list.map((e) => this.usageRow(t, p, e));
@@ -445,7 +429,7 @@ export default class Orquestracao extends View {
   // "fora do time": a model no role has in its chain (herdr-uso `time`), so the CTO never hands it a task.
   outTag(t, k, e) {
     if (e.time !== false) return [];
-    return [div().flex_none().text_size(10.5 * k).text_color(t.dim)
+    return [div().id(`out-${e.agente}`).flex_none().text_size(10.5 * k).text_color(t.muted)
       .tooltip(`Nenhum papel usa o ${e.rotulo}: o CTO não delega para ele. Para usar, cadastre em Modelos do time e ponha no chain: de um papel.`)
       .child("fora do time")];
   }
@@ -454,11 +438,11 @@ export default class Orquestracao extends View {
     const k = p.text, x = tightest(e), c = stateColors(t, p);
     const tip = [`${e.rotulo}: ${x.text}`, x.w && resetText(x.w), e.estado?.tipo !== "ok" && e.estado?.texto, e.limites?.nota].filter(Boolean).join("\n");
     return h_flex().id(`us-${e.agente}`).px(14).h(22 * k).gap(8).items_center().tooltip(tip)
-      .child(div().w(7).h(7).rounded(4).flex_none().bg(x.bad ? c.blocked : c.done))
-      .child(div().flex_1().min_w(0).truncate().text_size(12 * k).text_color(t.foreground).child(e.rotulo))
+      .child(div().w(7).h(7).rounded(4).flex_none().when(x.bad, (el) => el.bg(c.blocked)).when(!x.bad, (el) => el.border(1).border_color(c.done)))
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5 * k).text_color(t.foreground).child(e.rotulo))
       .children(this.outTag(t, k, e))
       .child(div().flex_none().max_w(120).truncate().text_size(11.5 * k).text_color(x.bad ? c.blocked : t.muted)
-        .child(x.w ? (x.w.usado >= 100 ? backShort(x.w) : `${x.w.usado}%`) : x.text));
+        .child(x.w && x.w.usado >= 100 && x.short === "esgotado" ? backShort(x.w) : x.short));
   }
 
   // Compacta: the model and its tightest limit, a bar, and when it resets (or its state).
@@ -467,11 +451,11 @@ export default class Orquestracao extends View {
     const under = x.w ? resetText(x.w) : e.estado?.texto ?? "";
     return v_flex().id(`uc-${e.agente}`).px(14).py(3).gap(3).tooltip([e.rotulo, x.text, under].filter(Boolean).join(" · "))
       .child(h_flex().gap(8).items_center()
-        .child(div().flex_1().min_w(0).truncate().text_size(12 * k).text_color(t.foreground).child(e.rotulo))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5 * k).text_color(t.foreground).child(e.rotulo))
         .children(this.outTag(t, k, e))
         .child(div().flex_none().text_size(11.5 * k).text_color(x.bad ? c.blocked : t.foreground).child(x.text)))
       .children(x.pct != null ? [div().h(3).w_full().rounded(2).bg(t.border)
-        .child(div().h(3).rounded(2).w(`${Math.min(100, x.pct)}%`).bg(x.bad ? c.blocked : c.working))] : [])
+        .child(div().h(3).rounded(2).w(`${Math.min(100, x.pct)}%`).bg(x.bad ? c.blocked : t.accent))] : [])
       .children(under ? [div().truncate().text_size(10.5 * k).text_color(t.muted).child(under)] : []);
   }
 
@@ -479,17 +463,19 @@ export default class Orquestracao extends View {
   usageSection(t, p) {
     const k = p.text, c = stateColors(t, p), list = this.usage ?? [];
     const open = this.usageOpen !== false;
+    const flipUsage = (cx) => { this.usageOpen = !open; cx.notify(); };
     const head = h_flex().id("usage").mx(6).px(6).py(4).gap(6).rounded(6).items_center().cursor_pointer()
-      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.usageOpen = !open; cx.notify(); })
+      .when(this.navItem("usage", flipUsage), (el) => el.bg(t.selected))
+      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => flipUsage(cx))
       .child(svg(`${CHROME}/${open ? "chevron-down" : "chevron-right"}.svg`).size(12 * k).flex_none().text_color(t.dim))
       .child(svg("mods/orquestracao/icons/gauge.svg").size(12 * k).flex_none().text_color(t.dim))
       .child(div().flex_1().text_size(11.5 * k).text_color(t.muted).child("Modelos: plano, consumo e saldo"))
       .children(this.usageBusy ? [div().text_size(10.5 * k).text_color(t.muted).child("lendo…")] : []);
     const body = () => {
-      if (this.usageError && !list.length) return [div().px(12).py(4).text_size(11 * k).text_color(c.blocked).child(`Não deu para ler o consumo: ${this.usageError}`)];
-      if (!list.length) return [div().px(12).py(4).text_size(11 * k).text_color(t.muted).child("Lendo o consumo dos agentes…")];
+      if (this.usageError && !list.length) return [div().px(12).py(4).text_size(11.5 * k).text_color(c.blocked).child(`Não deu para ler o consumo (${this.usageError}). Clique em Atualizar.`)];
+      if (!list.length) return [div().px(12).py(4).text_size(11.5 * k).text_color(t.muted).child("Lendo o consumo dos agentes…")];
       return list.map((e) => this.usageRow(t, p, e)).concat([
-        div().px(12).pt(4).text_size(10 * k).text_color(t.muted)
+        div().px(12).pt(4).text_size(10.5 * k).text_color(t.muted)
           .child(`Tokens: entrada + saída, sem leitura de cache. Atualizado ${ago(this.usageAt)}. Plano: herdr-uso plano <nome> "<texto>".`)]);
     };
     return v_flex().pt(6).pb(10).child(head).when(open, (el) => el.children(body()));
@@ -513,7 +499,7 @@ export default class Orquestracao extends View {
       .child(h_flex().gap(8).items_center()
         .child(h_flex().flex_1().min_w(0).gap(6).items_center().child(modelTag(t, e.agente, e.rotulo, k)).children(this.outTag(t, k, e)))
         // With the plan's % (Claude), the headline is the 5-hour window; tokens go to the line below.
-        .child(div().flex_none().text_size(11.5 * k).text_color(lim?.[0]?.usado > 85 ? c.blocked : t.foreground)
+        .child(div().flex_none().text_size(11.5 * k).text_color(lim?.[0]?.usado >= 100 ? c.blocked : t.foreground)
           .child(lim?.length ? `${lim[0].nome}: ${lim[0].usado}%` : `hoje ${amount(e.hoje)}`)))
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(10.5 * k).text_color(t.muted)
@@ -522,24 +508,24 @@ export default class Orquestracao extends View {
         .children(e.dias ? [h_flex().h(14 * k).gap(1).items_end().flex_none()
           .tooltip(`Últimos 7 dias, hoje à direita: ${e.dias.map(amount).join(", ")}`)
           .children(e.dias.map((v, i) => div().w(3 * k).h(Math.max(1, (v / max) * 14 * k)).rounded(1)
-            .bg(i === e.dias.length - 1 ? c.working : t.dim).opacity(v ? 1 : 0.35)))] : []))
+            .bg(i === e.dias.length - 1 ? t.accent : t.dim).opacity(v ? 1 : 0.35)))] : []))
       // % of the plan's limit per window (Claude Code's status line writes it; see herdr-statusline).
       .children((lim ?? []).map((w) => v_flex().gap(2)
         .child(div().text_size(10.5 * k).text_color(t.muted).child(`${w.titulo ?? `Limite de ${w.nome}`}: ${w.usado >= 100 ? "esgotado" : `${w.usado}% usado`}${resets(w).replace("zera", w.usado >= 100 ? "volta" : "zera")}`))
         .child(div().h(3).w_full().rounded(2).bg(t.border)
-          .child(div().h(3).rounded(2).w(`${Math.min(100, w.usado)}%`).bg(w.usado > 85 ? c.blocked : c.working)))))
+          .child(div().h(3).rounded(2).w(`${Math.min(100, w.usado)}%`).bg(w.usado >= 100 ? c.blocked : t.accent)))))
       .children(e.limites?.nota ? [div().text_size(10.5 * k).text_color(t.muted).child(e.limites.nota)] : [])
       .children(lim?.length && e.agente !== "deepseek" && e.limites.em && Date.now() / 1000 - e.limites.em > 1800
-        ? [div().text_size(10 * k).text_color(t.muted).child(`% lido ${ago(e.limites.em * 1000)}, da última vez que o ${e.rotulo} abriu`)] : [])
+        ? [div().text_size(10.5 * k).text_color(t.muted).child(`% lido ${ago(e.limites.em * 1000)}, da última vez que o ${e.rotulo} abriu`)] : [])
       .children(["claude", "antigravity"].includes(e.agente) && !lim?.length
-        ? [div().text_size(10 * k).text_color(t.muted).child(`O % do limite aparece quando o ${e.rotulo} abrir de novo (vem da linha de status dele).`)] : [])
+        ? [div().text_size(10.5 * k).text_color(t.muted).child(`O % do limite aparece quando o ${e.rotulo} abrir de novo (vem da linha de status dele).`)] : [])
       .children(e.saldo ? [v_flex().gap(2)
         .child(div().text_size(10.5 * k).text_color(t.muted).child(`Saldo: ${e.saldo.texto}`))
         .children(e.saldo.usado != null ? [div().h(3).w_full().rounded(2).bg(t.border)
-          .child(div().h(3).rounded(2).w(`${Math.min(100, Math.round(e.saldo.usado * 100))}%`).bg(e.saldo.usado > 0.85 ? c.blocked : c.working))] : [])] : [])
+          .child(div().h(3).rounded(2).w(`${Math.min(100, Math.round(e.saldo.usado * 100))}%`).bg(e.saldo.usado >= 1 ? c.blocked : t.accent))] : [])] : [])
       .children(st ? [h_flex().gap(5).items_center()
-        .child(div().w(6 * k).h(6 * k).rounded(4).flex_none().bg(warn ? c.blocked : c.done))
-        .child(div().truncate().text_size(10.5 * k).text_color(warn ? t.foreground : t.dim).child(st.texto))] : []);
+        .child(div().w(6 * k).h(6 * k).rounded(4).flex_none().when(!!warn, (el) => el.bg(c.blocked)).when(!warn, (el) => el.border(1).border_color(c.done)))
+        .child(div().id(`ust-${e.agente}`).truncate().text_size(10.5 * k).text_color(warn ? t.foreground : t.muted).tooltip(st.texto).child(st.texto))] : []);
   }
 
   // The runs the panel shows, in the chosen order and number.
@@ -592,7 +578,7 @@ export default class Orquestracao extends View {
         .hover((s) => s.bg(t.hover)).on_click((_e, cx) => flip(cx))
         .accessibility_label(`${open ? "Recolher" : "Mostrar"} os ${list.length} terminados`)
         .child(svg(`${CHROME}/${open ? "chevron-down" : "chevron-right"}.svg`).size(12 * k).flex_none().text_color(t.dim))
-        .child(div().text_size(12 * k).text_color(t.muted).child(`Terminados · ${list.length}`)))
+        .child(div().text_size(12.5 * k).text_color(t.muted).child(`Terminados · ${list.length}`)))
       .when(open, (el) => el.children(list.map((r) => this.runCard(t, p, r, all, 1, inGroup))));
   }
 
@@ -603,17 +589,17 @@ export default class Orquestracao extends View {
     if (!list.length) return null;
     const k = p.text;
     return v_flex().pt(2)
-      .child(div().mx(6).px(6).py(3).text_size(12 * k).text_color(t.muted).child(`Outros agentes · ${list.length}`))
+      .child(div().mx(6).px(6).py(3).text_size(12.5 * k).text_color(t.muted).child(`Outros agentes · ${list.length}`))
       .children(list.map((x) => {
         const st = isBlocked(x) ? ["blocked", ON_DIALOG.has(x.address) ? "aviso na tela" : "esperando você"]
           : x.status === "working" ? ["working", "trabalhando"] : ["idle", "parado"];
         const go = () => run("agent.focus", { terminal: x.address });
         return h_flex().id(`side-${x.address}`).mx(6).px(6).py(3).gap(8).rounded(6).items_center().cursor_pointer()
           .when(this.navItem(`side-${x.address}`, go), (el) => el.bg(t.selected))
-          .hover((s) => s.bg(t.hover)).on_click(go).tooltip("Ir ao terminal")
+          .hover((s) => s.bg(t.hover)).on_click(go).tooltip(`${x.name ?? x.address}: ir ao terminal`).accessibility_label(`${x.name ?? x.address}, ${st[1]}: ir ao terminal`)
           .child(this.dot(t, p, st[0]))
           .child(div().flex_1().min_w(0).truncate().text_size(12.5 * k).text_color(t.foreground).child(x.name ?? x.address))
-          .child(div().flex_none().text_size(11 * k).text_color(st[0] === "blocked" ? c_blocked(t, p) : t.muted)
+          .child(div().flex_none().text_size(11.5 * k).text_color(st[0] === "blocked" ? c_blocked(t, p) : t.muted)
             .child([st[1], x.agent].filter(Boolean).join(" · ")));
       }));
   }
@@ -650,8 +636,8 @@ export default class Orquestracao extends View {
     const c = stateColors(t, p), k = p.text;
     return v_flex().gap(4).pb(6)
       .child(h_flex().px(12).pt(10).pb(2).gap(6).items_center()
-        .child(div().text_size(11 * k).text_color(list.length + asking().length ? c.blocked : t.muted).child(list.length + asking().length ? "Esperando você" : "Esperando o limite"))
-        .children(list.length + asking().length ? [div().text_size(11 * k).text_color(t.muted).child(String(list.length + asking().length))] : []))
+        .child(div().text_size(11.5 * k).text_color(list.length + asking().length ? c.blocked : t.muted).child(list.length + asking().length ? "Esperando você" : "Esperando o limite"))
+        .children(list.length + asking().length ? [div().text_size(11.5 * k).text_color(t.muted).child(String(list.length + asking().length))] : []))
       .children(PAUSES.map((x) => this.pauseCard(t, p, x)))
       .children([this.sameBar(t, p)].filter(Boolean))
       .children(list.map(({ t: x, ask, prose }) => {
@@ -666,20 +652,18 @@ export default class Orquestracao extends View {
           : prose ? { question: ask.msg, options: null } : splitAsk(ask.msg);
         const sel = this.navItem(`ask-${x.address}`, () => run("agent.focus", { terminal: x.address }));
         return v_flex().id(`ask-${x.address}`).mx(6).px(10).py(7).gap(3).rounded(8).cursor_pointer()
-          .border(1).border_color(c.blocked).bg(sel ? t.selected : t.surface).hover((s) => s.bg(t.hover))
+          .border(1).border_color(t.border).bg(sel ? t.selected : t.surface).hover((s) => s.bg(t.hover))
           .on_click(() => run("agent.focus", { terminal: x.address }))
           .child(h_flex().gap(6).items_center().min_w(0)
             .child(this.dot(t, p, "blocked"))
-            .child(div().flex_1().min_w(0).truncate().text_size(12.5 * k).font_semibold().text_color(t.foreground).child(who))
-            .child(div().flex_none().text_size(10.5 * k).text_color(t.muted)
-              .child([kind, where, ask.since ? ago(ask.since) : null].filter(Boolean).join(" · "))))
-          .children(question ? [div().text_size(12 * k).line_height(`${16 * k}px`).text_color(t.muted).child(question)] : [])
-          .children(options ? [div().text_size(11 * k).text_color(t.muted).child(options)] : [])
-          .children(prose ? [h_flex().child(div().id(`later-${x.address}`).px(6).py(2).rounded(5).cursor_pointer()
-            .text_size(11 * k).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
-            .tooltip("Sai da lista até o CTO trabalhar de novo")
-            .on_click((_e, cx) => { cx.stop_propagation(); dismissAsk(x); cx.notify(); })
-            .child("Responder depois"))] : []);
+            .child(div().id(`ask-who-${x.address}`).flex_1().min_w(0).truncate().text_size(12.5 * k).font_semibold().text_color(t.foreground).tooltip(who).child(who)))
+          // The kind, project and wait on a line of their own: beside the name they squeezed it at narrow widths.
+          .child(div().id(`ask-meta-${x.address}`).truncate().text_size(10.5 * k).text_color(t.muted)
+            .child([kind, where, ask.since ? ago(ask.since) : null].filter(Boolean).join(" · ")))
+          .children(question ? [div().text_size(12.5 * k).line_height(1.45).text_color(t.muted).child(question)] : [])
+          .children(options ? [div().text_size(11.5 * k).text_color(t.muted).child(options)] : [])
+          .children(prose ? [h_flex().pt(2).child(this.cardBtn(t, k, `later-${x.address}`, "Responder depois", (cx) => { dismissAsk(x); cx.notify(); },
+            false, "Responder depois: sai da lista até o CTO trabalhar de novo"))] : []);
       }));
   }
 
@@ -730,20 +714,20 @@ export default class Orquestracao extends View {
         open ? "Fechar a lista de modelos" : `${card.pick ?? "Usar outro modelo"}: escolher o modelo desta tarefa`),
     ].filter(Boolean);
     const opts = open ? pickOptions(this.pickModels, uso, x.cadeia ?? [], x.tipo === "sem-modelo" ? null : x.modelo) : [];
-    const list = !open ? [] : [div().text_size(11 * k).text_color(t.muted).child(this.pickModels ? "Com qual modelo? Vale só para esta tarefa; a ordem do papel não muda." : "Lendo os modelos…"),
+    const list = !open ? [] : [div().text_size(11.5 * k).text_color(t.muted).child(this.pickModels ? "Qual modelo? Só para esta tarefa; a ordem do papel não muda." : "Lendo os modelos…"),
       h_flex().gap(6).flex_wrap().children(opts.map((o) => {
         const label = o.hint ? `${o.label} · ${o.hint}` : o.label;
         return b(`use-${o.template}`, label, choose(["usar", o.template], `Usar ${o.label}`), false,
-          `Usar ${o.label} nesta tarefa${o.hint ? ` (${o.hint})` : ""}${o.bad ? ", sem limite agora" : ""}`, o.bad ? c.blocked : undefined);
+          `Usar ${o.label} nesta tarefa${o.hint ? ` (${o.hint})` : ""}${o.bad ? ", sem limite agora" : ""}`);
       }))];
     const kind = card.pick ? "tarefa parada" : card.waiting ? "esperando o limite" : "pausa de limite";
     return v_flex().id(`pause-${x.terminal}`).mx(6).px(10).py(7).gap(5).rounded(8)
-      .border(1).border_color(card.waiting ? t.border : c.blocked).bg(t.surface)
+      .border(1).border_color(t.border).bg(t.surface)
       .child(h_flex().gap(6).items_center().min_w(0)
         .child(this.dot(t, p, card.waiting ? "idle" : "blocked"))
-        .child(div().flex_1().min_w(0).truncate().text_size(12.5 * k).font_semibold().text_color(t.foreground).child(card.who))
-        .child(div().flex_none().text_size(10.5 * k).text_color(t.muted).child([kind, x.em ? ago(x.em * 1000) : null].filter(Boolean).join(" · "))))
-      .child(div().text_size(12 * k).line_height(`${16 * k}px`).text_color(t.muted).child(card.question))
+        .child(div().id(`pause-who-${x.terminal}`).flex_1().min_w(0).truncate().text_size(12.5 * k).font_semibold().text_color(t.foreground).tooltip(card.who).child(card.who)))
+      .child(div().truncate().text_size(10.5 * k).text_color(t.muted).child([kind, x.em ? ago(x.em * 1000) : null].filter(Boolean).join(" · ")))
+      .child(div().text_size(12.5 * k).line_height(1.45).text_color(t.muted).child(card.question))
       .child(h_flex().gap(6).flex_wrap().children(buttons))
       .children(list);
   }
@@ -755,12 +739,12 @@ export default class Orquestracao extends View {
     if (!targets.length) return null;
     const n = targets.length, apply = `Fazer o mesmo ${n === 1 ? "na outra" : `nas outras ${n}`}`;
     return v_flex().mx(6).px(10).py(6).gap(5).rounded(8).border(1).border_color(t.border).bg(t.surface)
-      .child(div().text_size(11.5 * k).text_color(t.muted).child(`Você escolheu "${last.label}". ${n === 1 ? "Outra tarefa espera" : `Outras ${n} tarefas esperam`} pelo mesmo motivo.`))
+      .child(div().text_size(11.5 * k).text_color(t.muted).child(`Você escolheu “${last.label}”. ${n === 1 ? "Outra tarefa espera" : `Outras ${n} tarefas esperam`} pelo mesmo motivo.`))
       .child(h_flex().gap(6)
         .child(this.cardBtn(t, k, "same-apply", apply, (cx) => {
           for (const y of targets) this.answerPause(y, last.what, last.label, cx);
           this.lastChoice = null; cx.notify();
-        }, true, `${apply}: "${last.label}" em ${targets.map((y) => y.terminal).join(", ")}`))
+        }, true, `${apply}: “${last.label}” em ${targets.map((y) => y.terminal).join(", ")}`))
         .child(this.cardBtn(t, k, "same-no", "Agora não", (cx) => { this.lastChoice = null; cx.notify(); })));
   }
 
@@ -818,7 +802,8 @@ export default class Orquestracao extends View {
   moveRun(r, flag, cx) {
     cx.spawn(async (cx) => {
       const out = await exec("python", [`${home()}/.local/bin/herdr-runs`, flag, r.dir], { timeout: 20000 });
-      this.error = out.code === 0 || out.exit_code === 0 ? null : (out.stderr || out.stdout || "").trim() || null;
+      const why = out.code === 0 || out.exit_code === 0 ? null : (out.stderr || out.stdout || "").trim().split("\n").pop() || "sem resposta";
+      this.moveError = why && `Não deu para ${flag === "--archive" ? "arquivar" : "restaurar"} ${r.run} (${why}). Tente de novo.`;
       this.refresh(cx);
     });
   }
@@ -855,9 +840,11 @@ export default class Orquestracao extends View {
     if (!list.length) { this.closing = null; return null; }
     if (!this.closing) {
       const label = `Fechar ${list.length} termina${list.length > 1 ? "is" : "l"} de quem já entregou`;
+      const ask = (cx) => { this.closing = list.map((x) => x.address); cx.notify(); };
       return h_flex().id("leftovers").mx(6).mt(6).px(6).py(4).gap(6).rounded(6).items_center().cursor_pointer()
+        .when(this.navItem("leftovers", ask), (el) => el.bg(t.selected))
         .hover((s) => s.bg(t.hover)).tooltip(list.map((x) => x.name).join("\n")).accessibility_label(label)
-        .on_click((_e, cx) => { this.closing = list.map((x) => x.address); cx.notify(); })
+        .on_click((_e, cx) => ask(cx))
         .child(svg(`${CHROME}/x.svg`).size(12 * k).flex_none().text_color(t.dim))
         .child(div().text_size(11.5 * k).text_color(t.muted).child(label));
     }
@@ -870,16 +857,13 @@ export default class Orquestracao extends View {
         this.closing = null; cx.notify();
       });
     };
-    const btn = (id, text, fn, strong) => div().id(id).px(8).py(3).rounded(6).cursor_pointer().text_size(11.5 * k)
-      .border(1).border_color(strong ? c_blocked(t, p) : t.border).text_color(strong ? c_blocked(t, p) : t.foreground)
-      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => fn(cx)).child(text);
     return v_flex().mx(6).mt(6).p(8).gap(6).rounded(6).border(1).border_color(t.border).bg(t.surface)
       .child(div().text_size(11.5 * k).text_color(t.foreground).child(chosen.length
-        ? `Fechar ${chosen.map((x) => x.name).join(", ")}? O histórico da tela desses terminais some.`
+        ? `Fechar ${chosen.map((x) => x.name).join(", ")}? O histórico da tela ${chosen.length > 1 ? "desses terminais" : "desse terminal"} some.`
         : "Esses terminais voltaram a trabalhar; nada para fechar."))
       .child(h_flex().gap(6)
-        .children(chosen.length ? [btn("leftovers-close", "Fechar", close, true)] : [])
-        .child(btn("leftovers-cancel", "Cancelar", (cx) => { this.closing = null; cx.notify(); })));
+        .children(chosen.length ? [this.cardBtn(t, k, "leftovers-close", chosen.length > 1 ? "Fechar terminais" : "Fechar terminal", close, false, undefined, c_blocked(t, p))] : [])
+        .child(this.cardBtn(t, k, "leftovers-cancel", "Cancelar", (cx) => { this.closing = null; cx.notify(); })));
   }
 
   // "Arquivados": the archived runs at the end of the list, folded; each one can come back.
@@ -889,23 +873,23 @@ export default class Orquestracao extends View {
     const k = p.text;
     return v_flex().pt(6).pb(10)
       .child(h_flex().id("archived").mx(6).px(6).py(4).gap(6).rounded(6).items_center().cursor_pointer()
+        .when(this.navItem("archived", (cx) => { this.showArchived = !this.showArchived; cx.notify(); }), (el) => el.bg(t.selected))
         .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.showArchived = !this.showArchived; cx.notify(); })
         .child(svg(`${CHROME}/${this.showArchived ? "chevron-down" : "chevron-right"}.svg`).size(12 * k).flex_none().text_color(t.dim))
         .child(svg(`${CHROME}/archive.svg`).size(12 * k).flex_none().text_color(t.dim))
         .child(div().text_size(11.5 * k).text_color(t.muted).child(`Arquivados · ${list.length}`)))
       .when(!!this.showArchived, (el) => el.children(list.map((r) => h_flex().mx(6).pl(30).pr(6).py(3).gap(8).items_center()
         .child(v_flex().flex_1().min_w(0)
-          .child(div().truncate().text_size(12 * k).text_color(t.muted).child(r.run))
+          .child(div().id(`arch-n-${r.dir}`).truncate().text_size(12.5 * k).text_color(t.muted).tooltip(r.objetivo ? `${r.objetivo}\n${r.run}` : r.run).child(r.objetivo ?? r.run))
           .child(div().truncate().text_size(10.5 * k).text_color(t.muted).child(`${baseName(r.folder)} · ${ago(r.mtime * 1000)}`)))
-        .child(div().id(`restore-${r.dir}`).px(6).py(2).rounded(5).flex_none().cursor_pointer().text_size(11 * k).text_color(t.muted)
-          .hover((s) => s.bg(t.hover).text_color(t.foreground))
-          .on_click((_e, cx) => this.moveRun(r, "--restore", cx)).child("restaurar")))));
+        .child(this.cardBtn(t, k, `restore-${r.dir}`, "Restaurar", (cx) => this.moveRun(r, "--restore", cx), false, `Restaurar ${r.objetivo ?? r.run}`)))));
   }
 
   open(title, path, cx) {
     cx.spawn(async (cx) => {
       const body = await readTextFile(path);
-      this.doc = { title, body: body ?? "Não deu para ler o arquivo." };
+      this.doc = { title, body: body ?? `Não deu para ler ${path}. Volte e clique em Atualizar.` };
+      this.handle.focus();   // the report takes the keyboard: Esc goes back
       cx.notify();
     });
   }
@@ -916,9 +900,8 @@ export default class Orquestracao extends View {
       const s = svg(`${CHROME}/spinner.svg`).size(11 * p.text).flex_none().text_color(c.working);
       return p.anim ? s.spin(900) : s;
     }
-    const color = { blocked: c.blocked, done: c.done }[key] ?? t.dim;
-    return div().w(7 * p.text).h(7 * p.text).mx(2).rounded(8).flex_none().bg(color)
-      .when(key === "blocked" && p.anim, (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1200 }));
+    const color = { blocked: c.blocked, done: c.done }[key] ?? t.idle ?? t.dim;
+    return div().w(7 * p.text).h(7 * p.text).mx(2).rounded(8).flex_none().bg(color);
   }
 
   // Tag for the agent that has (or had) the role; old runs without a record show the role's first agent, marked "?".
@@ -951,9 +934,12 @@ export default class Orquestracao extends View {
     const tip = [n && `Esperando você: ${[...waitList.map(who), ...asking().map((x) => `${x.terminal} (${x.tipo === "sem-modelo" ? "tarefa parada" : "pausa de limite"})`)].join(", ")}`, busy && `Trabalhando: ${busyList.map(who).join(", ")}`,
       f && `Reprovada sem correção: ${failed.map((r) => r.titulo ?? r.run).join(", ")}`, first && `Clique: ${first}`].filter(Boolean).join("\n");
     const go = (cx) => (waitList.length ? run("agent.focus", { terminal: waitList[0].address }) : f ? show(cx) : busyList.length ? run("agent.focus", { terminal: busyList[0].address }) : null);
+    const text = parts.length ? parts.join(" · ") : "Ninguém trabalhando agora";
     return div().id("summary").flex_1().min_w(0).truncate().text_size(13 * p.text).font_semibold()
       .text_color(n || f ? c.blocked : t.foreground)
-      .when(Boolean(first), (el) => el.cursor_pointer().tooltip(tip).on_click((_e, cx) => go(cx)))
+      .when(Boolean(first), (el) => el.cursor_pointer().tooltip(tip).accessibility_label(`${text}. ${first}`).on_click((_e, cx) => go(cx))
+        .when(this.navItem("summary", go), (el) => el.bg(t.selected)))
+      .when(!first && parts.length > 0, (el) => el.tooltip(text))
       .child(parts.length ? parts.join(" · ") : "Ninguém trabalhando agora");
   }
 
@@ -977,36 +963,35 @@ export default class Orquestracao extends View {
   // is always the tooltip (and the screen readers' name).
   iconButton(t, p, id, icon, label, fn, short = label) {
     const text = p.buttons === "text";
-    return div().id(id).px(text ? 6 : 5).py(text ? 3 : 5).rounded(6).flex_none().cursor_pointer().text_color(t.muted)
-      .hover((s) => s.bg(t.hover).text_color(t.foreground))
+    return Button.new(id).px(text ? 6 : 5).py(text ? 3 : 5).rounded(6).flex_none().cursor_pointer().text_color(t.muted)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).focus((s) => s.bg(t.hover).text_color(t.foreground))
       .tooltip(label).accessibility_label(label).on_click(fn)
       .child(text ? div().text_size(11.5 * p.text).child(short)
         : svg(`mods/orquestracao/icons/${icon}.svg`).size(15 * p.text).text_color(t.muted));
   }
 
+  // A small icon button (24x24 at least): reachable by Tab, with a focus ring, a name and a tooltip.
+  iconBtn(t, k, id, path, label, onClick, size = 13) {
+    return Button.new(id).min_w(24).h(24).flex().items_center().justify_center().rounded(5).flex_none().cursor_pointer().text_color(t.muted)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).focus((s) => s.bg(t.hover).text_color(t.foreground))
+      .tooltip(label).accessibility_label(label).on_click((e, cx) => { cx.stop_propagation(); onClick(e, cx); })
+      .child(svg(path).size(size * k));
+  }
+
   // "Pedir correção ao CTO": sends the failed reports to the CTO once; the key changes when the run does.
   askFix(t, k, r, ask) {
     const key = `${r.dir}@${r.mtime}`, sent = ASKED.has(key);
-    return h_flex().pt(4).child(div().id(`ask-${r.dir}`).px(8).py(3).rounded(6).flex_none().border(1).border_color(t.border)
-      .text_size(11.5 * k).text_color(sent ? t.muted : t.foreground)
-      .when(!sent, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
-      .tooltip(sent ? "Mensagem enviada: o CTO lê os relatórios e pede a correção" : `Manda ao ${ask.cto.name ?? "CTO"} o que a revisão reprovou e pede a correção`)
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => {
-        cx.stop_propagation();
+    const label = sent ? "Pedido enviado ao CTO" : "Pedir correção ao CTO";
+    const tip = sent ? "Mensagem enviada: o CTO lê os relatórios e pede a correção" : `Manda ao ${ask.cto.name ?? "CTO"} o que a revisão reprovou e pede a correção`;
+    return h_flex().pt(4).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(this.cardBtn(t, k, `ask-${r.dir}`, label, (cx) => {
         if (sent) return;
         ASKED.add(key); cx.notify();
         cx.spawn(async (cx) => {
           try { const out = await hc(["send", ask.cto.address, ask.text]); if (out.code && out.code !== 0) throw new Error(out.stderr); }
           catch { ASKED.delete(key); cx.notify(); }
         });
-      })
-      .child(sent ? "Pedido enviado ao CTO" : "Pedir correção ao CTO"));
-  }
-
-  button(t, p, id, label, fn) {
-    return div().id(id).px(6).py(2).rounded(5).cursor_pointer().text_size(11 * p.text).text_color(t.muted)
-      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(fn).child(label);
+      }, !sent, `${label}: ${tip}`));
   }
 
   // A live CTO's state: its own status, or "working" while a role it started works.
@@ -1014,7 +999,7 @@ export default class Orquestracao extends View {
     const asked = !isBlocked(cto) && !!proseAsk(cto);
     const st = isBlocked(cto) || asked ? "blocked" : cto.status === "working" ? "working" : cto.status === "done" ? "done" : "idle";
     const busy = all.filter((x) => x.state === "live" && x.parent === cto.address && x.status === "working").length;
-    const label = asked ? "fez uma pergunta" : st === "blocked" ? "esperando você" : st === "working" ? "trabalhando" : busy ? `aguardando ${busy} papel(is)` : "parado: veja a resposta";
+    const label = asked ? "fez uma pergunta" : st === "blocked" ? "esperando você" : st === "working" ? "trabalhando" : busy ? `aguardando ${busy} ${busy === 1 ? "papel" : "papéis"}` : "parado: veja a resposta";
     return { key: busy && st !== "blocked" ? "working" : st, label, blocked: st === "blocked" };
   }
 
@@ -1023,19 +1008,21 @@ export default class Orquestracao extends View {
     if (!ctos.length) return null;
     const c = stateColors(t, p), k = p.text, dense = p.density === "compact";
     return v_flex().gap(2).pb(8)
-      .child(div().px(12).pt(10).pb(4).text_size(11 * k).text_color(t.muted).child("CTOs"))
+      .child(div().px(12).pt(10).pb(4).text_size(11.5 * k).text_color(t.muted).child("CTOs"))
       .children(ctos.map((cto) => {
         const st = this.ctoState(all, cto);
+        const line = `${st.label}${cto.status === "working" || isBlocked(cto) ? forHow(cto) : ""} · ${baseName(cto.labels?.["herdr.project"] ?? cto.cwd) ?? cto.address}`;
+        const go = () => run("agent.focus", { terminal: cto.address });
         return h_flex().id(`cto-${cto.address}`).mx(6).px(6).py(dense ? 3 : 5).gap(8).rounded(6).items_center().cursor_pointer()
-          .hover((s) => s.bg(t.hover))
-          .on_click(() => run("agent.focus", { terminal: cto.address }))
+          .when(this.navItem(`cto-${cto.address}`, go), (el) => el.bg(t.selected))
+          .hover((s) => s.bg(t.hover)).tooltip(`${cto.name ?? cto.address}\n${line}`).accessibility_label(`${cto.name ?? cto.address}, ${line}: ir ao terminal`)
+          .on_click(go)
           .child(this.dot(t, p, st.key))
           .child(v_flex().flex_1().min_w(0)
             .child(h_flex().gap(6).items_center().min_w(0)
               .child(div().truncate().text_size(13 * k).text_color(t.foreground).child(cto.name ?? cto.address))
               .children([p.model && modelTag(t, "claude", modelOf("claude", { defaults: this.runs[0]?.models }), k)].filter(Boolean)))
-            .children(dense ? [] : [div().truncate().text_size(11 * k).text_color(st.blocked ? c.blocked : t.muted)
-              .child(`${st.label}${cto.status === "working" || isBlocked(cto) ? forHow(cto) : ""} · ${baseName(cto.labels?.["herdr.project"] ?? cto.cwd) ?? cto.address}`)]));
+            .child(div().truncate().text_size(11.5 * k).text_color(st.blocked ? c.blocked : t.muted).child(dense ? st.label : line)));
       }));
   }
 
@@ -1088,9 +1075,8 @@ export default class Orquestracao extends View {
     const folded = this.foldCto.get(g.key) ?? false;
     const team = g.cto ? this.teams[g.project] : undefined;   // path, null (no team yet) or undefined (not read)
     const line = [st ? `${st.label}${when}` : "sem CTO aberto", baseName(g.project),
-      team === null ? "entrevista pendente" : null, `${g.runs.length} run${g.runs.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
-    const icon = (id, file, label, onClick) => div().id(id).p(4).rounded(5).flex_none().cursor_pointer().hover((s) => s.bg(t.hover))
-      .tooltip(label).accessibility_label(label).on_click(onClick).child(svg(`${CHROME}/${file}`).size(13 * k).text_color(t.muted));
+      team === null ? "entrevista pendente" : null, `${g.runs.length} ${g.runs.length === 1 ? "tarefa" : "tarefas"}`].filter(Boolean).join(" · ");
+    const icon = (id, file, label, onClick) => this.iconBtn(t, k, id, `${CHROME}/${file}`, label, onClick);
     return v_flex().pb(6 * p.card)
       .child(h_flex().mx(6).gap(2).items_center()
         .child(h_flex().id(`grp-${g.key}`).flex_1().min_w(0).px(6).py(dense ? 3 : 5).gap(8).rounded(6).items_center().cursor_pointer()
@@ -1103,15 +1089,15 @@ export default class Orquestracao extends View {
             .child(h_flex().gap(6).items_center().min_w(0)
               .child(div().truncate().text_size(13 * k).font_semibold().text_color(g.cto ? t.foreground : t.muted).child(g.key))
               .children([g.cto && p.model && modelTag(t, "claude", modelOf("claude", { defaults: this.runs[0]?.models }), k)].filter(Boolean)))
-            .children(dense && !when ? [] : [div().truncate().text_size(11 * k).text_color(st?.blocked ? c.blocked : t.muted).child(dense ? `${st.label}${when}` : line)])
-            .children(doing ? [div().id(`doing-${g.key}`).truncate().text_size(11 * k).text_color(t.muted).tooltip(doing).child(doing)] : [])))
+            .children(dense && !st ? [] : [div().id(`grp-l-${g.key}`).truncate().text_size(11.5 * k).text_color(st?.blocked ? c.blocked : t.muted).tooltip(line).child(dense ? `${st.label}${when}` : line)])
+            .children(doing ? [div().id(`doing-${g.key}`).truncate().text_size(11.5 * k).text_color(t.muted).tooltip(doing).child(doing)] : [])))
         .children(team ? [icon(`team-${g.key}`, "file-text.svg", "Ver o time do projeto", (_e, cx) => this.open(`Time · ${baseName(g.project)}`, team, cx))] : [])
         .children(g.cto ? [icon(`go-${g.key}`, "terminal.svg", "Ir ao terminal do CTO", () => run("agent.focus", { terminal: g.cto.address }))] : []))
       .when(!folded, (el) => el.child(v_flex().ml(17).pl(2).pt(4).border_l(1).border_color(t.border)
         .children(this.splitDone(all, g.runs)[0].map((r) => this.runCard(t, p, r, all, r === firstRun ? 0 : 1, true)))
         .children([this.doneSection(t, p, g.key, this.splitDone(all, g.runs)[1], all, true), g.cto && this.sideSection(t, p, all, g.cto)].filter(Boolean))
         .children(g.runs.length ? [] : [div().px(10).py(4).text_size(11.5 * k).text_color(t.muted)
-          .child(team === null ? "Ainda sem time gravado: o CTO grava o time quando você aprovar a proposta da entrevista." : "Nenhuma orquestração ainda.")])));
+          .child(team === null ? "Ainda sem time gravado: o CTO grava o time quando você aprovar a proposta da entrevista." : "Nenhuma tarefa ainda.")])));
   }
 
   roleRow(t, p, runObj, role, info, live) {
@@ -1130,26 +1116,25 @@ export default class Orquestracao extends View {
     const read = (cx) => doc && this.open(`${roleLabel(info)} · ${runObj.run}`, doc, cx);
     const go = roleTarget(runObj, info, live, terminals());
     const act = (cx) => (go ? run("agent.focus", { terminal: go.address }) : read(cx));
-    const main = h_flex().id(`${runObj.dir}-${role}`).flex_1().min_w(0).px(8 * z).py((dense ? 2 : 4) * z).gap(8).rounded(6).items_center().cursor_pointer()
+    const main = h_flex().id(`${runObj.dir}-${role}`).flex_1().min_w(0).px(8 * z).py((dense ? 2 : 4) * z).gap(8).rounded(4 * z).items_center().cursor_pointer()
       .tooltip(go ? go.label : doc ? "Abrir o relatório" : roleLabel(info))
       .when(this.navItem(`${runObj.dir}-${role}`, act), (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => act(cx))
       .child(this.dot(t, p, st.key))
-      .child(div().id(`${runObj.dir}-${role}-name`).min_w(64 * k).max_w(112 * k).flex_none().truncate().text_size(13 * k).text_color(t.foreground)
+      .child(div().id(`${runObj.dir}-${role}-name`).min_w(64 * k).max_w(112 * k).flex_none().truncate().text_size(12.5 * k).text_color(t.foreground)
         .tooltip(roleLabel(info)).child(roleLabel(info)))
       .child(v_flex().flex_1().min_w(0)
-        .child(div().text_size(12 * k).text_color(st.key === "blocked" || fail ? c.blocked : t.muted).child(label))
-        .children(swap ? [div().id(`${runObj.dir}-${role}-swap`).truncate().text_size(11 * k).text_color(t.muted).tooltip(swap).child(swap)] : [])
-        .children(doing ? [div().id(`${runObj.dir}-${role}-doing`).truncate().text_size(11 * k).text_color(t.muted).tooltip(doing).child(doing)] : [])
-        .children(v ? [div().text_size(11 * k).text_color(oldV ? t.dim : verdictBad(v) ? c.blocked : verdictGood(v) ? c.done : t.muted)
+        .child(div().text_size(12.5 * k).text_color(st.key === "blocked" ? c.blocked : t.muted).child(label))
+        .children(swap ? [div().id(`${runObj.dir}-${role}-swap`).truncate().text_size(11.5 * k).text_color(t.muted).tooltip(swap).child(swap)] : [])
+        .children(doing ? [div().id(`${runObj.dir}-${role}-doing`).truncate().text_size(11.5 * k).text_color(t.muted).tooltip(doing).child(doing)] : [])
+        // A failed verdict is already in the label ("reprovou"): the raw verdict only for the others.
+        .children(v && !fail ? [div().text_size(11.5 * k).text_color(oldV ? t.muted : verdictGood(v) ? c.done : t.muted)
           .child(oldV ? `${v} · rodada anterior` : v)] : []))
       .children([this.roleModel(t, p, runObj, info, live)].filter(Boolean));
     // With an agent to go to, the report is a click away on its own icon.
     const row = !go || !doc ? main : h_flex().items_center().gap(2).child(main)
-      .child(div().id(`${runObj.dir}-${role}-doc`).p(4).rounded(5).flex_none().cursor_pointer().hover((s) => s.bg(t.hover))
-        .tooltip("Abrir o relatório").accessibility_label(`Relatório: ${roleLabel(info)}`).on_click((_e, cx) => read(cx))
-        .child(svg(`${CHROME}/file-text.svg`).size(13 * k).text_color(t.muted)));
+      .child(this.iconBtn(t, k, `${runObj.dir}-${role}-doc`, `${CHROME}/file-text.svg`, `Abrir o relatório: ${roleLabel(info)}`, (_e, cx) => read(cx)));
     if (!lines?.length) return row;
     // "Prévia da tela": the agent's last lines, indented under the role name.
     return v_flex().child(row)
@@ -1174,16 +1159,16 @@ export default class Orquestracao extends View {
         .on_click((_e, cx) => { this.toggled.set(r.dir, folded); cx.notify(); })
         .child(svg(`${CHROME}/${folded ? "chevron-right" : "chevron-down"}.svg`).size(12 * k).flex_none().text_color(t.dim))
         .child(v_flex().flex_1().min_w(0)
-          .child(div().id(`title-${r.dir}`).truncate().text_size(13 * k).font_semibold().text_color(t.foreground)
+          .child(div().id(`title-${r.dir}`).truncate().text_size(12.5 * k).font_semibold().text_color(t.foreground)
             .tooltip(`${title}\n${runs} · ${project}`).child(title))
-          .child(div().truncate().text_size(11.5 * k).text_color(head[0] === "blocked" ? c.blocked : t.foreground).child(where))
-          .children(redo ? [div().id(`redo-${r.dir}`).truncate().text_size(11 * k).text_color(c.working).tooltip(redo).child(redo)] : [])
+          .child(div().text_size(11.5 * k).text_color(head[0] === "blocked" ? c.blocked : t.foreground).child(where))
+          .children(redo ? [div().id(`redo-${r.dir}`).truncate().text_size(11.5 * k).text_color(c.working).tooltip(redo).child(redo)] : [])
           .children(((ask) => (ask ? [this.askFix(t, k, r, ask)] : []))(head[2] === "review" && fixRequest(r, all)))
-          .when(p.density !== "compact", (el) => el.child(div().truncate().text_size(10.5 * k).text_color(t.muted)
-            .child(`${runs} · ${project} · ${ago(r.mtime * 1000)}`))))
+          .when(p.density !== "compact", (el) => el.child(div().id(`meta-${r.dir}`).truncate().text_size(10.5 * k).text_color(t.muted)
+            .tooltip(`${runs} · ${project}`).child(`${runs} · ${project} · ${ago(r.mtime * 1000)}`))))
         .child(h_flex().gap(5).items_center().flex_none()
           .child(this.dot(t, p, head[0]))
-          .child(div().text_size(11 * k).text_color(head[0] === "blocked" ? c.blocked : t.muted).child(head[1]))))
+          .child(div().text_size(11.5 * k).text_color(head[0] === "blocked" ? c.blocked : t.muted).child(head[1]))))
       .when(!folded, (el) => el.child(v_flex().px(4 * z).pb(8 * z)
         .children(phases(r.roles, p.hideRoles).map(([phase, roles]) => {
           const rows = roles.map((x) => this.roleRow(t, p, r, x.role, x, live[x.role])).filter(Boolean);
@@ -1193,7 +1178,7 @@ export default class Orquestracao extends View {
             .children(rows);
         }).filter(Boolean))
         .children((r.earlier ?? []).length ? [v_flex().pt(p.density === "compact" ? 2 : 4)
-          .child(div().px(8).pb(2).text_size(10.5 * k).text_color(t.muted).child("Outros runs desta tarefa"))
+          .child(div().px(8).pb(2).text_size(10.5 * k).text_color(t.muted).child("Execuções anteriores"))
           .children(r.earlier.map((e) => {
             const eh = runHead(e, roleTerminals(all, e.run, e.roles));
             const open = this.toggled.get(e.dir) ?? false;
@@ -1203,38 +1188,40 @@ export default class Orquestracao extends View {
                 .when(this.navItem(`early-${e.dir}`, flip), (el) => el.bg(t.selected))
                 .hover((s) => s.bg(t.hover)).on_click((_e, cx) => flip(cx))
                 .child(this.dot(t, p, eh[0]))
-                .child(div().id(`early-t-${e.dir}`).flex_1().min_w(0).truncate().text_size(12 * k).text_color(t.foreground)
+                .child(div().id(`early-t-${e.dir}`).flex_1().min_w(0).truncate().text_size(12.5 * k).text_color(t.foreground)
                   .tooltip(`${e.objetivo ?? e.run}\n${e.run}`).child(e.objetivo ?? e.run))
-                .child(div().flex_none().text_size(11 * k).text_color(eh[0] === "blocked" ? c.blocked : t.muted)
+                .child(div().flex_none().text_size(11.5 * k).text_color(eh[0] === "blocked" ? c.blocked : t.muted)
                   .child(`${eh[1]} · ${ago(e.mtime * 1000)}`)))
               .when(open, (el) => el.child(this.runCard(t, p, { ...e, earlier: [], titulo: e.objetivo ?? e.run }, all, 0, true)));
           }))] : [])
         // Finished runs can leave the list: moved to .herdr/runs/_arquivo, back with "restaurar".
         .when(head[2] === "review" || (head[0] !== "blocked" && head[0] !== "working"), (el) => el.child(h_flex().id(`arch-${r.dir}`).mx(4).mt(4 * z).px(8 * z).py(4 * z).gap(6).rounded(6)
           .items_center().cursor_pointer().hover((s) => s.bg(t.hover))
+          .when(this.navItem(`arch-${r.dir}`, (cx) => [r, ...(r.earlier ?? [])].forEach((x) => this.moveRun(x, "--archive", cx))), (el) => el.bg(t.selected))
           .on_click((_e, cx) => [r, ...(r.earlier ?? [])].forEach((x) => this.moveRun(x, "--archive", cx)))
           .child(svg(`${CHROME}/archive.svg`).size(12 * k).flex_none().text_color(t.dim))
-          .child(div().text_size(12 * k).text_color(t.muted).child((r.earlier ?? []).length ? "Arquivar esta tarefa" : "Arquivar este run"))))
+          .child(div().text_size(12.5 * k).text_color(t.muted).child("Arquivar esta tarefa"))))
         .when(p.note && !!r.decisions, (el) => el.child(h_flex().id(`dec-${r.dir}`).mx(4).mt(4 * z).px(8 * z).py(4 * z).gap(6).rounded(6)
           .items_center().cursor_pointer().hover((s) => s.bg(t.hover))
+          .when(this.navItem(`dec-${r.dir}`, (cx) => this.open(`Decisões · ${r.run}`, r.decisions, cx)), (el) => el.bg(t.selected))
           .on_click((_e, cx) => this.open(`Decisões · ${r.run}`, r.decisions, cx))
           .child(svg(`${CHROME}/file-text.svg`).size(12 * k).flex_none().text_color(t.dim))
-          .child(div().text_size(12 * k).text_color(t.muted).child("Decisões do CTO"))))
+          .child(div().text_size(12.5 * k).text_color(t.muted).child("Decisões do CTO"))))
         .when(!!r.team, (el) => el.child(h_flex().id(`team-${r.dir}`).mx(4).px(8 * z).py(4 * z).gap(6).rounded(6)
           .items_center().cursor_pointer().hover((s) => s.bg(t.hover))
+          .when(this.navItem(`team-${r.dir}`, (cx) => this.open(`Time · ${baseName(r.project)}`, r.team, cx)), (el) => el.bg(t.selected))
           .on_click((_e, cx) => this.open(`Time · ${baseName(r.project)}`, r.team, cx))
           .child(svg(`${CHROME}/file-text.svg`).size(12 * k).flex_none().text_color(t.dim))
-          .child(div().text_size(12 * k).text_color(t.muted).child("Time do projeto"))))));
+          .child(div().text_size(12.5 * k).text_color(t.muted).child("Time do projeto"))))));
   }
 
   docView(t) {
     const k = prefs().text;
-    return v_flex().size_full().bg(t.chrome)
-      .child(h_flex().id("back").px(10).py(8).gap(6).items_center().cursor_pointer().border_b(1).border_color(t.border)
-        .hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { this.doc = null; this.refresh(cx); cx.notify(); })
-        .child(svg(`${CHROME}/chevron-left.svg`).size(12 * k).flex_none().text_color(t.dim))
-        .child(div().truncate().text_size(13 * k).text_color(t.foreground).child(this.doc.title)))
+    const back = (cx) => { this.doc = null; this.handle.focus(); this.refresh(cx); cx.notify(); };
+    return v_flex().size_full().bg(t.chrome).track_focus(this.handle).on_key_down((e, cx) => { if (e.key === "escape" || e.key === "backspace") back(cx); })
+      .child(h_flex().px(6).py(4).gap(4).items_center().border_b(1).border_color(t.border)
+        .child(this.iconBtn(t, k, "back", `${CHROME}/chevron-left.svg`, "Voltar ao painel (Esc)", (_e, cx) => back(cx), 12))
+        .child(div().id("doc-title").flex_1().min_w(0).truncate().text_size(12.5 * k).text_color(t.foreground).tooltip(this.doc.title).child(this.doc.title)))
       .child(div().id("doc").flex_1().min_h(0).overflow_y_scrollbar().px(14).py(10).text_size(12.5 * k)
         .child(TextView.markdown(`doc-${this.doc.title}`, this.doc.body)));
   }
@@ -1349,17 +1336,17 @@ export default class Orquestracao extends View {
           this.toggle(t, p, "canvasFollow", "Canvas segue a aba", "mostra o CTO da aba em foco; escolher um CTO no menu fixa o canvas nele"),
           this.toggle(t, p, "grid", "Grade de pontos", "fundo do canvas"),
           this.toggle(t, p, "anim", "Animações", "pulso e spinner; desligue para movimento reduzido"),
-          this.toggle(t, p, "activeOnly", "Só runs ativos", "esconde os que terminaram"),
-          this.seg(t, p, "runs", "Runs no painel", [[3, "3"], [5, "5"], [8, "8"]]),
+          this.toggle(t, p, "activeOnly", "Só tarefas ativas", "esconde as que terminaram"),
+          this.seg(t, p, "runs", "Tarefas no painel", [[3, "3"], [5, "5"], [8, "8"]]),
           this.seg(t, p, "fit", "Ao abrir o canvas", [["fit", "Ajustar à tela"], ["keep", "Último zoom"]]),
         ]))
         .child(this.group(t, "O que aparece no painel", [
           this.toggle(t, p, "showWaiting", "Esperando você", "perguntas e permissões pendentes, no topo"),
-          this.toggle(t, p, "groupByCto", "Agrupar por CTO", "cada CTO com os seus runs; desligado, uma lista só"),
+          this.toggle(t, p, "groupByCto", "Agrupar por CTO", "cada CTO com as suas tarefas; desligado, uma lista só"),
           this.toggle(t, p, "showCtos", "CTOs no topo", "quando não agrupa por CTO"),
           this.toggle(t, p, "showUsage", "Limites dos modelos", "na barra lateral, acima de Settings (no fim do painel, se o layout não tiver o bloco)"),
           this.seg(t, p, "usageStyle", "Estilo dos limites", [["simples", "Simplificada"], ["compacta", "Compacta"], ["completa", "Completa"]]),
-          this.seg(t, p, "runOrder", "Ordem dos runs", [["recent", "Recentes"], ["active", "Ativos antes"], ["name", "Nome"]]),
+          this.seg(t, p, "runOrder", "Ordem das tarefas", [["recent", "Recentes"], ["active", "Ativos antes"], ["name", "Nome"]]),
           this.roleChips(t, p),
         ]))
         .child(this.group(t, "Onde o canvas abre", [
@@ -1470,9 +1457,9 @@ export default class Orquestracao extends View {
     const label = `Goat Herdr: ${on ? "esconder" : "mostrar"} o painel${n ? ` · ${n} esperando você` : ""}`;
     const left = props()?.side === "left";   // before the tabs, like skillshare's "left"
     return h_flex().size_full().when(left, (el) => el.pl(10)).when(!left, (el) => el.pr(6).justify_end()).items_center().bg(t.chrome).border_b(1).border_color(t.border)
-      .child(h_flex().id("toggle-orquestracao").h(26).px(text ? 8 : 6).gap(6).flex_none().items_center().rounded(6).cursor_pointer()
+      .child(Button.new("toggle-orquestracao").h(26).px(text ? 8 : 6).gap(6).flex().flex_none().items_center().rounded(6).cursor_pointer()
         .text_size(12).bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted)
-        .hover((s) => s.bg(t.hover)).tooltip(label).accessibility_label(label).on_click(() => {
+        .hover((s) => s.bg(t.hover)).focus((s) => s.bg(t.hover)).tooltip(label).accessibility_label(label).on_click(() => {
           if (node) return run("layout.toggle", { id: PANEL });
           const first = waitingAgents(terminals())[0];
           return first ? run("agent.focus", { terminal: first.address }) : run("mod.open", { name: "orquestracao" });
@@ -1490,7 +1477,7 @@ export default class Orquestracao extends View {
       .child(div().id("waiting").flex_1().min_h(0).overflow_y_scrollbar()
         .child(section ?? h_flex().px(12).py(10).gap(8).items_center()
           .child(div().w(7).h(7).rounded(4).bg(stateColors(t, p).done))
-          .child(div().text_size(12 * p.text).text_color(t.muted).child("Ninguém esperando você agora."))));
+          .child(div().text_size(12.5 * p.text).text_color(t.muted).child("Ninguém esperando você agora."))));
   }
 
   render(cx) {
@@ -1526,11 +1513,12 @@ export default class Orquestracao extends View {
       .child(div().id("list").flex_1().min_h(0).overflow_y_scrollbar()
         .child(v_flex().max_w(760)
           .children([view !== "tree" && p.showWaiting && this.waitingSection(t, p, all), !p.groupByCto && p.showCtos && this.ctoSection(t, p, all)].filter(Boolean))
-          .when(!!this.error, (el) => el.child(div().px(12).py(6).text_size(12 * p.text).text_color(stateColors(t, p).blocked).child(`Erro ao ler os runs: ${this.error}`)))
-          .when(!this.loaded, (el) => el.child(div().px(12).py(6).text_size(12 * p.text).text_color(t.muted).child("Lendo os runs…")))
-          .when(empty, (el) => el.child(div().px(12).py(6).text_size(12 * p.text).text_color(t.muted)
-            .child(p.activeOnly && this.runs.length ? "Nenhum run ativo agora. Desligue \"Só runs ativos\" em Exibir para ver os outros."
-              : "Nenhuma orquestração ainda. Comece com: hc run cto \"tarefa\" na pasta do projeto.")))
+          .when(!!this.error, (el) => el.child(div().px(12).py(6).text_size(12.5 * p.text).text_color(stateColors(t, p).blocked).child(`Não deu para ler as tarefas (${this.error}). Clique em Atualizar.`)))
+          .when(!!this.moveError, (el) => el.child(div().px(12).py(6).text_size(12.5 * p.text).text_color(stateColors(t, p).blocked).child(this.moveError)))
+          .when(!this.loaded, (el) => el.child(div().px(12).py(6).text_size(12.5 * p.text).text_color(t.muted).child("Lendo as tarefas…")))
+          .when(empty, (el) => el.child(div().px(12).py(6).text_size(12.5 * p.text).text_color(t.muted)
+            .child(p.activeOnly && this.runs.length ? "Nenhuma tarefa ativa agora. Desligue “Só tarefas ativas” em Exibir para ver as outras."
+              : "Nenhuma tarefa ainda. Comece com: hc run cto \"tarefa\" na pasta do projeto.")))
           .children(p.groupByCto
             ? this.ctoGroups(all, runs).map((g) => this.ctoGroup(t, p, all, g, runs[0]))
             : this.splitDone(all, runs)[0].map((r, i) => this.runCard(t, p, r, all, i)))

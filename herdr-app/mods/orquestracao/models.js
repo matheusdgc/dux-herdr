@@ -85,6 +85,25 @@ export function tplLabel(tpl, uso, models) {
   return /-pro-dev$/.test(tpl) ? `${base} Pro` : base;
 }
 
+// herdr-uso states in the person's words: "pulado" alone does not say why the failover skipped it.
+export const STATE_WORD = { "sem-login": "sem login", limite: "sem cota" };
+
+// The tightest limit of a model (herdr-uso entry): the window most used, else the balance, else its state.
+// text: the whole line ("5 h: 33% usado · sem cota"); short: what fits beside the name ("33% usado", "sem cota").
+// bad (red) only when the model can't take a task now: used up, or a state like no quota or no login.
+export function tightest(e) {
+  const w = (e.limites?.janelas ?? []).reduce((a, b) => (b.usado > (a?.usado ?? -1) ? b : a), null);
+  const warn = e.estado && e.estado.tipo !== "ok";
+  // A state like "pulado às 15:01: sem cota": the short word; the reason goes on the line below.
+  const word = warn ? STATE_WORD[e.estado.tipo] ?? e.estado.texto.split(/[\s:]/)[0] : null;
+  if (w) {
+    const used = w.usado >= 100 ? "esgotado" : `${w.usado}% usado`;
+    return { pct: w.usado, text: `${w.nome}: ${used}${word ? ` · ${word}` : ""}`, short: word ?? used, bad: w.usado >= 100 || !!warn, w };
+  }
+  if (e.saldo?.usado != null) return { pct: Math.round(e.saldo.usado * 100), text: `saldo ${e.saldo.texto}`, short: word ?? `saldo ${e.saldo.texto}`, bad: e.saldo.usado >= 1 || !!warn };
+  return { pct: null, text: word ?? "disponível", short: word ?? "disponível", bad: !!warn };
+}
+
 // "13:30" today, "09/12 07:05" another day: when a limit resets (epoch seconds).
 export function whenLabel(sec, now = Date.now()) {
   const d = new Date(sec * 1000), n = new Date(now), p2 = (v) => String(v).padStart(2, "0");
@@ -106,10 +125,10 @@ export function pauseCard(p, uso, roles, now = Date.now()) {
     keep: "Continuar agora", next: null, wait: null, other: "Usar outro modelo…", waiting: true };
   return {
     who,
-    question: `${name(p.modelo)} está em ${p.motivo}. A tarefa só começa quando você escolher.`,
+    question: `${name(p.modelo)} está em ${p.motivo}. A tarefa espera você escolher.`,
     keep: `Continuar com ${name(p.modelo)}`,
     next: p.proximo ? `Passar para ${name(p.proximo)}` : `Pular ${name(p.modelo)}`,
-    wait: p.volta ? `Esperar zerar${at}` : "Esperar o limite baixar",
+    wait: p.volta ? `Esperar até ${whenLabel(p.volta, now)}` : "Esperar o limite baixar",
     other: "Usar outro modelo…",
   };
 }

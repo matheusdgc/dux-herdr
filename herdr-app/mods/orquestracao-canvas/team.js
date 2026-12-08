@@ -225,10 +225,10 @@ export function fixRequest(r, all) {
 }
 
 // A current review failed and no role redoes it: who failed it and whether the CTO is on it.
-// "QA reprovou · o CTO está cuidando da correção" | "QA reprovou: falta corrigir" | null.
+// "QA reprovou" (the card already says "CTO corrigindo") | "QA reprovou: falta corrigir" | null.
 export function reviewNote(r, cto) {
   const failed = r.roles.filter(failWord);
   if (!failed.length) return null;
   const who = failed.map((x) => `${roleLabel(x)} ${failWord(x)}`).join(" e ");
-  return cto ? `${who} · o CTO está cuidando da correção` : `${who}: falta corrigir`;
+  return cto ? who : `${who}: falta corrigir`;
 }
