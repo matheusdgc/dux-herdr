@@ -755,10 +755,11 @@ def self_test():
             mod.parent.mkdir(parents=True)
             mod.write_text('{}', encoding='utf-8')
             codigo, info = verificar(a, h)
-            assert codigo == 0 and info['mudancas'] >= 1, info
+            assert codigo == 0 and info['mudancas'] >= 1 and info.get('incompleta') is True, info
             assert atualizar(True, h, a) == 0
             assert (h / '.config/herdr-app/mods/dux-abas/mod.json').exists()
-            assert verificar(a, h)[0] == 1
+            codigo, info = verificar(a, h)
+            assert codigo == 1 and 'incompleta' not in info, info
 
         def t_atualizacao_em_andamento():
             src, origin, c, h, a = repo('trava')
@@ -881,9 +882,10 @@ def verificar(appdata=APPDATA, home=HOME):
         resumo = git(clone, 'log', '--format=%s', '-10', faixa).stdout.decode('utf-8', 'replace').splitlines()
     except RuntimeError as e:
         return 2, {'erro': _curto(str(e))}
-    if _incompleta(clone, home):
-        mudancas, resumo = max(mudancas, 1), resumo or ['Terminar a instalação da versão nova']
-    return (0 if mudancas else 1), {'atual': atual[:7], 'nova': nova[:7], 'mudancas': mudancas, 'resumo': resumo}
+    info = {'atual': atual[:7], 'nova': nova[:7]}
+    if _incompleta(clone, home):   # o painel termina sozinho (sem o segundo clique)
+        mudancas, resumo, info['incompleta'] = max(mudancas, 1), resumo or ['Terminar a instalação da versão nova'], True
+    return (0 if mudancas else 1), {**info, 'mudancas': mudancas, 'resumo': resumo}
 
 
 def trabalhando():

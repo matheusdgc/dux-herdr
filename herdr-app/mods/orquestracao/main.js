@@ -12,7 +12,7 @@ import { exec, hc, home, spaces, panes, terminals, run, theme, window, readTextF
 import { modelOf, modelTag } from "./model.js";
 import { initModels, modelsView, CHANGED, pauseCard, pickOptions, sameTargets, tightest, STATE_WORD } from "./models.js";
 import { prefs, setPref, resetPrefs, stateColors, splitArgs, splitCanvas, openCanvas, orderRuns, toggleRole } from "./prefs.js";
-import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName, isCto, roleTarget, failWord, fixRequest, readStatus, forHow, nowDoing, readQuestions, proseAsk, dismissAsk, isSide, sideAgents, onDialog } from "./team.js";
+import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName, isCto, roleTarget, failWord, fixRequest, readStatus, forHow, nowDoing, readQuestions, proseAsk, dismissAsk, isSide, sideAgents, onDialog, finishFor } from "./team.js";
 
 const c_blocked = (t, p) => stateColors(t, p).blocked;
 const ASKED = new Set();   // runs whose failed review was already sent to the CTO (askFix)
@@ -216,6 +216,7 @@ export function openNewCto() {
 // { em, codigo: 0 versão nova | 1 em dia | 2 erro, atual, nova, mudancas, resumo, erro? }
 const UPDATE = "dux-herdr.update";
 const UPDATE_EVERY = 6 * 3600 * 1000;
+const FINISHED = "dux-herdr.finish";   // the version the panel already tried to finish alone (finishFor)
 const MANIFEST = () => `${home()}/AppData/Roaming/herdr-core/dux-herdr-instalacao.json`;
 // Due when the last check is older than 6 h; a check in progress (busy) counts for 5 min at most.
 // The installed commit in the manifest changed (an update by the button, the terminal or exportar.sh,
@@ -242,11 +243,13 @@ async function checkUpdate() {
   }
   const codigo = info.erro ? 2 : info.mudancas > 0 ? 0 : 1;
   setShared(UPDATE, { ...info, codigo, em: Date.now() });
+  const finish = finishFor(info, shared(FINISHED));
+  if (finish) { setShared(FINISHED, finish); startUpdate("Terminando a instalação do Dux Herdr"); }
 }
-function startUpdate() {
+function startUpdate(name = "Atualizando Dux Herdr") {
   // The strip stays until the manifest changes (updateDue): if the update fails, it is still there.
   // tab.new runs argv inside the person's shell, which stays open after it: the summary stays readable.
-  run("tab.new", { name: "Atualizando Dux Herdr", argv: ["C:\\Program Files\\Git\\bin\\bash.exe", "-lc", "herdr-atualizar"], focus: true });
+  run("tab.new", { name, argv: ["C:\\Program Files\\Git\\bin\\bash.exe", "-lc", "herdr-atualizar"], focus: true });
 }
 const changes = (n) => `${n} ${n === 1 ? "mudança" : "mudanças"}`;
 
@@ -334,7 +337,7 @@ export default class Orquestracao extends View {
   updateStrip(t, p) {
     const u = shared(UPDATE);
     if (u?.codigo !== 0) return null;
-    const title = `Dux Herdr: atualização disponível · ${changes(u.mudancas)}`;
+    const title = u.incompleta ? "Dux Herdr: falta terminar a instalação" : `Dux Herdr: atualização disponível · ${changes(u.mudancas)}`;
     return h_flex().id("update").mx(12).mb(6).pl(10).pr(4).py(4).gap(8).items_center().rounded(8)
       .border(1).border_color(t.accent).bg(t.background)
       .child(div().id("update-text").flex_1().min_w(0).truncate().text_size(12 * p.text).text_color(t.foreground)

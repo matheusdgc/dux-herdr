@@ -247,3 +247,8 @@ export function reviewNote(r, cto) {
   const who = failed.map((x) => `${roleLabel(x)} ${failWord(x)}`).join(" e ");
   return cto ? who : `${who}: falta corrigir`;
 }
+
+// A Dux Herdr update made by an older updater can leave the install half done (herdr-atualizar
+// --verificar says "incompleta"): the panel finishes it alone, once per version. Returns the version to
+// finish, or null; after one try the strip with its button stays, so a failure never loops.
+export const finishFor = (info, tried) => (info?.incompleta && info.nova && tried !== info.nova ? info.nova : null);
