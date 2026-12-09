@@ -9,7 +9,7 @@ Cada projeto tem um **CTO** (Claude). Na primeira vez, ele entrevista a pessoa e
 1. Instale os programas da tabela abaixo.
 2. Clone o repositório:
    ```powershell
-   git clone https://github.com/matheusdgc/goat-herdr.git
+   git clone https://github.com/matheusdgc/dux-herdr.git
    ```
 3. Feche o Herdr por completo.
 4. Na pasta clonada, rode o instalador:
@@ -54,7 +54,7 @@ O que a atualização nunca muda:
 
 O que mudou vai antes para `~\herdr-backup-<data>`. Ficam os 5 backups mais recentes.
 
-**Antes, Goat Herdr.** O nome mudou para Dux Herdr, e a atualização migra sozinha: os mods `goat-abas`, `goat-chrome` e `goat-agentes` viram `dux-abas`, `dux-chrome` e `dux-agentes`, e os seus layouts passam a usar os nomes novos. Se a sua instalação for de antes do Dux Herdr, a primeira atualização pode deixar a barra de abas e o topo da barra lateral vazios. Clique em **Atualizar** na faixa do painel, que diz **Terminar a instalação da versão nova**, ou rode `herdr-atualizar` no Git Bash. A segunda atualização termina a troca.
+**Antes, Goat Herdr.** O nome mudou para Dux Herdr, e a atualização migra sozinha: os mods `goat-abas`, `goat-chrome` e `goat-agentes` viram `dux-abas`, `dux-chrome` e `dux-agentes`, e os seus layouts passam a usar os nomes novos. Se a sua instalação for de antes do Dux Herdr, a primeira atualização pode deixar a barra de abas e o topo da barra lateral vazios. Clique em **Atualizar** na faixa do painel, que diz **Terminar a instalação da versão nova**, ou rode `herdr-atualizar` no Git Bash. A segunda atualização termina a troca. O repositório também mudou de nome, mas o endereço antigo `matheusdgc/goat-herdr` leva ao novo, então o clone que você já tem continua recebendo atualizações.
 
 ## Configurar
 

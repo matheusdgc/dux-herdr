@@ -818,7 +818,7 @@ def sync_modelos(home=HOME):
 def cli_instalar(clone):
     clone = Path(clone).resolve()
     if not (clone / 'bin/herdr-atualizar').exists():
-        print(f'{clone} não é um clone do goat-herdr.')
+        print(f'{clone} não é um clone do dux-herdr.')
         return 2
     primeira = ler_manifesto(APPDATA) is None
     try:
