@@ -1008,7 +1008,10 @@ def _atualizar(sim, home, appdata, entrada):
     _recarregar_layout()
     instalado = man.get('commit') if man.get('commit') and git(clone, 'cat-file', '-e', man['commit'], check=False).returncode == 0 else anterior
     titulos = git(clone, 'log', '--format=%s', f'{instalado}..HEAD').stdout.decode('utf-8', 'replace').splitlines()
-    print(f'Dux Herdr atualizado: {instalado[:7]} → {nova[:7]}')
+    if instalado == nova:   # só terminou a troca que um atualizador antigo deixou pela metade
+        print(f'Dux Herdr: terminei a instalação da versão {nova[:7]}.')
+    else:
+        print(f'Dux Herdr atualizado: {instalado[:7]} → {nova[:7]}')
     for t in titulos:
         print(f'   · {t}')
     mostrar(r)
