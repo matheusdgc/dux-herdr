@@ -187,6 +187,8 @@ Os planos pequenos acabam rápido. O Dux Herdr economiza de dois jeitos:
 
 A pausa só segura a abertura do agente: quem já está trabalhando termina a tarefa. Ela se liga e desliga por modelo em **Modelos do time** (Claude, Codex e Antigravity, os que têm limite de 5 horas ou semanal), com a porcentagem de cada janela em passos de 5%; pelo terminal: `herdr-uso pausa claude off`, `herdr-uso pausa codex 5h 85`, `herdr-uso pausa codex semana 90`. Para mudar a reserva de um modelo: `herdr-uso reserva claude 90` (100 = só pula quando esgota). Para desligar numa tarefa: `HERDR_IGNORE_COTA=1`.
 
+**O modelo reserva não gruda.** Cada tarefa nova confere de novo a cadeia do papel, então o modelo padrão volta assim que o limite dele zera. O CTO só troca a cadeia (`CHAIN=...`) para repetir, uma vez, a tarefa que acabou de falhar; fora disso o `herdr-role` ignora a troca e avisa. Para fixar um modelo que você pediu, o CTO usa `HERDR_CHAIN_FIXA=1`.
+
 **Instruções enxutas.** Cada papel recebe as mesmas regras:
 - buscar (grep/rg) antes de abrir arquivos e ler só o trecho que precisa;
 - dos relatórios anteriores, ler só o resumo;

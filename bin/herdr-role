@@ -5,7 +5,8 @@
 # Usage: herdr-role <role> <run> <cwd> "<task>"
 #   run: short id for this orchestration (a-z 0-9 -, cut to 8 chars), e.g. "login2fa".
 #   Report lands in <cwd>/.herdr/runs/<run>/<role>.md (kept out of git via .git/info/exclude).
-#   CHAIN="claude-dev" herdr-role ...  overrides the role's chain for this call.
+#   CHAIN="claude-dev" herdr-role ...  retries a task that just failed (exit 2, 3 or 4) with that chain, once;
+#     on any other task the role chain wins. HERDR_CHAIN_FIXA=1 keeps a model the person asked for.
 # Exit: same as herdr-delegate (0 done, 2 needs a person, 3 whole chain limited),
 #   4 the agent stopped without writing its report, 64 bad usage.
 #   herdr-role --list [cwd]   lists roles and their chains (with cwd: the project's own roles too).
@@ -29,6 +30,31 @@ role_file() {
   local own; own="$(project_of "$2")/.herdr/roles/$1.md"
   if [ -f "$own" ]; then echo "$own"; else echo "$ROLES/$1.md"; fi
 }
+
+if [ "$1" = "--self-test" ]; then
+  # A fake herdr-delegate (and hc) in PATH: records the CHAIN it got and exits with $FAKE_CODE.
+  T=$(mktemp -d); ok=1
+  mkdir -p "$T/bin" "$T/roles" "$T/proj"
+  printf -- '---\nlabel: Front\nchain: codex-dev claude-dev\n---\nFaça o front.\n' > "$T/roles/front.md"
+  printf '#!/usr/bin/env bash\necho "$CHAIN" > "%s/visto"\n[ -n "$FAKE_REPORT" ] && echo ok > "$FAKE_REPORT"\nexit ${FAKE_CODE:-0}\n' "$T" > "$T/bin/herdr-delegate"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$T/bin/hc"
+  chmod +x "$T/bin/herdr-delegate" "$T/bin/hc"
+  rodar() {   # <código do delegate> [escreve o relatório: 1]
+    FAKE_CODE=$1 FAKE_REPORT=${2:+$T/proj/.herdr/runs/r1/front.md} HERDR_ROLES="$T/roles" PATH="$T/bin:$PATH" HC_TERMINAL_ID= \
+      bash "$0" front r1 "$T/proj" "faz" 2>"$T/err"; echo $? > "$T/code"
+  }
+  espera() { [ "$(cat "$T/visto")" = "$1" ] || { echo "FALHOU $2: a cadeia foi '$(cat "$T/visto")', esperava '$1'"; ok=0; }; }
+  rodar 0 1;                                  espera "codex-dev claude-dev" "sem CHAIN usa a cadeia do papel"
+  CHAIN=claude-dev rodar 0 1;                 espera "codex-dev claude-dev" "CHAIN numa tarefa nova volta à cadeia do papel"
+  grep -q 'HERDR_CHAIN_FIXA' "$T/err" || { echo "FALHOU o aviso de CHAIN ignorado não explica como fixar"; ok=0; }
+  rodar 4;                                    # a tarefa falhou com o modelo padrão (sem relatório: saída 4)
+  CHAIN=claude-dev rodar 0 1;                 espera "claude-dev" "CHAIN repete a tarefa que falhou"
+  CHAIN=claude-dev rodar 0 1;                 espera "codex-dev claude-dev" "a repetição vale uma vez só"
+  rodar 2; rodar 0 1; CHAIN=claude-dev rodar 0 1; espera "codex-dev claude-dev" "uma tarefa que deu certo apaga a falha"
+  CHAIN=claude-dev HERDR_CHAIN_FIXA=1 rodar 0 1; espera "claude-dev" "HERDR_CHAIN_FIXA=1 fixa o modelo que a pessoa pediu"
+  rm -rf "$T"
+  [ $ok = 1 ] && echo "self-test ok" && exit 0; echo "self-test FALHOU"; exit 1
+fi
 
 if [ "$1" = "--list" ]; then
   own=""; [ -n "$2" ] && own="$(project_of "$2")/.herdr/roles"
@@ -102,11 +128,26 @@ if ! hc get --json herdr-watch 2>/dev/null | grep -q '"state": *"live"'; then
   hc run --bg --no-parent --name herdr-watch sh -c herdr-watch >/dev/null 2>&1
 fi
 
+# A CHAIN from the CTO counts once, for the retry of this role's task that just failed (exit 2, 3 or 4).
+# Any other task goes back to the role's chain, whose quota check tries the default model before the
+# backup: a model switched after a limit does not stick to the tasks that follow.
+# HERDR_CHAIN_FIXA=1: the person asked for that model, so it stays.
+falhou="$ucwd/.herdr/runs/$run/$role.falhou"
+if [ -n "$CHAIN" ] && [ "$HERDR_CHAIN_FIXA" != 1 ]; then
+  if [ -f "$falhou" ]; then
+    echo "[herdr-role] $run-$role: repetindo a tarefa que falhou com CHAIN=\"$CHAIN\"" >&2
+  else
+    echo "[herdr-role] $run-$role: CHAIN=\"$CHAIN\" ignorado; vale a cadeia do papel, que confere o limite do modelo padrão antes do reserva. Use CHAIN só para repetir uma tarefa que falhou, ou HERDR_CHAIN_FIXA=1 quando a pessoa pedir esse modelo." >&2
+    CHAIN=""
+  fi
+fi
+rm -f "$falhou"
 HERDR_AGENT_FILE="$ucwd/.herdr/runs/$run/$role.agent.json" CHAIN="${CHAIN:-$(front "$file" chain)}" MODELS="${MODELS:-$(front "$file" models)}" herdr-delegate "$run-$role" "$cwd" \
   "Você é o papel $role do time. Leia e siga as instruções completas em $brief (papel, tarefa e entrega)."
 code=$?
 if [ $code = 0 ] && ! [ "$ucwd/$report" -nt "$ucwd/$brief" ]; then   # no report written during this run
   echo "[herdr-role] $run-$role: o agente parou sem escrever $report (tarefa não enviada ou abandonada). Veja hc read $run-$role-<agente>." >&2
-  exit 4
+  code=4
 fi
+[ $code != 0 ] && : > "$falhou"   # the next call may retry this task with another CHAIN, once
 exit $code
