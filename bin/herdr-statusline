@@ -110,7 +110,80 @@ def install(path):
     return 0
 
 
+def self_test():
+    """Roda o script de verdade (stdin e HERDR_CORE_DIR de teste) numa pasta temporária."""
+    import subprocess, tempfile
+    falhas = []
+
+    def rodar(core, entrada='', *args):
+        env = {**os.environ, 'HERDR_CORE_DIR': str(core), 'PYTHONIOENCODING': 'utf-8'}
+        r = subprocess.run([sys.executable, __file__, *args], input=entrada.encode(), env=env, capture_output=True, timeout=30)
+        return r.returncode, r.stdout.decode('utf-8').strip()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+
+        def t_claude_grava_limites():
+            core = base / 'c1'
+            r = rodar(core, json.dumps({'model': {'display_name': 'Opus'}, 'rate_limits': {
+                'five_hour': {'used_percentage': 42.4, 'resets_at': 100}, 'seven_day': {'used_percentage': 7}}}))
+            assert r == (0, 'Opus · 5h 42% · 7d 7%'), r
+            d = json.loads((core / 'claude-limites.json').read_text(encoding='utf-8'))
+            assert d['five_hour'] == {'usado': 42.4, 'volta': 100} and d['seven_day']['usado'] == 7 and d['em'] > 0, d
+
+        def t_claude_sem_limites_nao_grava():
+            core = base / 'c2'
+            assert rodar(core, '{"model": {"display_name": "Sonnet"}}') == (0, 'Sonnet')
+            assert not (core / 'claude-limites.json').exists()
+
+        def t_entrada_quebrada_nao_falha():
+            assert rodar(base / 'c3', 'isto não é json') == (0, 'Claude')
+
+        def t_agy_mantem_o_plano():
+            core = base / 'c4'
+            q = {'product': 'antigravity', 'plan_tier': 'pro', 'quota': {'weekly': {'remaining_fraction': 0.25}}}
+            assert rodar(core, json.dumps(q)) == (0, 'Antigravity · semana 75%')
+            del q['plan_tier']   # nem toda atualização traz o plano
+            q['quota']['weekly']['reset_time'] = '2026-12-10T12:00:00Z'
+            rodar(core, json.dumps(q))
+            d = json.loads((core / 'agy-limites.json').read_text(encoding='utf-8'))
+            assert d['plano'] == 'pro' and d['janelas'] == [{'nome': 'semana', 'usado': 75, 'volta': 1796904000}], d
+
+        def t_instala_e_guarda_o_resto():
+            s = base / 'i1/settings.json'
+            s.parent.mkdir()
+            s.write_text('{"model": "opus"}', encoding='utf-8')
+            assert rodar(base, '', '--instalar', str(s))[0] == 0
+            d = json.loads(s.read_text(encoding='utf-8'))
+            assert d['model'] == 'opus' and 'herdr-statusline' in d['statusLine']['command'], d
+
+        def t_nao_troca_a_linha_de_outro():
+            s = base / 'i2.json'
+            antes = '{"statusLine": {"type": "command", "command": "minha-linha"}}'
+            s.write_text(antes, encoding='utf-8')
+            assert rodar(base, '', '--instalar', str(s))[0] == 0
+            assert s.read_text(encoding='utf-8') == antes
+
+        def t_json_invalido_fica_intacto():
+            s = base / 'i3.json'
+            s.write_text('{quebrado', encoding='utf-8')
+            assert rodar(base, '', '--instalar', str(s))[0] == 1
+            assert s.read_text(encoding='utf-8') == '{quebrado'
+
+        for nome, fn in [(n, f) for n, f in locals().items() if n.startswith('t_')]:
+            try:
+                fn()
+            except Exception as e:
+                falhas.append(f'{nome[2:]}: {e!r}')
+    for f in falhas:
+        print('FALHOU', f)
+    print('self-test ok' if not falhas else 'self-test FALHOU')
+    return 0 if not falhas else 1
+
+
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--self-test']:
+        sys.exit(self_test())
     if sys.argv[1:2] == ['--instalar-agy']:   # o mesmo formato de statusLine do Claude Code
         sys.exit(install(sys.argv[2] if len(sys.argv) > 2 else '~/.gemini/antigravity-cli/settings.json'))
     if sys.argv[1:2] == ['--instalar']:

@@ -26,6 +26,21 @@ export function isCto(t) {
   return t.template === "cto" || (/^cto-/.test(t.name ?? "") && !roleName(t.name));
 }
 
+// Agents a CTO opened outside a run (a /bunshin session, a helper): its children with no role name.
+export function isSide(t, all) {
+  return !!t.parent && !isCto(t) && !roleName(t.name) && all.some((c) => c.address === t.parent && isCto(c));
+}
+export function sideAgents(all, cto) {
+  return all.filter((x) => x.state === "live" && x.parent === cto?.address && isSide(x, all));
+}
+
+// A dialog waiting for the person at the bottom of a screen: Claude Code's trust, MCP and permission
+// prompts and its questions, Codex's approvals. Only the last lines count: older ones were answered.
+export function onDialog(text) {
+  const lines = (text ?? "").split(/\r?\n/).filter((l) => l.trim()).slice(-8);
+  return lines.some((l) => /Enter to (confirm|select)|Esc to (cancel|reject)|Do you trust|trust (this|the) (folder|directory)|Yes, proceed|\(y\/n\)|Allow (once|always)|Press enter to continue/i.test(l));
+}
+
 // A role terminal's name: <run>-<role>-<agent>, with any agent the team knows.
 export function roleName(name) {
   const m = /^([a-z0-9-]+)-([a-z][a-z0-9]{1,10})-([a-z][a-z0-9]*)$/.exec(name ?? "");
@@ -232,3 +247,8 @@ export function reviewNote(r, cto) {
   const who = failed.map((x) => `${roleLabel(x)} ${failWord(x)}`).join(" e ");
   return cto ? who : `${who}: falta corrigir`;
 }
+
+// A Dux Herdr update made by an older updater can leave the install half done (herdr-atualizar
+// --verificar says "incompleta"): the panel finishes it alone, once per version. Returns the version to
+// finish, or null; after one try the strip with its button stays, so a failure never loops.
+export const finishFor = (info, tried) => (info?.incompleta && info.nova && tried !== info.nova ? info.nova : null);
