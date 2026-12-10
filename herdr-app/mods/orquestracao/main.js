@@ -326,6 +326,9 @@ export default class Orquestracao extends View {
     this.readUsage(cx);
     cx.timer.every(300000, (cx) => { if (window()?.visible !== false) this.readUsage(cx); });
     if (!props()?.view) {   // one check per panel, not per block of the layout
+      // Keys from before the rename to Dux Herdr: only Herdr can drop them (it rewrites shared.json from memory).
+      for (const k of ["update", "leftovers", "reports", "tasks", "uso", "models-changed"])
+        if (shared(`goat-herdr.${k}`) != null) setShared(`goat-herdr.${k}`, undefined);
       // On open, a check older than 10 min is done again (the 6 h rule alone survives a restart in shared.json).
       const u = shared(UPDATE);
       cx.spawn(!(u?.busy) && Date.now() - (u?.em ?? 0) > 600000 ? checkUpdate : checkIfDue);
