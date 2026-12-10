@@ -1,0 +1,77 @@
+#!/usr/bin/env python
+"""herdr-pergunta: Claude Code Stop hook for the CTO. A turn that ends with a question to the person
+written in the text is blocked once, with orders to ask it again through AskUserQuestion: a question
+lost in a long text never reaches the person, while AskUserQuestion shows in the panel (Esperando você).
+
+Usage: herdr-pergunta              reads the hook's JSON on stdin; prints the block, or nothing
+       herdr-pergunta --self-test
+"""
+import json, re, sys
+
+
+# A question: a "?" that ends a sentence (a word before it, then a space, closing marks or the end of the line).
+# Inline code and URLs go first, so `a ? b : c`, user?.name and ...?q=1 are no questions.
+PERGUNTA = re.compile(r'[^.!?]*\w[)"\'*_\u201d\u00bb]*\?(?=[\s)"\'*_\u201d\u00bb]|$)')
+CODIGO_OU_URL = re.compile(r'`[^`]*`|https?://\S+')
+
+
+def perguntas(texto):
+    """The questions in the text, outside code blocks and quotes."""
+    achadas, codigo = [], False
+    for linha in (texto if isinstance(texto, str) else '').splitlines():
+        l = linha.strip()
+        if l.startswith(('```', '~~~')):
+            codigo = not codigo
+            continue
+        if codigo or l.startswith('>'):
+            continue
+        achadas += [q.strip() for q in PERGUNTA.findall(CODIGO_OU_URL.sub('', l))]
+    return achadas
+
+
+def decidir(entrada):
+    """The hook's answer: block once when the turn ends with a question in the text, else None (stop)."""
+    if entrada.get('stop_hook_active'):
+        return None
+    qs = perguntas(entrada.get('last_assistant_message'))
+    if not qs:
+        return None
+    mais = f' (e mais {len(qs) - 1})' if len(qs) > 1 else ''
+    return {'decision': 'block', 'reason':
+            f'Você terminou com uma pergunta para a pessoa escrita no texto: "{qs[0]}"{mais}. Pergunta no texto se perde. '
+            'Refaça cada pergunta pela ferramenta AskUserQuestion, uma por vez, com opções prontas e uma marcada como '
+            'recomendada. No texto, deixe só o resumo. Se não era uma pergunta para a pessoa, apenas termine.'}
+
+
+def self_test():
+    assert perguntas('Feito.\n\nA Sophia atende suporte, ou fica só em vendas?\n\nO resto está pronto.') == ['A Sophia atende suporte, ou fica só em vendas?']
+    assert perguntas('```\nif x?\n```\n> ele disse: e agora?\nVeja https://x.com/a?b=1?') == []
+    assert perguntas('Tudo pronto.') == []
+    assert decidir({'stop_hook_active': True, 'last_assistant_message': 'Sigo?'}) is None
+    assert decidir({'last_assistant_message': 'Tudo pronto.'}) is None
+    assert decidir({}) is None
+    d = decidir({'last_assistant_message': 'Resumo.\nSigo com o deploy?'})
+    assert d['decision'] == 'block' and 'Sigo com o deploy?' in d['reason'] and 'AskUserQuestion' in d['reason']
+    assert perguntas('**Sigo com o deploy?**') == ['**Sigo com o deploy?'], 'negrito'
+    assert perguntas('Quer que eu siga? Posso fazer X ou Y.') == ['Quer que eu siga?'], 'meio da linha'
+    assert perguntas('Sigo? (sim/não)') == ['Sigo?'], 'opções depois'
+    assert perguntas('Troquei user.name por user?.name e ok ? data : null. Usei `a ? b : c`.') == [], 'código'
+    assert decidir({'last_assistant_message': ['x?']}) is None, 'mensagem que não é texto'
+    print('self-test ok')
+
+
+def main():
+    if sys.argv[1:] == ['--self-test']:
+        return self_test()
+    try:
+        entrada = json.loads(sys.stdin.buffer.read().decode('utf-8'))
+    except (ValueError, UnicodeDecodeError):
+        return
+    d = decidir(entrada) if isinstance(entrada, dict) else None
+    if d:
+        sys.stdout.reconfigure(encoding='utf-8')
+        print(json.dumps(d, ensure_ascii=False))
+
+
+if __name__ == '__main__':
+    main()

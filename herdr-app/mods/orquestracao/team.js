@@ -115,18 +115,32 @@ export function screenLines(text, n = 14) {
   return (text ?? "").split(/\r?\n/).map((l) => l.replace(/\s+$/, "")).filter((l) => l.trim() && !CHROME_LINE.test(l.trim())).slice(-n);
 }
 
-// The question an agent ended its turn with, from its screen: the paragraph right above Claude Code's
-// end-of-turn line ("✻ Cogitated for 2m 52s"), when it asks something; null otherwise.
+// The question an agent ended its turn with, from its screen: anywhere in its last answer (from the last
+// "●" line, or what is left of the answer on screen, to Claude Code's end-of-turn line, "✻ Cogitated for 2m 52s"), outside code blocks, quotes and URLs.
+// The first question, with "(+N perguntas)" when there are more; null when it asks nothing.
 export function lastQuestion(text) {
   const lines = (text ?? "").split(/\r?\n/).map((l) => l.replace(/\s+$/, ""));
-  let i = lines.length - 1;
-  while (i >= 0 && !/^\s*[*·✻✽✢✳∗]\s*[A-Z][a-z]+ed for \d/.test(lines[i])) i--;
-  if (i < 0) return null;
-  for (i--; i >= 0 && !lines[i].trim(); i--);
-  const para = [];
-  for (; i >= 0 && lines[i].trim(); i--) para.unshift(lines[i].trim());
-  const asks = para.join(" ").replace(/^[●⏺]\s*/, "").match(/[^.!?]*\?/g);
-  return asks ? asks.at(-1).trim() : null;
+  let end = lines.length - 1;
+  while (end >= 0 && !/^\s*[*·✻✽✢✳∗]\s*[A-Z][a-z]+ed for \d/.test(lines[end])) end--;
+  if (end < 0) return null;
+  // From the answer's "●" line; when it scrolled off the screen, from after the person's prompt (❯ or >) or the top.
+  let start = end - 1;
+  while (start >= 0 && !/^\s*[●⏺❯>]/.test(lines[start])) start--;
+  if (start < 0 || /^\s*[❯>]/.test(lines[start])) start++;
+  const paras = [[]];
+  let code = false;
+  for (const l of lines.slice(start, end).map((x) => x.trim().replace(/^[●⏺]\s*/, ""))) {
+    if (l.startsWith("```") || l.startsWith("~~~")) { code = !code; continue; }
+    if (code || l.startsWith(">")) continue;
+    if (!l) { paras.push([]); continue; }
+    paras.at(-1).push(l);
+  }
+  // A "?" that ends a sentence (same rule as herdr-pergunta); inline code and URLs are no questions.
+  const asks = paras.flatMap((p) => p.join(" ").replace(/`[^`]*`|https?:\/\/\S+/g, "")
+    .match(/[^.!?]*\w[)"'*_”»]*\?(?=[\s)"'*_”»]|$)/g) ?? []).map((q) => q.trim());
+  if (!asks.length) return null;
+  const more = asks.length - 1;
+  return more ? `${asks[0]} (+${more} ${more > 1 ? "perguntas" : "pergunta"})` : asks[0];
 }
 
 // A CTO that ended its turn with a question waits for the person even though its status is only "done".
