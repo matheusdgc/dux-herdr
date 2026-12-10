@@ -4,7 +4,7 @@
 // Dados: terminals() (ao vivo) e ~/.local/bin/herdr-runs (os relatórios, lido a cada 5 s com a janela visível).
 // Clicar num papel abre o relatório dele aqui mesmo; clicar num terminal vivo vai até ele.
 // "Exibir" abre as preferências (prefs.js), que valem para este painel e para o canvas.
-// Esta mesma view é também um diálogo, props.role "prefs" (Exibir) ou "newcto" (Novo CTO), e o botão
+// Esta mesma view é também um diálogo, props.role "prefs" (Exibir) ou "newcto" (Novo líder), e o botão
 // "toggle" da barra de abas, que mostra ou recolhe o painel (nó PANEL do layout).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, Button } from "gpui-base";
@@ -12,7 +12,7 @@ import { exec, hc, home, spaces, panes, terminals, run, theme, window, readTextF
 import { modelOf, modelTag } from "./model.js";
 import { initModels, modelsView, CHANGED, pauseCard, pickOptions, sameTargets, tightest, STATE_WORD } from "./models.js";
 import { prefs, setPref, resetPrefs, stateColors, splitArgs, splitCanvas, openCanvas, orderRuns, toggleRole } from "./prefs.js";
-import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName, isCto, roleTarget, failWord, fixRequest, readStatus, forHow, nowDoing, readQuestions, proseAsk, dismissAsk, isSide, sideAgents, onDialog, finishFor } from "./team.js";
+import { screenLines, roleTerminals, phases, roleLabel, reworkLine, reviewNote, ctoWorking, rememberRoles, knownRoles, ctoOfProject, ctoName, ctoKey, rememberAgents, roleName, isCto, leaderKind, leaderStart, roleTarget, failWord, fixRequest, readStatus, forHow, nowDoing, readQuestions, proseAsk, dismissAsk, isSide, sideAgents, onDialog, finishFor } from "./team.js";
 
 const c_blocked = (t, p) => stateColors(t, p).blocked;
 const ASKED = new Set();   // runs whose failed review was already sent to the CTO (askFix)
@@ -1014,10 +1014,10 @@ export default class Orquestracao extends View {
     if (!ctos.length) return null;
     const c = stateColors(t, p), k = p.text, dense = p.density === "compact";
     return v_flex().gap(2).pb(8)
-      .child(div().px(12).pt(10).pb(4).text_size(11.5 * k).text_color(t.muted).child("CTOs"))
+      .child(div().px(12).pt(10).pb(4).text_size(11.5 * k).text_color(t.muted).child("Líderes"))
       .children(ctos.map((cto) => {
         const st = this.ctoState(all, cto);
-        const line = `${st.label}${cto.status === "working" || isBlocked(cto) ? forHow(cto) : ""} · ${baseName(cto.labels?.["herdr.project"] ?? cto.cwd) ?? cto.address}`;
+        const line = `${st.label}${cto.status === "working" || isBlocked(cto) ? forHow(cto) : ""} · ${leaderKind(cto)} · ${baseName(cto.labels?.["herdr.project"] ?? cto.cwd) ?? cto.address}`;
         const go = () => run("agent.focus", { terminal: cto.address });
         return h_flex().id(`cto-${cto.address}`).mx(6).px(6).py(dense ? 3 : 5).gap(8).rounded(6).items_center().cursor_pointer()
           .when(this.navItem(`cto-${cto.address}`, go), (el) => el.bg(t.selected))
@@ -1366,19 +1366,21 @@ export default class Orquestracao extends View {
         .child(this.group(t, "Versão do Dux Herdr", this.versionRows(t, p))));
   }
 
-  // ---- "Novo CTO" (props.role === "newcto"): pick the project; the CTO interviews you there
+  // ---- "Novo líder" (props.role === "newcto"): pick the front and the folder; the leader interviews you there
 
   initNewCto(cx) {
+    this.kind = "cto";   // the front: "cto" (Desenvolvimento) or "cmo" (Marketing)
     this.task = InputState.new({ value: "" });
     this.msg = null;
     this.handle = cx.focus_handle();
   }
 
-  // Start the project's CTO as a tab of the project's space, tied to the project by a label.
-  startCto(folder, spaceId, cx) {
+  // Start the folder's leader (CTO or CMO) as a tab of the folder's space, tied to the folder by a label.
+  startLeader(kind, folder, spaceId, cx) {
     if (this.starting) return;
     this.starting = true;
-    this.msg = "Abrindo o CTO…";
+    const who = kind.toUpperCase();
+    this.msg = `Abrindo o ${who}…`;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
@@ -1391,17 +1393,13 @@ export default class Orquestracao extends View {
           }
         }
         const taken = new Set(terminals().filter((x) => x.state === "live").map((x) => x.name));
-        const stem = `cto-${baseName(folder).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
-        const stemShort = stem.length > 29 ? stem.slice(0, 29).replace(/-[^-]*$/, "") : stem;
-        let name = stemShort;
-        for (let i = 2; taken.has(name); i++) name = `${stemShort}-${i}`;
-        const task = this.task.value().trim();
-        const prompt = `Você é o CTO do projeto em ${folder}. Comece pela seção "Seu projeto" das suas instruções de CTO `
-          + `(vínculo, team.md e entrevista se ele não existir, outros CTOs).`
-          + (task ? ` Depois disso, a primeira tarefa da pessoa: ${task}` : " Depois, espere a primeira tarefa da pessoa.");
+        const start = leaderStart(kind, folder, this.task.value().trim());
+        let name = start.stem;
+        for (let i = 2; taken.has(name); i++) name = `${start.stem}-${i}`;
+        const prompt = start.prompt;
         const args = ["run", "--bg", "--json", "--no-parent", "--name", name, "--cwd", folder, "--label", `herdr.project=${folder}`];
         if (space) args.push("--label", `herdr.space=${space}`);
-        const out = await hc([...args, "cto", prompt]);
+        const out = await hc([...args, start.template, prompt]);
         const address = /"address":\s*"([^"]+)"/.exec(out.stdout ?? "")?.[1];
         if (!address) throw new Error((out.stderr || out.stdout || "o hc não devolveu o terminal").trim());
         // Its tab takes the CTO's name (like the role tabs of herdr-delegate).
@@ -1414,7 +1412,7 @@ export default class Orquestracao extends View {
         run("agent.focus", { terminal: address });
         closeOverlay(props().overlay);
       } catch (e) {
-        this.msg = `Não deu para abrir o CTO: ${e?.message ?? e}`;
+        this.msg = `Não deu para abrir o ${who}: ${e?.message ?? e}`;
         this.starting = false;
         cx.notify();
       }
@@ -1422,7 +1420,7 @@ export default class Orquestracao extends View {
   }
 
   newCtoView(t) {
-    const all = terminals();
+    const all = terminals(), mkt = this.kind === "cmo", who = mkt ? "CMO" : "CTO";
     const seen = new Set();
     const projects = spaces().filter((s) => !s.machine && s.folder && !seen.has(s.folder.toLowerCase()) && seen.add(s.folder.toLowerCase()));
     const row = (id, title, sub, action, onClick) => h_flex().id(id).px(10).py(7).gap(10).rounded(7).items_center().cursor_pointer()
@@ -1433,24 +1431,31 @@ export default class Orquestracao extends View {
       .child(div().flex_none().px(8).py(3).rounded(6).border(1).border_color(t.border).text_size(12).text_color(t.muted).child(action));
     return v_flex().id("newcto").size_full().bg(t.popover ?? t.surface).text_color(t.foreground)
       .child(h_flex().px(14).py(10).items_center().border_b(1).border_color(t.border)
-        .child(div().flex_1().text_size(14).font_semibold().child("Novo CTO"))
+        .child(div().flex_1().text_size(14).font_semibold().child("Novo líder"))
         .child(div().id("close").px(8).py(3).rounded(5).cursor_pointer().text_size(12).text_color(t.muted)
           .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => closeOverlay(props().overlay)).child("Fechar")))
       .child(v_flex().px(14).pt(10).gap(6)
-        .child(div().text_size(12).text_color(t.muted).child("Cada projeto tem um CTO. Na primeira vez ele lê o projeto, entrevista você e monta o time: os papéis globais e os que ele criar para o projeto."))
+        .child(h_flex().gap(4)
+          .children([["cto", "Desenvolvimento"], ["cmo", "Marketing"]].map(([k, label]) => Button.new(`front-${k}`).px(10).py(4).rounded(6).cursor_pointer().text_size(12.5).border(1)
+            .border_color(mkt === (k === "cmo") ? t.foreground : t.border).bg(mkt === (k === "cmo") ? t.selected : t.surface)
+            .text_color(mkt === (k === "cmo") ? t.foreground : t.muted).hover((s) => s.bg(t.hover)).selected(mkt === (k === "cmo"))
+            .accessibility_label(`Frente: ${label}`).on_click((_e, cx) => { this.kind = k; this.msg = null; cx.notify(); }).child(label))))
+        .child(div().pt(4).text_size(12).text_color(t.muted).child(mkt
+          ? "Cada marca tem um CMO, numa pasta comum (do computador ou do Drive). Na primeira vez ele entrevista você e escreve o marca.md: pilares, voz, público e ritmo da semana."
+          : "Cada projeto tem um CTO. Na primeira vez ele lê o projeto, entrevista você e monta o time: os papéis globais e os que ele criar para o projeto."))
         .child(div().pt(6).text_size(11.5).text_color(t.muted).child("Primeira tarefa (opcional)"))
         .child(Input.new(this.task).h(34).px(10).rounded(8).border_1().border_color(t.input ?? t.border).bg(t.background).text_size(12.5).text_color(t.foreground))
-        .child(div().pt(8).text_size(11.5).text_color(t.muted).child("Projeto")))
+        .child(div().pt(8).text_size(11.5).text_color(t.muted).child(mkt ? "Pasta da marca" : "Projeto")))
       .child(div().id("projects").flex_1().min_h(0).overflow_y_scrollbar().px(4).py(4)
         .children(projects.map((s) => {
           const cto = ctoOfProject(all, s.folder);
           return cto
-            ? row(`p-${s.id}`, s.name, `${s.folder} · CTO: ${cto.name ?? cto.address}`, "abrir CTO", () => { run("agent.focus", { terminal: cto.address }); closeOverlay(props().overlay); })
-            : row(`p-${s.id}`, s.name, s.folder, "criar CTO", (_e, cx) => this.startCto(s.folder, s.id, cx));
+            ? row(`p-${s.id}`, s.name, `${s.folder} · ${leaderKind(cto)}: ${cto.name ?? cto.address}`, `abrir ${leaderKind(cto)}`, () => { run("agent.focus", { terminal: cto.address }); closeOverlay(props().overlay); })
+            : row(`p-${s.id}`, s.name, s.folder, `criar ${who}`, (_e, cx) => this.startLeader(this.kind, s.folder, s.id, cx));
         }))
         .child(row("other", "Outra pasta…", "abre um espaço novo para ela", "escolher", (_e, cx) => cx.spawn(async (cx) => {
           const folder = await pickFolder({ prompt: "Usar esta pasta" });
-          if (folder) this.startCto(folder, null, cx);
+          if (folder) this.startLeader(this.kind, folder, null, cx);
         }))))
       .children(this.msg ? [div().px(14).py(8).border_t(1).border_color(t.border).text_size(12).text_color(t.muted).child(this.msg)] : []);
   }
@@ -1508,7 +1513,7 @@ export default class Orquestracao extends View {
       .child((p.buttons === "text" ? v_flex().gap(4) : h_flex().items_center().justify_between()).px(12).pt(10).pb(6)
         .child(this.summary(t, p, all))
         .child(h_flex().gap(1).items_center().flex_wrap().when(p.buttons === "text", (el) => el.ml(-6))
-          .child(this.iconButton(t, p, "newcto", "user-plus", "Novo CTO", () => openNewCto(), "Novo CTO"))
+          .child(this.iconButton(t, p, "newcto", "user-plus", "Novo líder", () => openNewCto(), "Novo líder (CTO ou CMO)"))
           .child(this.iconButton(t, p, "canvas", "workflow", "Abrir o canvas", () => openCanvas(run, p), "Canvas"))
           .child(this.iconButton(t, p, "split", "columns-2", "Canvas ao lado (dividir a tela)", () => splitCanvas(run, p), "Dividir"))
           .child(this.iconButton(t, p, "reload", "refresh", "Atualizar", (_e, cx) => { this.refresh(cx); this.readUsage(cx); }, "Atualizar"))

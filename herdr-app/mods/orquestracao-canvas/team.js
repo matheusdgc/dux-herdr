@@ -3,7 +3,7 @@
 // project's CTO created; herdr-runs gives each one its label and phase.
 import { shared, setShared, hc } from "herdr";
 
-export const PHASE_ORDER = ["Produto", "Design", "Construção", "Revisão", "Entrega"];
+export const PHASE_ORDER = ["Produto", "Estratégia", "Design", "Criação", "Construção", "Revisão", "Entrega"];
 export const ROLE = { po: "PO", uiux: "UI/UX", back: "Back", front: "Front", qa: "QA", security: "Segurança", devops: "DevOps" };
 const KNOWN = "orquestracao.roles";   // role -> label of every role seen, for the "Papéis" chips
 const AGENTS = "orquestracao.agents"; // agent -> model name: the built-in ones and those of herdr-models
@@ -20,10 +20,29 @@ export function knownAgents() {
   return [...new Set([...BUILTIN_AGENTS, ...Object.keys(a && typeof a === "object" ? a : {})])];
 }
 
-// A CTO terminal: started from the cto template, or named "cto-..." (after Herdr restarts, the terminal
-// comes back as a plain shell without its template, and the person may start the CTO in it again).
-export function isCto(t) {
-  return t.template === "cto" || (/^cto-/.test(t.name ?? "") && !roleName(t.name));
+// The leaders: the template that starts each one and what the panel calls it. A new front adds a line.
+export const LEADERS = { cto: "CTO", cmo: "CMO" };
+
+// A leader terminal (CTO, CMO...): started from a leader template, or named "cto-..."/"cmo-..." (after Herdr
+// restarts, the terminal comes back as a plain shell without its template, and the person may start it again).
+export function leaderKind(t) {
+  if (LEADERS[t.template]) return LEADERS[t.template];
+  const m = /^([a-z]+)-/.exec(t.name ?? "");
+  return m && LEADERS[m[1]] && !roleName(t.name) ? LEADERS[m[1]] : null;
+}
+export function isCto(t) {   // any leader; the name stays because the whole panel uses it
+  return leaderKind(t) !== null;
+}
+
+// What "Novo líder" starts: the template, the terminal name stem and the first prompt.
+export function leaderStart(kind, folder, task) {
+  const base = (folder.split(/[\\/]/).filter(Boolean).pop() ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const stem = `${kind}-${base}`;
+  const first = kind === "cmo"
+    ? `Você é o CMO da marca em ${folder}. Comece pela seção "Sua marca" das suas instruções de CMO (vínculo, marca.md e entrevista se ele não existir).`
+    : `Você é o CTO do projeto em ${folder}. Comece pela seção "Seu projeto" das suas instruções de CTO (vínculo, team.md e entrevista se ele não existir, outros CTOs).`;
+  return { template: kind, stem: stem.length > 29 ? stem.slice(0, 29).replace(/-[^-]*$/, "") : stem,
+    prompt: first + (task ? ` Depois disso, a primeira tarefa da pessoa: ${task}` : " Depois, espere a primeira tarefa da pessoa.") };
 }
 
 // Agents a CTO opened outside a run (a /bunshin session, a helper): its children with no role name.

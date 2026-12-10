@@ -1,0 +1,38 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"$HOME/.local/bin/herdr-pergunta\""
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "ask": [
+      "mcp__claude_ai_Instagram__posts_create",
+      "mcp__claude_ai_Instagram__posts_publish_now",
+      "mcp__claude_ai_Instagram__posts_cross_post",
+      "mcp__claude_ai_Instagram__posts_update",
+      "mcp__claude_ai_Instagram__posts_edit_post",
+      "mcp__claude_ai_Instagram__posts_retry",
+      "mcp__claude_ai_Instagram__posts_retry_all_failed",
+      "mcp__claude_ai_Instagram__posts_unpublish_post",
+      "mcp__claude_ai_Instagram__posts_delete",
+      "mcp__claude_ai_Instagram__call_tool",
+      "mcp__plugin_zernio_zernio__posts_create",
+      "mcp__plugin_zernio_zernio__posts_publish_now",
+      "mcp__plugin_zernio_zernio__posts_cross_post",
+      "mcp__plugin_zernio_zernio__posts_update",
+      "mcp__plugin_zernio_zernio__posts_edit_post",
+      "mcp__plugin_zernio_zernio__posts_retry",
+      "mcp__plugin_zernio_zernio__posts_retry_all_failed",
+      "mcp__plugin_zernio_zernio__posts_unpublish_post",
+      "mcp__plugin_zernio_zernio__posts_delete",
+      "mcp__plugin_zernio_zernio__call_tool"
+    ]
+  }
+}

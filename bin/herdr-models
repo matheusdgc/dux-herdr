@@ -17,7 +17,7 @@ Uso:
   herdr-models remove <nome>       qualquer modelo, os prontos inclusive (ficam escondidos); sai das cadeias dos papéis
   herdr-models restore <nome>      põe de volta um modelo pronto removido
   herdr-models rename <nome> "<Nome na tela>"   o nome na tela de qualquer modelo (vazio: volta ao original)
-  herdr-models chain-all <template>...         a mesma cadeia em todos os papéis globais
+  herdr-models chain-all <template>... [--area dev|marketing]   a mesma cadeia em todos os papéis globais (da frente)
   herdr-models undo                desfaz a última mudança (cadastro, remoção, cadeia, modelo, nome)
   herdr-models removidos           os modelos prontos removidos, um por linha (usado pelo herdr-delegate)
   herdr-models sync                 regrava os templates a partir do models.json
@@ -166,9 +166,10 @@ def chains():
         if not txt.startswith('---'):
             continue
         head = txt.split('\n---', 1)[0]
-        meta = dict(re.findall(r'^(label|chain|models):\s*(.*?)\s*$', head, re.M))
+        meta = dict(re.findall(r'^(label|chain|models|area):\s*(.*?)\s*$', head, re.M))
         out.append({'role': f.stem, 'label': meta.get('label') or f.stem.capitalize(), 'chain': meta.get('chain', '').split(),
-                    'models': dict(kv.split('=', 1) for kv in meta.get('models', '').split() if '=' in kv)})
+                    'models': dict(kv.split('=', 1) for kv in meta.get('models', '').split() if '=' in kv),
+                    'area': meta.get('area') or 'dev'})
     return out
 
 
@@ -222,9 +223,11 @@ def rename(name, text):
     print(f'{name}: {text or "nome original"}')
 
 
-def chain_all(chain):
+def chain_all(chain, area=None):
+    """The same chain in every global role (with area: only that front's roles)."""
     for c in chains():
-        set_chain(c['role'], chain)
+        if area is None or c['area'] == area:
+            set_chain(c['role'], chain)
 
 
 UNDO = 'desfazer.json'
@@ -434,9 +437,9 @@ def self_test():
         # chain (o seletor de modelos de cada papel no painel): lista e grava a cadeia, só com templates que existem.
         (CORE / 'roles/workflows.md').write_text('# Workflows\nsem frontmatter', encoding='utf-8')
         (CORE / 'roles/po.md').write_text('---\nname: po\nlabel: PO\n---\ncorpo do papel\n', encoding='utf-8')
-        assert chains() == [{'role': 'back', 'label': 'Back', 'chain': ['gpt55-dev', 'claude-dev'], 'models': {}},
-                            {'role': 'po', 'label': 'PO', 'chain': [], 'models': {}},
-                            {'role': 'qa', 'label': 'Qa', 'chain': ['claude-dev'], 'models': {}}], chains()
+        assert chains() == [{'role': 'back', 'label': 'Back', 'chain': ['gpt55-dev', 'claude-dev'], 'models': {}, 'area': 'dev'},
+                            {'role': 'po', 'label': 'PO', 'chain': [], 'models': {}, 'area': 'dev'},
+                            {'role': 'qa', 'label': 'Qa', 'chain': ['claude-dev'], 'models': {}, 'area': 'dev'}], chains()
         set_chain('po', ['codex-dev', 'claude-dev', 'codex-dev'])   # repetido sai; papel sem chain: ganha a linha
         txt = (CORE / 'roles/po.md').read_text(encoding='utf-8')
         assert txt == '---\nname: po\nlabel: PO\nchain: codex-dev claude-dev\n---\ncorpo do papel\n', txt
@@ -534,6 +537,11 @@ def self_test():
         # chain-all: a mesma cadeia em todos os papéis globais.
         chain_all(['claude-dev', 'codex-dev'])
         assert all(c['chain'] == ['claude-dev', 'codex-dev'] for c in chains()), chains()
+        # área: um papel de marketing sai com area marketing, e o "Em todos" de uma frente não mexe na outra.
+        (CORE / 'roles/redator.md').write_text('---\nlabel: Redator\nchain: claude-dev\narea: marketing\n---\nx\n', encoding='utf-8')
+        assert [c['area'] for c in chains()] == ['dev', 'dev', 'dev', 'marketing'], chains()
+        chain_all(['codex-dev'], 'dev')
+        assert [c['chain'] for c in chains()] == [['codex-dev'], ['codex-dev'], ['codex-dev'], ['claude-dev']], chains()
     print('self-test ok')
 
 
@@ -557,7 +565,8 @@ if __name__ == '__main__':
     elif cmd == 'rename' and len(a) == 3:
         rename(a[1], a[2])
     elif cmd == 'chain-all' and len(a) > 1:
-        chain_all(a[1:])
+        area = a[a.index('--area') + 1] if '--area' in a[:-1] else None
+        chain_all([x for i, x in enumerate(a[1:], 1) if x != '--area' and a[i - 1] != '--area'], area)
     elif cmd == 'undo':
         undo()
     elif cmd == 'removidos':

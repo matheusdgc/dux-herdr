@@ -9,7 +9,8 @@
 #     on any other task the role chain wins. HERDR_CHAIN_FIXA=1 keeps a model the person asked for.
 # Exit: same as herdr-delegate (0 done, 2 needs a person, 3 whole chain limited),
 #   4 the agent stopped without writing its report, 64 bad usage.
-#   herdr-role --list [cwd]   lists roles and their chains (with cwd: the project's own roles too).
+#   herdr-role --list [cwd]   lists roles and their chains (with cwd: the project's own roles too), only
+#     those of the folder's front (area: in .herdr/team.md; roles and folders without it are dev).
 # Roles: <project>/.herdr/roles/<role>.md (the team the project's CTO set up) wins over the
 #   global %APPDATA%/herdr-core/roles/<role>.md. <project> is the main checkout of <cwd>.
 
@@ -24,6 +25,12 @@ project_of() {
   local u common; u=$(cygpath -u "$1" 2>/dev/null || echo "$1")
   common=$(git -C "$u" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
   if [ "$(basename "$common" 2>/dev/null)" = .git ]; then cygpath -u "$(dirname "$common")"; else echo "$u"; fi
+}
+# The folder's front: area: in the frontmatter of <project>/.herdr/team.md (marketing...); without it, dev.
+area_of() {
+  local t a; t="$(project_of "$1")/.herdr/team.md"
+  [ "$(head -1 "$t" 2>/dev/null | tr -d '\r')" = --- ] && a=$(front "$t" area | tr -d '\r')
+  echo "${a:-dev}"
 }
 # A role's file: the project's own first, then the global one.
 role_file() {
@@ -52,18 +59,38 @@ if [ "$1" = "--self-test" ]; then
   CHAIN=claude-dev rodar 0 1;                 espera "codex-dev claude-dev" "a repetição vale uma vez só"
   rodar 2; rodar 0 1; CHAIN=claude-dev rodar 0 1; espera "codex-dev claude-dev" "uma tarefa que deu certo apaga a falha"
   CHAIN=claude-dev HERDR_CHAIN_FIXA=1 rodar 0 1; espera "claude-dev" "HERDR_CHAIN_FIXA=1 fixa o modelo que a pessoa pediu"
+  # --list mostra só os papéis da área da pasta (area: do .herdr/team.md; sem ele, dev).
+  printf -- '---\nlabel: Redator\nchain: claude-dev\narea: marketing\n---\nEscreva.\n' > "$T/roles/redator.md"
+  printf -- '# Workflows de marketing\n' > "$T/roles/workflows-marketing.md"
+  lista() { HERDR_ROLES="$T/roles" bash "$0" --list "$T/proj" | awk '{print $1}' | tr '\n' ' '; }
+  tem() { case " $(lista) " in *" $1 "*) [ "$2" = sim ] || { echo "FALHOU $3"; ok=0; };; *) [ "$2" = nao ] || { echo "FALHOU $3"; ok=0; };; esac; }
+  tem front sim "sem team.md a pasta é de dev"; tem redator nao "papel de marketing fora de uma pasta de dev"
+  tem workflows-marketing nao "workflows-marketing não é papel"
+  mkdir -p "$T/proj/.herdr"; printf -- '# Marca\narea: marketing\n' > "$T/proj/.herdr/team.md"
+  tem redator nao "area: no corpo do team.md (sem frontmatter) não conta"
+  printf -- '---\narea: marketing\n---\n# Marca\n' > "$T/proj/.herdr/team.md"
+  tem redator sim "pasta de marketing mostra o redator"; tem front nao "pasta de marketing esconde o front"
+  mkdir -p "$T/proj/.herdr/roles"; printf -- '---\nlabel: Video\nchain: claude-dev\n---\nx\n' > "$T/proj/.herdr/roles/video.md"
+  tem video sim "papel da própria marca aparece mesmo sem area:"
+  HERDR_ROLES="$T/roles" bash "$0" --list "$T/proj" | grep -q '^video  *projeto' || { echo "FALHOU papel da marca não sai como projeto"; ok=0; }
   rm -rf "$T"
   [ $ok = 1 ] && echo "self-test ok" && exit 0; echo "self-test FALHOU"; exit 1
 fi
 
 if [ "$1" = "--list" ]; then
   own=""; [ -n "$2" ] && own="$(project_of "$2")/.herdr/roles"
+  area=dev; [ -n "$2" ] && area=$(area_of "$2")
   seen=" "
   for f in ${own:+"$own"/*.md} "$ROLES"/*.md; do
     [ -f "$f" ] || continue
-    r=$(basename "$f" .md); [ "$r" = workflows ] && continue
-    case "$seen" in *" $r "*) continue;; esac; seen="$seen$r "
+    r=$(basename "$f" .md); case "$r" in workflows*) continue;; esac
     where=global; [ -n "$own" ] && [ "$(dirname "$f")" = "$own" ] && where=projeto
+    # The folder's own roles always show; the global ones only for the folder's front.
+    if [ $where = global ]; then
+      [ "$(front "$f" area | tr -d '\r')" = marketing ] && ra=marketing || ra=dev
+      [ "$ra" = "$area" ] || continue
+    fi
+    case "$seen" in *" $r "*) continue;; esac; seen="$seen$r "
     printf '%-12s %-8s %-42s %s\n' "$r" "$where" "$(front "$f" chain)" "$(front "$f" label)"
   done
   exit 0

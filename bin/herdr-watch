@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""herdr-watch: Windows toast when a CTO (hc template "cto") stops and waits for the person:
+"""herdr-watch: Windows toast when a leader (hc template "cto", "cmo") stops and waits for the person:
 it blocked on a question, or its turn ended with no role still working (finished or asking).
 Woken by `hc events`, with a 15 s re-check as fallback. One toast per CTO turn.
 
@@ -11,6 +11,16 @@ from pathlib import Path
 
 SETTLE = 40          # seconds a CTO must stay stopped (no working role) before the toast
 NOTIFY = str(Path(__file__).with_name('herdr-notify.ps1'))
+LEADERS = {'cto': 'CTO', 'cmo': 'CMO'}   # leader templates and what they are called (same list as the panel's team.js)
+
+
+def leaders(ts):
+    # A leader comes back without its template after Herdr restarts; its name (cto-..., cmo-...) still says,
+    # and a role terminal, unlike a leader, always has a parent.
+    def lead(t):
+        return t.get('template') in LEADERS or (not t.get('template') and not t.get('parent')
+                                                and (t.get('name') or '').split('-')[0] in LEADERS and '-' in (t.get('name') or ''))
+    return [t for t in ts if t.get('state') == 'live' and lead(t)]
 
 
 def state(t):
@@ -36,7 +46,7 @@ def decide(ctos, children, stopped_since, now):
         name = c.get('name') or a
         where = (c.get('labels') or {}).get('where') or f'hc read {name}'
         if st == 'blocked':
-            out.append((a, f'{turn}:blocked', f'Herdr: {name} precisa de você', f'Uma pergunta na tela do CTO. Onde: {where}.'))
+            out.append((a, f'{turn}:blocked', f'Herdr: {name} precisa de você', f"Uma pergunta na tela do {LEADERS.get(c.get('template')) or LEADERS.get(name.split('-')[0], 'líder')}. Onde: {where}."))
         elif st in ('done', 'idle') and not any(state(k) == 'working' for k in children.get(a, [])):
             since = stopped_since.get(a)
             if since is not None and now - since >= SETTLE:
@@ -53,6 +63,13 @@ def self_test():
     assert decide([cto], {}, {'t9': 0}, 100)[0][1] == '3:stopped'
     assert decide([dict(cto, status='blocked')], {}, {}, 0)[0][1] == '3:blocked'
     assert decide([dict(cto, status='working')], {}, {'t9': 0}, 100) == []
+    assert len(leaders([{'template': 'cmo', 'state': 'live'}, {'template': 'claude-dev', 'state': 'live'},
+                        {'template': 'cto', 'state': 'dead'}])) == 1
+    cmo = dict(cto, template='cmo', name='cmo-x', status='blocked')
+    assert 'tela do CMO' in decide([cmo], {}, {}, 0)[0][3]
+    assert 'tela do CTO' in decide([dict(cto, status='blocked')], {}, {}, 0)[0][3]   # sem template, pelo nome
+    assert [t['name'] for t in leaders([{'name': 'cto-unicom', 'state': 'live'}, {'name': 'cmo-marca', 'state': 'live'},
+            {'name': 'cto-front-claude', 'parent': 't1', 'state': 'live'}])] == ['cto-unicom', 'cmo-marca']   # voltaram sem template
     print('self-test ok')
 
 
@@ -70,7 +87,7 @@ def main():
     threading.Thread(target=follow, daemon=True).start()
     told, stopped_since = {}, {}
     # CTOs already stopped when the watch starts were seen by the person: toast only their next stop.
-    for c in (t for t in terminals() if t.get('template') == 'cto' and t.get('state') == 'live'):
+    for c in leaders(terminals()):
         told[c['address']] = f"{c.get('turn')}:{'blocked' if state(c) == 'blocked' else 'stopped'}"
     while True:
         try:
@@ -84,7 +101,7 @@ def main():
         except Exception:
             continue
         now = time.time()
-        ctos = [t for t in ts if t.get('template') == 'cto' and t.get('state') == 'live']
+        ctos = leaders(ts)
         children = {}
         for t in ts:
             if t.get('parent') and t.get('state') == 'live':

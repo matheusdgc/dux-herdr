@@ -1,6 +1,6 @@
 #!/usr/bin/env python
-"""herdr-ctos: what every live CTO is working on, for another CTO to read. Read-only.
-For each CTO: its project, status, the team it set up (<project>/.herdr/team.md) and its
+"""herdr-ctos: what every live leader (CTO, CMO) is working on, for another leader to read. Read-only.
+For each leader: its project, status, the team it set up (<project>/.herdr/team.md) and its
 latest orchestrations (roles, states, verdicts, last decisions), with the paths to read more.
 
 Usage: herdr-ctos            herdr-ctos --self-test
@@ -9,6 +9,21 @@ import importlib.machinery, importlib.util, json, os, subprocess, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+LEADERS = {'cto': 'CTO', 'cmo': 'CMO'}   # leader templates and what they are called (same list as the panel's team.js)
+
+
+def leaders(ts):
+    # A leader comes back without its template after Herdr restarts; its name (cto-..., cmo-...) still says,
+    # and a role terminal, unlike a leader, always has a parent.
+    def lead(t):
+        return t.get('template') in LEADERS or (not t.get('template') and not t.get('parent')
+                                                and (t.get('name') or '').split('-')[0] in LEADERS and '-' in (t.get('name') or ''))
+    return [t for t in ts if t.get('state') == 'live' and lead(t)]
+
+
+def kind(t):
+    # After Herdr restarts a leader comes back without its template: its name (cto-..., cmo-...) still says.
+    return LEADERS.get(t.get('template')) or LEADERS.get((t.get('name') or '').split('-')[0], 'líder')
 
 
 def load_runs():
@@ -50,7 +65,7 @@ def describe(cto, runs, me):
                     and (r.get('cto') or {}).get('address') == cto['address']), None)
     project = labels.get('herdr.project') or (current or {}).get('project') or runs.project_of(cto.get('cwd', ''))
     state = (cto.get('status') or {}).get('state', '?') if isinstance(cto.get('status'), dict) else cto.get('status', '?')
-    out = [f"## {cto.get('name') or cto['address']} ({cto['address']}){' — você' if cto['address'] == me else ''}",
+    out = [f"## {cto.get('name') or cto['address']} ({cto['address']}) · {kind(cto)}{' — você' if cto['address'] == me else ''}",
            f"- Projeto: {project}",
            f"- Pasta de trabalho agora: {cto.get('cwd')}",
            f"- Estado: {state}" + (f"; orquestração atual: {labels['herdr.run']}" if labels.get('herdr.run') else '')]
@@ -74,11 +89,11 @@ def main():
     runs = load_runs()
     me = os.environ.get('HC_TERMINAL_ID', '')
     listing = hc_json('ls') or {}
-    ctos = [t for t in listing.get('terminals', []) if t.get('template') == 'cto' and t.get('state') == 'live']
+    ctos = leaders(listing.get('terminals', []))
     if not ctos:
-        print('Nenhum CTO vivo agora.')
+        print('Nenhum líder vivo agora.')
         return
-    print(f'# CTOs vivos ({len(ctos)})\n')
+    print(f'# Líderes vivos ({len(ctos)})\n')
     print('Leia, não edite: cada projeto é do seu CTO. Para combinar algo entre projetos, fale com a pessoa.\n')
     for t in ctos:
         full = hc_json('get', t['address']) or t
@@ -101,6 +116,10 @@ def self_test():
     assert '— você' in text and 'Projeto: C:/p' in text and 'QA: APROVADO, Dados: sem relatório' in text, text
     assert 'entrevista não feita' in text
     assert role_state({'report': 'x', 'fresh': True}) == 'entregou'
+    assert text.startswith('## cto-x (t9) · CTO'), text.splitlines()[0]
+    assert describe(dict(cto, template='cmo', name='cmo-x'), FakeRuns, '').startswith('## cmo-x (t9) · CMO')
+    assert [t['name'] for t in leaders([{'name': 'cto-unicom', 'state': 'live'}, {'name': 'cmo-marca', 'state': 'live'},
+            {'name': 'cto-front-claude', 'parent': 't1', 'state': 'live'}])] == ['cto-unicom', 'cmo-marca']   # voltaram sem template
     print('self-test ok')
 
 
