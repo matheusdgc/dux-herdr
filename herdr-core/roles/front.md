@@ -1,7 +1,7 @@
 ---
 name: front
 description: Front-end developer. Implements screens and components following the UI/UX spec, only in the files it is assigned.
-chain: codex-dev antigravity-dev qwen-dev deepseek-dev claude-dev
+chain: codex-dev antigravity-dev deepseek-dev claude-dev
 label: Front
 phase: Construção
 models: codex-dev=gpt-6.2-sol:high antigravity-dev=gemini-4-hydrogen-medium claude-dev=claude-opus-5-5:medium
