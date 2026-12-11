@@ -164,6 +164,9 @@ const verdictGood = (v) => /^(APROVADO|SEM BLOQUEIO)/i.test(v ?? "");
 // Only a review that says so fails the run: "PRONTO", "CONCLUÍDO" and the like are just a status.
 const verdictBad = (v) => !verdictGood(v) && /REPROVAD|BLOQUEI|FALHOU|N[ÃA]O APROVADO|NEGAD/i.test(v ?? "");
 
+// Same task: same project (its folder or a worktree of it) and the same herdr-runs "grupo".
+const taskKey = (r) => `${(r.project ?? r.folder).toLowerCase().replaceAll("\\", "/")}|${r.grupo ?? r.run}`;
+
 function runHead(r, live) {
   const states = r.roles.map((x) => roleState(x, live[x.role])?.key).filter(Boolean);
   // QA, security or any reviewing role; a verdict from the previous round no longer decides the run.
@@ -540,8 +543,7 @@ export default class Orquestracao extends View {
   visibleRuns(p, all) {
     const groups = new Map();
     for (const r of this.runs.filter((r) => !r.archived)) {
-      // Same task: same project (its folder or a worktree of it) and the same herdr-runs "grupo".
-      const key = `${(r.project ?? r.folder).toLowerCase().replaceAll("\\", "/")}|${r.grupo ?? r.run}`;
+      const key = taskKey(r);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(r);
     }
@@ -928,7 +930,10 @@ export default class Orquestracao extends View {
     const busyList = all.filter((x) => x.state === "live" && x.status === "working" && (isCto(x) || roleName(x.name)));
     const busy = busyList.length;
     const who = (x) => { const rn = roleName(x.name); return rn ? `${roleLabel({ role: rn.role, label: knownRoles()[rn.role] })} (${rn.run})` : x.name ?? x.address; };
-    const failed = this.runs.filter((r) => !r.archived && runHead(r, roleTerminals(all, r.run, r.roles))[2] === "review");
+    // Only the newest run of each task counts: a failed QA that a later run redid is not open.
+    const newest = new Map();
+    for (const r of this.runs.filter((r) => !r.archived)) if (!(newest.get(taskKey(r))?.mtime >= r.mtime)) newest.set(taskKey(r), r);
+    const failed = [...newest.values()].filter((r) => runHead(r, roleTerminals(all, r.run, r.roles))[2] === "review");
     const f = failed.length;
     const parts = [n ? `${n} esperando você` : null, busy ? `${busy} trabalhando` : null,
       f ? `${f} reprovada${f > 1 ? "s" : ""} sem correção` : null].filter(Boolean);
